@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import Dashboard from '@/views/Dashboard.vue'
 import AgentDetail from '@/views/AgentDetail.vue'
+import ErrorPage from '@/views/ErrorPage.vue'
 
 const router = createRouter({
   history: createWebHistory('/ui/'),
@@ -15,6 +16,11 @@ const router = createRouter({
       name: 'agent-detail',
       component: AgentDetail,
       props: true,
+    },
+    {
+      path: '/error',
+      name: 'error',
+      component: ErrorPage,
     },
   ],
 })

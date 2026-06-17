@@ -34,6 +34,7 @@ from ..schemas.ws import (
 )
 from ..services.commands import update_result
 from ..services.agent_registry import agent_registry
+from ..services.sso_auth import get_current_user
 from ..services.terminal_sessions import terminal_sessions
 from .manager import manager
 
@@ -186,6 +187,10 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
 @router.websocket("/ws/terminal")
 async def terminal_websocket_endpoint(websocket: WebSocket) -> None:
+    if settings.SSO_AUTH_ENABLED and get_current_user(websocket) is None:
+        await websocket.close(code=1008)
+        return
+
     await websocket.accept()
 
     try:

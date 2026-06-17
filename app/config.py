@@ -24,5 +24,30 @@ class Settings:
     # Agent 持久化主数据存储路径（device_id / remark / device_token 等）。
     AGENTS_REGISTRY_PATH: str = os.getenv("AGENTS_REGISTRY_PATH", "app/data/agents.json")
 
+    # 浏览器访问本系统的公开根地址，用于 SSO 退出后的 redirect。
+    APP_PUBLIC_BASE_URL: str = os.getenv("APP_PUBLIC_BASE_URL", "").rstrip("/")
+
+    # SSO 登录鉴权。启用后，浏览器 UI、REST API 与浏览器终端 WS 均需要登录。
+    SSO_AUTH_ENABLED: bool = os.getenv("SSO_AUTH_ENABLED", "false").lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    SSO_BASE_URL: str = os.getenv("SSO_BASE_URL", "https://sso.aidanrao.top").rstrip("/")
+    SSO_CLIENT_ID: str = os.getenv("SSO_CLIENT_ID", "")
+    SSO_CLIENT_SECRET: str = os.getenv("SSO_CLIENT_SECRET", "")
+    SSO_REDIRECT_URI: str = os.getenv("SSO_REDIRECT_URI", "")
+    SSO_ALLOWED_USER_IDS: set[str] = {
+        item.strip()
+        for item in os.getenv("SSO_ALLOWED_USER_IDS", "").split(",")
+        if item.strip()
+    }
+    SSO_SESSION_SECRET: str = os.getenv("SSO_SESSION_SECRET", "")
+    SSO_SESSION_COOKIE_NAME: str = os.getenv("SSO_SESSION_COOKIE_NAME", "devops_sso_session")
+    SSO_STATE_COOKIE_NAME: str = os.getenv("SSO_STATE_COOKIE_NAME", "devops_sso_state")
+    SSO_SESSION_TTL_SECONDS: int = int(os.getenv("SSO_SESSION_TTL_SECONDS", "43200"))
+    SSO_STATE_TTL_SECONDS: int = int(os.getenv("SSO_STATE_TTL_SECONDS", "600"))
+
 
 settings = Settings()
