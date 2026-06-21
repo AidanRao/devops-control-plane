@@ -8,6 +8,7 @@ import logoUrl from '/logo.png?url'
     <header class="dashboard-header">
       <img :src="logoUrl" alt="logo" class="logo" />
       <h1>DevOps 控制台</h1>
+      <router-link class="projects-link" :to="{ name: 'projects' }">项目服务</router-link>
     </header>
     <main class="dashboard-body">
       <section class="panel">
@@ -38,6 +39,20 @@ import logoUrl from '/logo.png?url'
   margin: 0;
   font-size: 20px;
   color: #1f2937;
+}
+.projects-link {
+  margin-left: auto;
+  padding: 7px 12px;
+  border: 1px solid #dbeafe;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #2563eb;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.projects-link:hover {
+  border-color: #93c5fd;
 }
 .panel {
   margin-bottom: 20px;

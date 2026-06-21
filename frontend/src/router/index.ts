@@ -2,6 +2,10 @@ import { createRouter, createWebHistory } from 'vue-router'
 import Dashboard from '@/views/Dashboard.vue'
 import AgentDetail from '@/views/AgentDetail.vue'
 import ErrorPage from '@/views/ErrorPage.vue'
+import ProjectList from '@/views/ProjectList.vue'
+import ProjectDetail from '@/views/ProjectDetail.vue'
+import ServiceDetail from '@/views/ServiceDetail.vue'
+import DeploymentDetail from '@/views/DeploymentDetail.vue'
 
 const router = createRouter({
   history: createWebHistory('/ui/'),
@@ -15,6 +19,29 @@ const router = createRouter({
       path: '/agents/:deviceId',
       name: 'agent-detail',
       component: AgentDetail,
+      props: true,
+    },
+    {
+      path: '/projects',
+      name: 'projects',
+      component: ProjectList,
+    },
+    {
+      path: '/projects/:projectId',
+      name: 'project-detail',
+      component: ProjectDetail,
+      props: true,
+    },
+    {
+      path: '/projects/:projectId/services/:serviceId',
+      name: 'service-detail',
+      component: ServiceDetail,
+      props: true,
+    },
+    {
+      path: '/deployments/:deploymentId',
+      name: 'deployment-detail',
+      component: DeploymentDetail,
       props: true,
     },
     {

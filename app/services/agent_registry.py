@@ -1,8 +1,8 @@
 from datetime import datetime
 from typing import List, Optional
 
-from ..config import settings
-from .agent_repository import AgentRecord, AgentRepository, JsonAgentRepository
+from ..db.session import SessionLocal
+from ..repositories.agents import AgentRecord, AgentRepository, PostgresAgentRepository
 
 
 class AgentRegistryService:
@@ -40,7 +40,5 @@ class AgentRegistryService:
         return self.repository.save_agent(record)
 
 
-agent_repository = JsonAgentRepository(
-    path=settings.AGENTS_REGISTRY_PATH,
-)
+agent_repository = PostgresAgentRepository(SessionLocal)
 agent_registry = AgentRegistryService(agent_repository)

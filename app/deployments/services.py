@@ -1,0 +1,349 @@
+from __future__ import annotations
+
+import uuid
+from typing import Any, Callable, Dict, List, Mapping, Optional
+
+import yaml
+
+from .domain import Deployment, DockerService, Project, utcnow
+from .repositories import DeploymentRepository, ProjectRepository, ServiceRepository
+
+
+def parse_compose_service_config(content: str) -> Dict[str, object]:
+    try:
+        document = yaml.safe_load(content) or {}
+    except yaml.YAMLError as exc:
+        raise ValueError(f"invalid docker compose yaml: {exc}") from exc
+    if not isinstance(document, Mapping):
+        raise ValueError("docker compose content must be a mapping")
+
+    services = document.get("services")
+    if not isinstance(services, Mapping) or len(services) != 1:
+        raise ValueError("docker compose must define exactly one service")
+
+    service_name, service_config = next(iter(services.items()))
+    if not isinstance(service_config, Mapping):
+        raise ValueError("docker compose service config must be a mapping")
+
+    container_name = str(service_config.get("container_name") or service_name).strip()
+    image = str(service_config.get("image") or "").strip()
+    if not image:
+        raise ValueError("docker compose service image is required")
+
+    return {
+        "name": str(service_name).strip(),
+        "default_agent_id": "",
+        "container_name": container_name,
+        "image_repository": _strip_image_tag(image),
+        "ports": _parse_compose_ports(service_config.get("ports")),
+        "env": _parse_compose_environment(service_config.get("environment")),
+        "volumes": _parse_compose_volumes(service_config.get("volumes")),
+        "network": _parse_compose_network(service_config),
+        "restart_policy": str(service_config.get("restart") or "unless-stopped").strip(),
+        "health_check_port": 0,
+        "health_check_path": "/",
+        "health_check_timeout_seconds": 5,
+        "health_check_interval_seconds": 2,
+        "health_check_retries": 5,
+    }
+
+
+def _strip_image_tag(image: str) -> str:
+    without_digest = image.split("@", 1)[0]
+    slash_index = without_digest.rfind("/")
+    tag_index = without_digest.rfind(":")
+    if tag_index > slash_index:
+        return without_digest[:tag_index]
+    return without_digest
+
+
+def _parse_compose_ports(value: object) -> List[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError("docker compose ports must be a list")
+
+    ports: List[str] = []
+    for item in value:
+        if isinstance(item, str):
+            ports.append(item.strip())
+        elif isinstance(item, Mapping):
+            target = item.get("target")
+            published = item.get("published")
+            if target is None:
+                raise ValueError("docker compose port target is required")
+            protocol = str(item.get("protocol") or "").strip()
+            prefix = f"{published}:" if published is not None else ""
+            suffix = f"/{protocol}" if protocol and protocol != "tcp" else ""
+            ports.append(f"{prefix}{target}{suffix}")
+        else:
+            raise ValueError("docker compose ports must contain strings or mappings")
+    return [port for port in ports if port]
+
+
+def _parse_compose_environment(value: object) -> Dict[str, str]:
+    if value is None:
+        return {}
+    if isinstance(value, Mapping):
+        return {str(key): "" if item is None else str(item) for key, item in value.items()}
+    if not isinstance(value, list):
+        raise ValueError("docker compose environment must be a list or mapping")
+
+    env: Dict[str, str] = {}
+    for item in value:
+        text = str(item)
+        key, separator, item_value = text.partition("=")
+        if not key:
+            raise ValueError("docker compose environment variable name is required")
+        env[key] = item_value if separator else ""
+    return env
+
+
+def _parse_compose_volumes(value: object) -> List[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError("docker compose volumes must be a list")
+
+    volumes: List[str] = []
+    for item in value:
+        if isinstance(item, str):
+            volumes.append(item.strip())
+        elif isinstance(item, Mapping):
+            source = str(item.get("source") or "").strip()
+            target = str(item.get("target") or "").strip()
+            if not source or not target:
+                raise ValueError("docker compose volume source and target are required")
+            mode = "ro" if item.get("read_only") else str(item.get("mode") or "").strip()
+            volumes.append(":".join(part for part in [source, target, mode] if part))
+        else:
+            raise ValueError("docker compose volumes must contain strings or mappings")
+    return [volume for volume in volumes if volume]
+
+
+def _parse_compose_network(service_config: Mapping[str, Any]) -> str:
+    network_mode = service_config.get("network_mode")
+    if isinstance(network_mode, str) and network_mode.strip():
+        return network_mode.strip()
+
+    networks = service_config.get("networks")
+    if isinstance(networks, str):
+        return networks.strip()
+    if isinstance(networks, list) and networks:
+        return str(networks[0]).strip()
+    if isinstance(networks, Mapping) and networks:
+        return str(next(iter(networks.keys()))).strip()
+    return ""
+
+
+class ProjectService:
+    def __init__(self, repository: ProjectRepository) -> None:
+        self.repository = repository
+
+    def list_projects(self) -> List[Project]:
+        return self.repository.list_projects()
+
+    def get_project(self, project_id: str) -> Optional[Project]:
+        return self.repository.get_project(project_id)
+
+    def create_project(self, name: str, description: str = "") -> Project:
+        clean_name = name.strip()
+        if not clean_name:
+            raise ValueError("project name is required")
+        project = Project(id=str(uuid.uuid4()), name=clean_name, description=description.strip())
+        return self.repository.save_project(project)
+
+    def update_project(
+        self,
+        project_id: str,
+        name: Optional[str] = None,
+        description: Optional[str] = None,
+    ) -> Project:
+        project = self.repository.get_project(project_id)
+        if project is None:
+            raise KeyError("project not found")
+        if name is not None:
+            clean_name = name.strip()
+            if not clean_name:
+                raise ValueError("project name is required")
+            project.name = clean_name
+        if description is not None:
+            project.description = description.strip()
+        return self.repository.save_project(project)
+
+    def delete_project(self, project_id: str) -> bool:
+        return self.repository.delete_project(project_id)
+
+
+class ServiceService:
+    def __init__(
+        self,
+        repository: ServiceRepository,
+        project_repository: ProjectRepository,
+        agent_exists: Callable[[str], bool],
+    ) -> None:
+        self.repository = repository
+        self.project_repository = project_repository
+        self.agent_exists = agent_exists
+
+    def list_services(self, project_id: str) -> List[DockerService]:
+        self._require_project(project_id)
+        return self.repository.list_services(project_id)
+
+    def get_service(self, project_id: str, service_id: str) -> Optional[DockerService]:
+        service = self.repository.get_service(service_id)
+        if service is None or service.project_id != project_id:
+            return None
+        return service
+
+    def create_service(self, project_id: str, **values: object) -> DockerService:
+        self._require_project(project_id)
+        service = DockerService(
+            id=str(uuid.uuid4()),
+            project_id=project_id,
+            name=str(values.get("name") or "").strip(),
+            default_agent_id=str(values.get("default_agent_id") or "").strip(),
+            container_name=str(values.get("container_name") or "").strip(),
+            image_repository=str(values.get("image_repository") or "").strip().rstrip(":"),
+            ports=list(values.get("ports") or []),
+            env=dict(values.get("env") or {}),
+            volumes=list(values.get("volumes") or []),
+            network=str(values.get("network") or "").strip(),
+            restart_policy=str(values.get("restart_policy") or "unless-stopped").strip(),
+            health_check_port=int(values.get("health_check_port") or 0),
+            health_check_path=str(values.get("health_check_path") or "/").strip(),
+            health_check_timeout_seconds=int(values.get("health_check_timeout_seconds") or 5),
+            health_check_interval_seconds=int(values.get("health_check_interval_seconds") or 2),
+            health_check_retries=int(values.get("health_check_retries") or 5),
+        )
+        self._validate_service(service)
+        return self.repository.save_service(service)
+
+    def update_service(
+        self,
+        project_id: str,
+        service_id: str,
+        **values: object,
+    ) -> DockerService:
+        service = self.get_service(project_id, service_id)
+        if service is None:
+            raise KeyError("service not found")
+        for key, value in values.items():
+            if value is None:
+                continue
+            if key in {"ports", "volumes"}:
+                setattr(service, key, list(value or []))
+            elif key == "env":
+                setattr(service, key, dict(value or {}))
+            elif hasattr(service, key):
+                setattr(service, key, value)
+        service.name = service.name.strip()
+        service.default_agent_id = service.default_agent_id.strip()
+        service.container_name = service.container_name.strip()
+        service.image_repository = service.image_repository.strip().rstrip(":")
+        service.network = service.network.strip()
+        service.restart_policy = service.restart_policy.strip() or "unless-stopped"
+        service.health_check_path = self._normalize_health_check_path(service.health_check_path)
+        self._validate_service(service)
+        return self.repository.save_service(service)
+
+    def delete_service(self, project_id: str, service_id: str) -> bool:
+        service = self.get_service(project_id, service_id)
+        if service is None:
+            return False
+        return self.repository.delete_service(service_id)
+
+    def _require_project(self, project_id: str) -> None:
+        if self.project_repository.get_project(project_id) is None:
+            raise KeyError("project not found")
+
+    def _validate_service(self, service: DockerService) -> None:
+        if not service.name:
+            raise ValueError("service name is required")
+        if not service.default_agent_id:
+            raise ValueError("default agent is required")
+        if not self.agent_exists(service.default_agent_id):
+            raise ValueError("unknown default agent")
+        if not service.container_name:
+            raise ValueError("container name is required")
+        if not service.image_repository:
+            raise ValueError("image repository is required")
+        service.health_check_path = self._normalize_health_check_path(service.health_check_path)
+        if service.health_check_port < 0:
+            raise ValueError("health check port must not be negative")
+        if service.health_check_timeout_seconds <= 0:
+            raise ValueError("health check timeout must be positive")
+        if service.health_check_interval_seconds < 0:
+            raise ValueError("health check interval must not be negative")
+        if service.health_check_retries <= 0:
+            raise ValueError("health check retries must be positive")
+
+    def _normalize_health_check_path(self, path: str) -> str:
+        cleaned = str(path or "/").strip() or "/"
+        return cleaned if cleaned.startswith("/") else f"/{cleaned}"
+
+
+class DeploymentService:
+    def __init__(
+        self,
+        repository: DeploymentRepository,
+        service_repository: ServiceRepository,
+        project_repository: ProjectRepository,
+        runner,
+        agent_online: Callable[[str], bool],
+    ) -> None:
+        self.repository = repository
+        self.service_repository = service_repository
+        self.project_repository = project_repository
+        self.runner = runner
+        self.agent_online = agent_online
+
+    def list_deployments(self, project_id: str, service_id: str) -> List[Deployment]:
+        return self.repository.list_deployments(project_id, service_id)
+
+    def get_deployment(self, deployment_id: str) -> Optional[Deployment]:
+        return self.repository.get_deployment(deployment_id)
+
+    async def deploy_service(
+        self,
+        project_id: str,
+        service_id: str,
+        image_tag: str,
+    ) -> Deployment:
+        if self.project_repository.get_project(project_id) is None:
+            raise KeyError("project not found")
+        service = self.service_repository.get_service(service_id)
+        if service is None or service.project_id != project_id:
+            raise KeyError("service not found")
+
+        clean_tag = image_tag.strip()
+        if not clean_tag:
+            raise ValueError("image tag is required")
+        if "/" in clean_tag or ":" in clean_tag:
+            raise ValueError("image tag must not include a repository or ':'")
+
+        if self.repository.find_active(service.default_agent_id, service.container_name):
+            raise ValueError("deployment already running for this agent and container")
+        if not self.agent_online(service.default_agent_id):
+            raise ValueError("agent is offline")
+
+        resolved_image = f"{service.image_repository}:{clean_tag}"
+        deployment = self.repository.create_deployment(
+            project_id=project_id,
+            service_id=service_id,
+            target_agent_id=service.default_agent_id,
+            container_name=service.container_name,
+            image_tag=clean_tag,
+            resolved_image=resolved_image,
+            status="Running",
+        )
+        deployment.started_at = utcnow()
+        self.repository.save_deployment(deployment)
+
+        try:
+            await self.runner.run(deployment, service)
+        finally:
+            deployment.finished_at = utcnow()
+            deployment.updated_at = deployment.finished_at
+            self.repository.save_deployment(deployment)
+        return deployment

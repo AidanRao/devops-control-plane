@@ -1,0 +1,15 @@
+name: devops-control-plane-dev-environment
+
+services:
+  postgres:
+    container_name: devops-control-plane-database
+    image: postgres:11.2-alpine
+    ports:
+      - "54350:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: 123456
+      POSTGRES_DB: devops_control_plane
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    mem_limit: 512m

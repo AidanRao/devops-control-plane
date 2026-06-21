@@ -1,0 +1,178 @@
+from __future__ import annotations
+
+import unittest
+from datetime import datetime, timedelta, timezone
+
+
+class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+
+        from app.db.schema import metadata
+
+        self.engine = create_engine("sqlite:///:memory:", future=True)
+        metadata.create_all(self.engine)
+        self.session_factory = sessionmaker(bind=self.engine, future=True)
+
+    def test_agent_registry_persists_tokens_and_remarks(self) -> None:
+        from app.repositories.agents import PostgresAgentRepository
+        from app.services.agent_registry import AgentRegistryService
+
+        registry = AgentRegistryService(PostgresAgentRepository(self.session_factory))
+        expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
+
+        registry.upsert_device_token("agent-1", "token-value", expires_at)
+        registry.set_remark("agent-1", "local")
+
+        reloaded = AgentRegistryService(PostgresAgentRepository(self.session_factory))
+        record = reloaded.get_agent("agent-1")
+
+        self.assertIsNotNone(record)
+        self.assertEqual(record.remark, "local")
+        self.assertEqual(record.device_token, "token-value")
+        self.assertEqual(record.token_expires_at.replace(microsecond=0), expires_at.replace(microsecond=0))
+
+    def test_commands_persist_request_and_aggregate_results(self) -> None:
+        from app.repositories.commands import PostgresCommandStore
+        from app.schemas.rest import CommandResultSummary, CreateCommandRequest
+
+        store = PostgresCommandStore(self.session_factory)
+        task_uuid = store.create_command(
+            CreateCommandRequest(targets=["agent-1"], command="uptime", timeoutSeconds=10)
+        )
+
+        store.update_result(
+            task_uuid,
+            "agent-1",
+            CommandResultSummary(
+                agent_id="agent-1",
+                status="Running",
+                stdout="part 1",
+            ),
+        )
+        store.update_result(
+            task_uuid,
+            "agent-1",
+            CommandResultSummary(
+                agent_id="agent-1",
+                status="Finished",
+                exitCode=0,
+                stdout=" done",
+            ),
+        )
+
+        status = store.get_command_status(task_uuid)
+        history = store.list_commands_for_agent("agent-1")
+
+        self.assertEqual(status.status, "Succeeded")
+        self.assertEqual(status.results[0].stdout, "part 1 done")
+        self.assertEqual(history[0].command, "uptime")
+        self.assertEqual(history[0].exitCode, 0)
+
+    def test_terminal_sessions_persist_snapshot_and_replay(self) -> None:
+        from app.repositories.terminal_sessions import PostgresTerminalSessionStore
+
+        store = PostgresTerminalSessionStore(self.session_factory)
+        session = store.create_session(
+            device_id="agent-1",
+            shell="/bin/zsh",
+            cwd="/srv",
+            env={"TERM": "xterm"},
+            cols=120,
+            rows=32,
+            title="zsh",
+        )
+        store.mark_opened(
+            session_id=session.sessionId,
+            agent_session_ref="agent-ref",
+            shell_pid=123,
+            cwd="/srv/app",
+            title="app",
+        )
+        store.append_output_chunk(
+            session_id=session.sessionId,
+            seq=1,
+            stream="stdout",
+            data="hello",
+            cwd="/srv/app",
+            title="app",
+            is_binary=False,
+        )
+
+        reloaded = PostgresTerminalSessionStore(self.session_factory)
+        snapshot = reloaded.get_snapshot(session.sessionId)
+        replay = reloaded.replay_after(session.sessionId, 0)
+
+        self.assertEqual(snapshot.session.status, "open")
+        self.assertEqual(snapshot.seq, 1)
+        self.assertEqual(replay[0]["data"], "hello")
+
+    async def test_deployment_repositories_persist_project_service_and_steps(self) -> None:
+        from app.deployments.domain import CommandExecutionResult
+        from app.deployments.repositories import (
+            PostgresDeploymentRepository,
+            PostgresProjectRepository,
+            PostgresServiceRepository,
+        )
+        from app.deployments.runner import DockerDeploymentRunner
+        from app.deployments.services import DeploymentService, ProjectService, ServiceService
+
+        project_repo = PostgresProjectRepository(self.session_factory)
+        service_repo = PostgresServiceRepository(self.session_factory)
+        deployment_repo = PostgresDeploymentRepository(self.session_factory)
+        project_service = ProjectService(project_repo)
+        service_service = ServiceService(
+            service_repo,
+            project_repo,
+            agent_exists=lambda agent_id: agent_id == "agent-1",
+        )
+        runner = DockerDeploymentRunner(
+            FakeCommandExecutor(
+                [
+                    CommandExecutionResult(0, "pulled\n", ""),
+                    CommandExecutionResult(1, "", "not found\n"),
+                    CommandExecutionResult(0, "new-id\n", ""),
+                    CommandExecutionResult(0, "true\n", ""),
+                ]
+            ),
+            sleep=_no_sleep,
+        )
+        deployment_service = DeploymentService(
+            deployment_repo,
+            service_repo,
+            project_repo,
+            runner,
+            agent_online=lambda agent_id: agent_id == "agent-1",
+        )
+
+        project = project_service.create_project("Billing")
+        service = service_service.create_service(
+            project_id=project.id,
+            name="api",
+            default_agent_id="agent-1",
+            container_name="billing-api",
+            image_repository="registry.example.com/billing/api",
+            ports=["8080:80"],
+        )
+
+        deployment = await deployment_service.deploy_service(project.id, service.id, "20260618")
+        reloaded = deployment_repo.get_deployment(deployment.id)
+
+        self.assertEqual(reloaded.status, "Succeeded")
+        self.assertEqual(reloaded.steps[0].name, "Pull image")
+        self.assertEqual(service_repo.get_service(service.id).ports, ["8080:80"])
+
+
+class FakeCommandExecutor:
+    def __init__(self, results):
+        self.results = list(results)
+
+    async def execute(self, agent_id: str, command: str, timeout_seconds: int = 30):
+        if not self.results:
+            raise AssertionError(f"unexpected command for {agent_id}: {command}")
+        return self.results.pop(0)
+
+
+async def _no_sleep(_seconds: float) -> None:
+    return None

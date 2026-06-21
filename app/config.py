@@ -21,8 +21,11 @@ class Settings:
     # 允许的签名时间偏移窗口（秒），防止重放与时钟漂移导致的误判。
     MAX_SKEW_SECONDS: int = int(os.getenv("MAX_SKEW_SECONDS", "300"))
 
-    # Agent 持久化主数据存储路径（device_id / remark / device_token 等）。
-    AGENTS_REGISTRY_PATH: str = os.getenv("AGENTS_REGISTRY_PATH", "app/data/agents.json")
+    # PostgreSQL connection string. Tests may override this with a SQLite URL.
+    DATABASE_URL: str = os.getenv(
+        "DATABASE_URL",
+        "postgresql+psycopg://postgres:123456@127.0.0.1:54350/devops_control_plane",
+    )
 
     # 浏览器访问本系统的公开根地址，用于 SSO 退出后的 redirect。
     APP_PUBLIC_BASE_URL: str = os.getenv("APP_PUBLIC_BASE_URL", "").rstrip("/")

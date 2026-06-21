@@ -1,0 +1,149 @@
+from __future__ import annotations
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Column,
+    DateTime,
+    ForeignKey,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    Text,
+)
+
+
+metadata = MetaData()
+
+
+agents = Table(
+    "agents",
+    metadata,
+    Column("device_id", String(200), primary_key=True),
+    Column("remark", String(100), nullable=True),
+    Column("device_token", String(500), nullable=True),
+    Column("token_expires_at", DateTime(timezone=True), nullable=True),
+)
+
+commands = Table(
+    "commands",
+    metadata,
+    Column("task_uuid", String(64), primary_key=True),
+    Column("command", Text, nullable=False),
+    Column("targets", JSON, nullable=False, default=list),
+    Column("work_dir", Text, nullable=True),
+    Column("timeout_seconds", Integer, nullable=False),
+    Column("idempotency_key", String(200), nullable=True),
+    Column("status", String(40), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+command_results = Table(
+    "command_results",
+    metadata,
+    Column("task_uuid", String(64), ForeignKey("commands.task_uuid", ondelete="CASCADE"), primary_key=True),
+    Column("agent_id", String(200), primary_key=True),
+    Column("status", String(40), nullable=False),
+    Column("exit_code", Integer, nullable=True),
+    Column("stdout", Text, nullable=True),
+    Column("stderr", Text, nullable=True),
+)
+
+terminal_sessions = Table(
+    "terminal_sessions",
+    metadata,
+    Column("session_id", String(80), primary_key=True),
+    Column("device_id", String(200), nullable=False, index=True),
+    Column("status", String(40), nullable=False),
+    Column("title", String(300), nullable=False),
+    Column("shell", String(500), nullable=False),
+    Column("cwd", Text, nullable=True),
+    Column("env_summary", JSON, nullable=True),
+    Column("cols", Integer, nullable=False),
+    Column("rows", Integer, nullable=False),
+    Column("created_at", String(80), nullable=False),
+    Column("updated_at", String(80), nullable=False),
+    Column("last_active_at", String(80), nullable=False),
+    Column("exit_code", Integer, nullable=True),
+    Column("close_reason", Text, nullable=True),
+    Column("agent_session_ref", String(300), nullable=True),
+    Column("shell_pid", Integer, nullable=True),
+)
+
+terminal_replay_chunks = Table(
+    "terminal_replay_chunks",
+    metadata,
+    Column("session_id", String(80), ForeignKey("terminal_sessions.session_id", ondelete="CASCADE"), primary_key=True),
+    Column("seq", Integer, primary_key=True),
+    Column("stream", String(40), nullable=False),
+    Column("data", Text, nullable=False),
+    Column("cwd", Text, nullable=False),
+    Column("title", String(300), nullable=False),
+    Column("is_binary", Boolean, nullable=False),
+)
+
+projects = Table(
+    "projects",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("name", String(100), nullable=False),
+    Column("description", Text, nullable=False, default=""),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+services = Table(
+    "services",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("project_id", String(64), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("name", String(100), nullable=False),
+    Column("default_agent_id", String(200), nullable=False),
+    Column("container_name", String(200), nullable=False),
+    Column("image_repository", String(500), nullable=False),
+    Column("ports", JSON, nullable=False, default=list),
+    Column("env", JSON, nullable=False, default=dict),
+    Column("volumes", JSON, nullable=False, default=list),
+    Column("network", String(200), nullable=False, default=""),
+    Column("restart_policy", String(80), nullable=False, default="unless-stopped"),
+    Column("health_check_port", Integer, nullable=False, default=0),
+    Column("health_check_path", Text, nullable=False, default="/"),
+    Column("health_check_timeout_seconds", Integer, nullable=False),
+    Column("health_check_interval_seconds", Integer, nullable=False),
+    Column("health_check_retries", Integer, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+deployments = Table(
+    "deployments",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("project_id", String(64), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("service_id", String(64), ForeignKey("services.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("target_agent_id", String(200), nullable=False),
+    Column("container_name", String(200), nullable=False),
+    Column("image_tag", String(200), nullable=False),
+    Column("resolved_image", String(700), nullable=False),
+    Column("status", String(40), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Column("started_at", DateTime(timezone=True), nullable=True),
+    Column("finished_at", DateTime(timezone=True), nullable=True),
+)
+
+deployment_steps = Table(
+    "deployment_steps",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("deployment_id", String(64), ForeignKey("deployments.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("name", String(120), nullable=False),
+    Column("status", String(40), nullable=False),
+    Column("command", Text, nullable=False, default=""),
+    Column("stdout", Text, nullable=False, default=""),
+    Column("stderr", Text, nullable=False, default=""),
+    Column("started_at", DateTime(timezone=True), nullable=True),
+    Column("finished_at", DateTime(timezone=True), nullable=True),
+    Column("exit_code", Integer, nullable=True),
+)

@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Dict, List, Optional
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+@dataclass
+class Project:
+    id: str
+    name: str
+    description: str = ""
+    created_at: datetime = field(default_factory=utcnow)
+    updated_at: datetime = field(default_factory=utcnow)
+
+
+@dataclass
+class DockerService:
+    id: str
+    project_id: str
+    name: str
+    default_agent_id: str
+    container_name: str
+    image_repository: str
+    ports: List[str] = field(default_factory=list)
+    env: Dict[str, str] = field(default_factory=dict)
+    volumes: List[str] = field(default_factory=list)
+    network: str = ""
+    restart_policy: str = "unless-stopped"
+    health_check_port: int = 0
+    health_check_path: str = "/"
+    health_check_timeout_seconds: int = 5
+    health_check_interval_seconds: int = 2
+    health_check_retries: int = 5
+    created_at: datetime = field(default_factory=utcnow)
+    updated_at: datetime = field(default_factory=utcnow)
+
+
+@dataclass
+class DeploymentStep:
+    id: str
+    deployment_id: str
+    name: str
+    status: str = "Pending"
+    command: str = ""
+    stdout: str = ""
+    stderr: str = ""
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+    exit_code: Optional[int] = None
+
+
+@dataclass
+class Deployment:
+    id: str
+    project_id: str
+    service_id: str
+    target_agent_id: str
+    container_name: str
+    image_tag: str
+    resolved_image: str
+    status: str = "Pending"
+    steps: List[DeploymentStep] = field(default_factory=list)
+    created_at: datetime = field(default_factory=utcnow)
+    updated_at: datetime = field(default_factory=utcnow)
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+
+
+@dataclass
+class CommandExecutionResult:
+    exit_code: int
+    stdout: str = ""
+    stderr: str = ""

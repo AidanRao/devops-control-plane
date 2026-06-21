@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+from ..db.session import SessionLocal
+from .repositories import (
+    PostgresDeploymentRepository,
+    PostgresProjectRepository,
+    PostgresServiceRepository,
+)
+from .runner import AgentCommandExecutor, DockerDeploymentRunner
+from .services import DeploymentService, ProjectService, ServiceService
+from .containers import ContainerRuntimeService
+
+
+def _agent_exists(agent_id: str) -> bool:
+    if not agent_id:
+        return False
+    from ..services.agent_registry import agent_registry
+    from ..ws.manager import manager
+
+    return (
+        manager.has_connection(agent_id)
+        or manager.has_valid_token(agent_id)
+        or agent_registry.get_agent(agent_id) is not None
+    )
+
+
+def _agent_online(agent_id: str) -> bool:
+    from ..ws.manager import manager
+
+    return manager.has_connection(agent_id)
+
+
+project_repository = PostgresProjectRepository(SessionLocal)
+service_repository = PostgresServiceRepository(SessionLocal)
+deployment_repository = PostgresDeploymentRepository(SessionLocal)
+
+project_service = ProjectService(project_repository)
+service_service = ServiceService(
+    service_repository,
+    project_repository,
+    agent_exists=_agent_exists,
+)
+deployment_runner = DockerDeploymentRunner(AgentCommandExecutor())
+container_runtime_service = ContainerRuntimeService(
+    service_repository,
+    project_repository,
+    AgentCommandExecutor(),
+    agent_online=_agent_online,
+)
+deployment_service = DeploymentService(
+    deployment_repository,
+    service_repository,
+    project_repository,
+    deployment_runner,
+    agent_online=_agent_online,
+)

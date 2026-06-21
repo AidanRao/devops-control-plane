@@ -38,6 +38,24 @@ log "Installing dependencies ..."
 python -m pip install --upgrade pip >/dev/null
 python -m pip install -r requirements.txt
 
+if command -v docker-compose >/dev/null 2>&1; then
+  if [[ -f "docker-compose-dev.yml" ]]; then
+    log "Starting development docker services with docker-compose-dev.yml ..."
+    docker-compose -f docker-compose-dev.yml up -d
+  else
+    log "docker-compose-dev.yml not found, skip starting docker services"
+  fi
+elif command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+  if [[ -f "docker-compose-dev.yml" ]]; then
+    log "Starting development docker services with docker-compose-dev.yml ..."
+    docker compose -f docker-compose-dev.yml up -d
+  else
+    log "docker-compose-dev.yml not found, skip starting docker services"
+  fi
+else
+  log "docker-compose or docker compose not found, skip starting docker services"
+fi
+
 if [[ ! -f ".env" ]]; then
   if [[ -f ".env.example" ]]; then
     log "Creating .env from .env.example (will not overwrite an existing .env)"

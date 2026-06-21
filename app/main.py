@@ -7,11 +7,17 @@ from fastapi.staticfiles import StaticFiles
 from .config import settings
 from .api import routes as api_routes
 from .api import auth_routes
+from .db import init_database
 from .services.sso_auth import auth_login_url, get_current_user, require_sso_config, require_sso_user
 from .ws import routes as ws_routes
 
 
 app = FastAPI(title="DevOps Server")
+
+
+@app.on_event("startup")
+async def startup() -> None:
+    init_database()
 
 
 @app.get("/health")

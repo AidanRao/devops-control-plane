@@ -7,10 +7,10 @@ const BACKEND_PORT = process.env.BACKEND_PORT || '8002'
 const BACKEND_TARGET = `http://127.0.0.1:${BACKEND_PORT}`
 
 // https://vitejs.dev/config/
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [vue()],
-  // 生产构建时资源通过 FastAPI 的 /static/ 静态挂载访问
-  base: '/static/',
+  // dev server 入口与 Vue Router 的 /ui/ base 对齐；生产构建资源仍由 /static/ 托管。
+  base: command === 'serve' ? '/ui/' : '/static/',
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'src'),
@@ -36,4 +36,4 @@ export default defineConfig({
     emptyOutDir: true,
     assetsDir: 'assets',
   },
-})
+}))

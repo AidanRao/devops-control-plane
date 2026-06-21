@@ -1,0 +1,452 @@
+from __future__ import annotations
+
+import unittest
+
+
+class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+
+        from app.db.schema import metadata
+        from app.deployments.repositories import (
+            PostgresDeploymentRepository,
+            PostgresProjectRepository,
+            PostgresServiceRepository,
+        )
+        from app.deployments.runner import DockerDeploymentRunner
+        from app.deployments.services import (
+            DeploymentService,
+            ProjectService,
+            ServiceService,
+        )
+
+        self.engine = create_engine("sqlite:///:memory:", future=True)
+        metadata.create_all(self.engine)
+        self.session_factory = sessionmaker(bind=self.engine, future=True)
+        self.project_repo = PostgresProjectRepository(self.session_factory)
+        self.service_repo = PostgresServiceRepository(self.session_factory)
+        self.deployment_repo = PostgresDeploymentRepository(self.session_factory)
+        self.project_service = ProjectService(self.project_repo)
+        self.service_service = ServiceService(
+            self.service_repo,
+            self.project_repo,
+            agent_exists=lambda agent_id: agent_id == "agent-1",
+        )
+        self.executor = FakeCommandExecutor()
+        self.runner = DockerDeploymentRunner(self.executor, sleep=_no_sleep)
+        self.deployment_service = DeploymentService(
+            self.deployment_repo,
+            self.service_repo,
+            self.project_repo,
+            self.runner,
+            agent_online=lambda agent_id: agent_id == "agent-1",
+        )
+
+    def create_service(self):
+        project = self.project_service.create_project("Billing", "core billing")
+        service = self.service_service.create_service(
+            project_id=project.id,
+            name="api",
+            default_agent_id="agent-1",
+            container_name="billing-api",
+            image_repository="registry.example.com/billing/api",
+            ports=["8080:80"],
+            env={"APP_ENV": "prod"},
+            volumes=["/data/billing:/app/data"],
+            network="backend",
+            restart_policy="always",
+        )
+        return project, service
+
+    def test_project_crud_updates_and_deletes_project(self) -> None:
+        project = self.project_service.create_project("Billing", "core billing")
+
+        updated = self.project_service.update_project(project.id, name="Payments")
+        listed = self.project_service.list_projects()
+        deleted = self.project_service.delete_project(project.id)
+
+        self.assertEqual(updated.name, "Payments")
+        self.assertEqual([item.id for item in listed], [project.id])
+        self.assertTrue(deleted)
+        self.assertIsNone(self.project_service.get_project(project.id))
+
+    def test_service_requires_known_default_agent(self) -> None:
+        project = self.project_service.create_project("Billing")
+
+        with self.assertRaisesRegex(ValueError, "unknown default agent"):
+            self.service_service.create_service(
+                project_id=project.id,
+                name="api",
+                default_agent_id="missing-agent",
+                container_name="billing-api",
+                image_repository="registry.example.com/billing/api",
+            )
+
+    def test_parse_single_container_compose_file_into_service_payload(self) -> None:
+        from app.deployments.services import parse_compose_service_config
+
+        payload = parse_compose_service_config(
+            """
+services:
+  test-case-generate:
+    build: .
+    image: test-case-generate
+    container_name: test-case-generate
+    ports:
+      - "8010:80"
+    volumes:
+      - uniportal_storage:/data/uniportal
+      - ./backend/data:/app/data
+      - ./backend/config.json:/app/config.json:ro
+    environment:
+      - UNIPORTAL_STORAGE_PATH=/data/uniportal
+      - UNIPORTAL_SYNC_INTERVAL_SECONDS=10
+      - DATA_DIR=/app/data
+    restart: unless-stopped
+
+volumes:
+  uniportal_storage:
+    external: true
+    name: ${UNIPORTAL_VOLUME_NAME:-uniportal_storage}
+"""
+        )
+
+        self.assertEqual(payload["name"], "test-case-generate")
+        self.assertEqual(payload["container_name"], "test-case-generate")
+        self.assertEqual(payload["image_repository"], "test-case-generate")
+        self.assertEqual(payload["ports"], ["8010:80"])
+        self.assertEqual(
+            payload["volumes"],
+            [
+                "uniportal_storage:/data/uniportal",
+                "./backend/data:/app/data",
+                "./backend/config.json:/app/config.json:ro",
+            ],
+        )
+        self.assertEqual(
+            payload["env"],
+            {
+                "UNIPORTAL_STORAGE_PATH": "/data/uniportal",
+                "UNIPORTAL_SYNC_INTERVAL_SECONDS": "10",
+                "DATA_DIR": "/app/data",
+            },
+        )
+        self.assertEqual(payload["restart_policy"], "unless-stopped")
+
+    def test_parse_compose_file_rejects_multiple_services(self) -> None:
+        from app.deployments.services import parse_compose_service_config
+
+        with self.assertRaisesRegex(ValueError, "exactly one service"):
+            parse_compose_service_config(
+                """
+services:
+  api:
+    image: api
+  worker:
+    image: worker
+"""
+            )
+
+    async def test_deployment_resolves_image_and_rejects_full_image_reference(self) -> None:
+        project, service = self.create_service()
+        self.executor.results = [
+            FakeCommandResult(0, "pulled\n", ""),
+            FakeCommandResult(1, "", "not found\n"),
+            FakeCommandResult(0, "new-id\n", ""),
+            FakeCommandResult(0, "true\n", ""),
+        ]
+
+        deployment = await self.deployment_service.deploy_service(
+            project.id,
+            service.id,
+            image_tag="202606171200",
+        )
+
+        self.assertEqual(
+            deployment.resolved_image,
+            "registry.example.com/billing/api:202606171200",
+        )
+        with self.assertRaisesRegex(ValueError, "image tag must not include"):
+            await self.deployment_service.deploy_service(
+                project.id,
+                service.id,
+                image_tag="registry.example.com/billing/api:latest",
+            )
+
+    async def test_running_deployment_locks_same_agent_and_container(self) -> None:
+        project, service = self.create_service()
+        self.deployment_repo.create_deployment(
+            project_id=project.id,
+            service_id=service.id,
+            target_agent_id="agent-1",
+            container_name="billing-api",
+            image_tag="old",
+            resolved_image="registry.example.com/billing/api:old",
+            status="Running",
+        )
+
+        with self.assertRaisesRegex(ValueError, "deployment already running"):
+            await self.deployment_service.deploy_service(project.id, service.id, "new")
+
+    async def test_successful_deployment_records_docker_steps_and_skips_empty_health_check(self):
+        project, service = self.create_service()
+        self.executor.results = [
+            FakeCommandResult(0, "pulled\n", ""),
+            FakeCommandResult(1, "", "not found\n"),
+            FakeCommandResult(0, "new-id\n", ""),
+            FakeCommandResult(0, "true\n", ""),
+        ]
+
+        deployment = await self.deployment_service.deploy_service(
+            project.id,
+            service.id,
+            image_tag="202606171200",
+        )
+
+        self.assertEqual(deployment.status, "Succeeded")
+        self.assertEqual([step.name for step in deployment.steps], [
+            "Pull image",
+            "Inspect old container",
+            "Stop old container",
+            "Remove old container",
+            "Run new container",
+            "Verify container running",
+            "HTTP health check",
+        ])
+        self.assertEqual(deployment.steps[2].status, "Skipped")
+        self.assertEqual(deployment.steps[-1].status, "Skipped")
+
+    async def test_failed_docker_step_marks_deployment_failed(self):
+        project, service = self.create_service()
+        self.executor.results = [FakeCommandResult(1, "", "pull failed\n")]
+
+        deployment = await self.deployment_service.deploy_service(project.id, service.id, "bad")
+
+        self.assertEqual(deployment.status, "Failed")
+        self.assertEqual(deployment.steps[0].status, "Failed")
+        self.assertEqual(deployment.steps[0].stderr, "pull failed\n")
+
+    async def test_http_health_check_failure_marks_deployment_failed(self):
+        project = self.project_service.create_project("Billing")
+        service = self.service_service.create_service(
+            project_id=project.id,
+            name="api",
+            default_agent_id="agent-1",
+            container_name="billing-api",
+            image_repository="registry.example.com/billing/api",
+            health_check_port=8080,
+            health_check_path="/health",
+            health_check_retries=2,
+        )
+        self.executor.results = [
+            FakeCommandResult(0, "pulled\n", ""),
+            FakeCommandResult(1, "", "not found\n"),
+            FakeCommandResult(0, "new-id\n", ""),
+            FakeCommandResult(0, "true\n", ""),
+            FakeCommandResult(22, "", "500\n"),
+            FakeCommandResult(22, "", "500\n"),
+        ]
+
+        deployment = await self.deployment_service.deploy_service(project.id, service.id, "bad")
+
+        self.assertEqual(deployment.status, "Failed")
+        self.assertEqual(deployment.steps[-1].name, "HTTP health check")
+        self.assertEqual(deployment.steps[-1].status, "Failed")
+        self.assertEqual(
+            self.executor.commands[-1],
+            "docker exec billing-api curl -fsS --max-time 5 http://127.0.0.1:8080/health || "
+            "docker exec billing-api wget -q -O - -T 5 http://127.0.0.1:8080/health",
+        )
+
+    async def test_http_health_check_runs_inside_container(self):
+        project = self.project_service.create_project("Billing")
+        service = self.service_service.create_service(
+            project_id=project.id,
+            name="api",
+            default_agent_id="agent-1",
+            container_name="billing-api",
+            image_repository="registry.example.com/billing/api",
+            health_check_port=9000,
+            health_check_path="ready",
+        )
+        self.executor.results = [
+            FakeCommandResult(0, "pulled\n", ""),
+            FakeCommandResult(1, "", "not found\n"),
+            FakeCommandResult(0, "new-id\n", ""),
+            FakeCommandResult(0, "true\n", ""),
+            FakeCommandResult(0, "ok\n", ""),
+        ]
+
+        deployment = await self.deployment_service.deploy_service(project.id, service.id, "good")
+
+        self.assertEqual(deployment.status, "Succeeded")
+        self.assertEqual(deployment.steps[-1].name, "HTTP health check")
+        self.assertEqual(deployment.steps[-1].status, "Succeeded")
+        self.assertEqual(
+            deployment.steps[-1].command,
+            "docker exec billing-api curl -fsS --max-time 5 http://127.0.0.1:9000/ready || "
+            "docker exec billing-api wget -q -O - -T 5 http://127.0.0.1:9000/ready",
+        )
+
+    async def test_container_status_collects_inspect_and_stats_without_logs(self):
+        from app.deployments.containers import ContainerRuntimeService
+
+        project, service = self.create_service()
+        self.executor.results = [
+            FakeCommandResult(
+                0,
+                '{"State":{"Status":"running","Running":true,"StartedAt":"2026-06-18T01:02:03Z",'
+                '"FinishedAt":"0001-01-01T00:00:00Z","RestartCount":2},'
+                '"Config":{"Image":"registry.example.com/billing/api:20260618",'
+                '"Env":["APP_ENV=prod","FEATURE_FLAG=true"]},'
+                '"NetworkSettings":{"Ports":{"80/tcp":[{"HostIp":"0.0.0.0","HostPort":"8080"}],'
+                '"443/tcp":null}}}\n',
+                "",
+            ),
+            FakeCommandResult(
+                0,
+                '{"CPUPerc":"12.50%","MemUsage":"128MiB / 1GiB","MemPerc":"12.50%"}\n',
+                "",
+            ),
+        ]
+        runtime = ContainerRuntimeService(
+            self.service_repo,
+            self.project_repo,
+            self.executor,
+            agent_online=lambda agent_id: agent_id == "agent-1",
+        )
+
+        status = await runtime.get_status(project.id, service.id)
+
+        self.assertTrue(status.exists)
+        self.assertTrue(status.running)
+        self.assertEqual(status.status, "running")
+        self.assertEqual(status.image, "registry.example.com/billing/api:20260618")
+        self.assertEqual(status.restart_count, 2)
+        self.assertEqual(status.env["FEATURE_FLAG"], "true")
+        self.assertEqual(status.ports[0].private_port, "80")
+        self.assertEqual(status.ports[0].public_port, "8080")
+        self.assertFalse(hasattr(status, "logs"))
+        self.assertIsNotNone(status.resources)
+        self.assertEqual(status.resources.cpu_percent, 12.5)
+        self.assertEqual(status.resources.memory_usage, "128MiB")
+        self.assertEqual(status.resources.memory_limit, "1GiB")
+        self.assertEqual(status.resources.memory_percent, 12.5)
+        self.assertEqual(self.executor.commands[0], "docker inspect --format '{{json .}}' billing-api")
+        self.assertEqual(self.executor.commands[1], "docker stats --no-stream --format '{{json .}}' billing-api")
+
+    async def test_container_logs_reads_logs_with_dedicated_call(self):
+        from app.deployments.containers import ContainerRuntimeService
+
+        project, service = self.create_service()
+        self.executor.results = [FakeCommandResult(0, "ready\n", "warning\n")]
+        runtime = ContainerRuntimeService(
+            self.service_repo,
+            self.project_repo,
+            self.executor,
+            agent_online=lambda agent_id: agent_id == "agent-1",
+        )
+
+        logs = await runtime.get_logs(project.id, service.id)
+
+        self.assertEqual(logs.agent_id, "agent-1")
+        self.assertEqual(logs.container_name, "billing-api")
+        self.assertEqual(logs.logs, "ready\nwarning\n")
+        self.assertEqual(self.executor.commands, ["docker logs --tail 200 --timestamps billing-api"])
+
+    async def test_container_status_returns_not_found_without_stats(self):
+        from app.deployments.containers import ContainerRuntimeService
+
+        project, service = self.create_service()
+        self.executor.results = [FakeCommandResult(1, "", "No such container\n")]
+        runtime = ContainerRuntimeService(
+            self.service_repo,
+            self.project_repo,
+            self.executor,
+            agent_online=lambda agent_id: agent_id == "agent-1",
+        )
+
+        status = await runtime.get_status(project.id, service.id)
+
+        self.assertFalse(status.exists)
+        self.assertFalse(status.running)
+        self.assertEqual(status.status, "NotFound")
+        self.assertEqual(len(self.executor.commands), 1)
+
+    async def test_container_start_stop_and_restart_run_against_default_agent(self):
+        from app.deployments.containers import ContainerRuntimeService
+
+        project, service = self.create_service()
+        self.executor.results = [
+            FakeCommandResult(0, "billing-api\n", ""),
+            FakeCommandResult(0, "billing-api\n", ""),
+            FakeCommandResult(0, "billing-api\n", ""),
+        ]
+        runtime = ContainerRuntimeService(
+            self.service_repo,
+            self.project_repo,
+            self.executor,
+            agent_online=lambda agent_id: agent_id == "agent-1",
+        )
+
+        started = await runtime.start(project.id, service.id)
+        stopped = await runtime.stop(project.id, service.id)
+        restarted = await runtime.restart(project.id, service.id)
+
+        self.assertEqual(started.action, "start")
+        self.assertEqual(stopped.action, "stop")
+        self.assertEqual(restarted.action, "restart")
+        self.assertEqual(
+            self.executor.commands,
+            ["docker start billing-api", "docker stop billing-api", "docker restart billing-api"],
+        )
+
+    async def test_container_delete_force_removes_container_against_default_agent(self):
+        from app.deployments.containers import ContainerRuntimeService
+
+        project, service = self.create_service()
+        self.executor.results = [FakeCommandResult(0, "billing-api\n", "")]
+        runtime = ContainerRuntimeService(
+            self.service_repo,
+            self.project_repo,
+            self.executor,
+            agent_online=lambda agent_id: agent_id == "agent-1",
+        )
+
+        deleted = await runtime.delete(project.id, service.id)
+
+        self.assertEqual(deleted.action, "delete")
+        self.assertEqual(deleted.agent_id, "agent-1")
+        self.assertEqual(deleted.container_name, "billing-api")
+        self.assertTrue(deleted.ok)
+        self.assertEqual(deleted.message, "billing-api")
+        self.assertEqual(self.executor.commands, ["docker rm -f billing-api"])
+
+
+class FakeCommandResult:
+    def __init__(self, exit_code: int, stdout: str, stderr: str) -> None:
+        self.exit_code = exit_code
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+class FakeCommandExecutor:
+    def __init__(self) -> None:
+        self.results: list[FakeCommandResult] = []
+        self.commands: list[str] = []
+
+    async def execute(
+        self,
+        agent_id: str,
+        command: str,
+        timeout_seconds: int = 30,
+    ) -> FakeCommandResult:
+        self.commands.append(command)
+        if not self.results:
+            raise AssertionError(f"unexpected command for {agent_id}: {command}")
+        return self.results.pop(0)
+
+
+async def _no_sleep(_seconds: float) -> None:
+    return None

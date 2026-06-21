@@ -1,0 +1,330 @@
+from __future__ import annotations
+
+import uuid
+from typing import List, Optional, Protocol
+
+from sqlalchemy import delete, select
+
+from ..db.schema import deployment_steps, deployments, projects, services
+from .domain import Deployment, DeploymentStep, DockerService, Project, utcnow
+
+
+class ProjectRepository(Protocol):
+    def list_projects(self) -> List[Project]:
+        ...
+
+    def get_project(self, project_id: str) -> Optional[Project]:
+        ...
+
+    def save_project(self, project: Project) -> Project:
+        ...
+
+    def delete_project(self, project_id: str) -> bool:
+        ...
+
+
+class ServiceRepository(Protocol):
+    def list_services(self, project_id: Optional[str] = None) -> List[DockerService]:
+        ...
+
+    def get_service(self, service_id: str) -> Optional[DockerService]:
+        ...
+
+    def save_service(self, service: DockerService) -> DockerService:
+        ...
+
+    def delete_service(self, service_id: str) -> bool:
+        ...
+
+
+class DeploymentRepository(Protocol):
+    def list_deployments(
+        self,
+        project_id: Optional[str] = None,
+        service_id: Optional[str] = None,
+    ) -> List[Deployment]:
+        ...
+
+    def get_deployment(self, deployment_id: str) -> Optional[Deployment]:
+        ...
+
+    def save_deployment(self, deployment: Deployment) -> Deployment:
+        ...
+
+    def create_deployment(
+        self,
+        project_id: str,
+        service_id: str,
+        target_agent_id: str,
+        container_name: str,
+        image_tag: str,
+        resolved_image: str,
+        status: str = "Pending",
+    ) -> Deployment:
+        ...
+
+    def find_active(self, target_agent_id: str, container_name: str) -> Optional[Deployment]:
+        ...
+
+
+class PostgresProjectRepository:
+    def __init__(self, session_factory) -> None:
+        self.session_factory = session_factory
+
+    def list_projects(self) -> List[Project]:
+        with self.session_factory() as session:
+            rows = session.execute(select(projects).order_by(projects.c.created_at)).mappings().all()
+            return [self._project(row) for row in rows]
+
+    def get_project(self, project_id: str) -> Optional[Project]:
+        with self.session_factory() as session:
+            row = session.execute(
+                select(projects).where(projects.c.id == project_id)
+            ).mappings().first()
+            return self._project(row) if row else None
+
+    def save_project(self, project: Project) -> Project:
+        project.updated_at = utcnow()
+        with self.session_factory.begin() as session:
+            session.execute(delete(projects).where(projects.c.id == project.id))
+            session.execute(
+                projects.insert().values(
+                    id=project.id,
+                    name=project.name,
+                    description=project.description,
+                    created_at=project.created_at,
+                    updated_at=project.updated_at,
+                )
+            )
+        return project
+
+    def delete_project(self, project_id: str) -> bool:
+        with self.session_factory.begin() as session:
+            exists = session.execute(
+                select(projects.c.id).where(projects.c.id == project_id)
+            ).first()
+            if not exists:
+                return False
+            session.execute(delete(projects).where(projects.c.id == project_id))
+            return True
+
+    def _project(self, row) -> Project:
+        return Project(
+            id=row["id"],
+            name=row["name"],
+            description=row["description"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+
+class PostgresServiceRepository:
+    def __init__(self, session_factory) -> None:
+        self.session_factory = session_factory
+
+    def list_services(self, project_id: Optional[str] = None) -> List[DockerService]:
+        stmt = select(services).order_by(services.c.created_at)
+        if project_id is not None:
+            stmt = stmt.where(services.c.project_id == project_id)
+        with self.session_factory() as session:
+            rows = session.execute(stmt).mappings().all()
+            return [self._service(row) for row in rows]
+
+    def get_service(self, service_id: str) -> Optional[DockerService]:
+        with self.session_factory() as session:
+            row = session.execute(
+                select(services).where(services.c.id == service_id)
+            ).mappings().first()
+            return self._service(row) if row else None
+
+    def save_service(self, service: DockerService) -> DockerService:
+        service.updated_at = utcnow()
+        with self.session_factory.begin() as session:
+            session.execute(delete(services).where(services.c.id == service.id))
+            session.execute(
+                services.insert().values(
+                    id=service.id,
+                    project_id=service.project_id,
+                    name=service.name,
+                    default_agent_id=service.default_agent_id,
+                    container_name=service.container_name,
+                    image_repository=service.image_repository,
+                    ports=service.ports,
+                    env=service.env,
+                    volumes=service.volumes,
+                    network=service.network,
+                    restart_policy=service.restart_policy,
+                    health_check_port=service.health_check_port,
+                    health_check_path=service.health_check_path,
+                    health_check_timeout_seconds=service.health_check_timeout_seconds,
+                    health_check_interval_seconds=service.health_check_interval_seconds,
+                    health_check_retries=service.health_check_retries,
+                    created_at=service.created_at,
+                    updated_at=service.updated_at,
+                )
+            )
+        return service
+
+    def delete_service(self, service_id: str) -> bool:
+        with self.session_factory.begin() as session:
+            exists = session.execute(
+                select(services.c.id).where(services.c.id == service_id)
+            ).first()
+            if not exists:
+                return False
+            session.execute(delete(services).where(services.c.id == service_id))
+            return True
+
+    def _service(self, row) -> DockerService:
+        return DockerService(
+            id=row["id"],
+            project_id=row["project_id"],
+            name=row["name"],
+            default_agent_id=row["default_agent_id"],
+            container_name=row["container_name"],
+            image_repository=row["image_repository"],
+            ports=list(row["ports"] or []),
+            env=dict(row["env"] or {}),
+            volumes=list(row["volumes"] or []),
+            network=row["network"] or "",
+            restart_policy=row["restart_policy"] or "unless-stopped",
+            health_check_port=row["health_check_port"] or 0,
+            health_check_path=row["health_check_path"] or "/",
+            health_check_timeout_seconds=row["health_check_timeout_seconds"],
+            health_check_interval_seconds=row["health_check_interval_seconds"],
+            health_check_retries=row["health_check_retries"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+
+class PostgresDeploymentRepository:
+    def __init__(self, session_factory) -> None:
+        self.session_factory = session_factory
+
+    def list_deployments(
+        self,
+        project_id: Optional[str] = None,
+        service_id: Optional[str] = None,
+    ) -> List[Deployment]:
+        stmt = select(deployments).order_by(deployments.c.created_at.desc())
+        if project_id is not None:
+            stmt = stmt.where(deployments.c.project_id == project_id)
+        if service_id is not None:
+            stmt = stmt.where(deployments.c.service_id == service_id)
+        with self.session_factory() as session:
+            rows = session.execute(stmt).mappings().all()
+            return [self._deployment_with_steps(session, row) for row in rows]
+
+    def get_deployment(self, deployment_id: str) -> Optional[Deployment]:
+        with self.session_factory() as session:
+            row = session.execute(
+                select(deployments).where(deployments.c.id == deployment_id)
+            ).mappings().first()
+            return self._deployment_with_steps(session, row) if row else None
+
+    def save_deployment(self, deployment: Deployment) -> Deployment:
+        deployment.updated_at = utcnow()
+        with self.session_factory.begin() as session:
+            session.execute(delete(deployment_steps).where(deployment_steps.c.deployment_id == deployment.id))
+            session.execute(delete(deployments).where(deployments.c.id == deployment.id))
+            session.execute(
+                deployments.insert().values(
+                    id=deployment.id,
+                    project_id=deployment.project_id,
+                    service_id=deployment.service_id,
+                    target_agent_id=deployment.target_agent_id,
+                    container_name=deployment.container_name,
+                    image_tag=deployment.image_tag,
+                    resolved_image=deployment.resolved_image,
+                    status=deployment.status,
+                    created_at=deployment.created_at,
+                    updated_at=deployment.updated_at,
+                    started_at=deployment.started_at,
+                    finished_at=deployment.finished_at,
+                )
+            )
+            for index, step in enumerate(deployment.steps):
+                session.execute(
+                    deployment_steps.insert().values(
+                        id=step.id,
+                        deployment_id=deployment.id,
+                        name=step.name,
+                        status=step.status,
+                        command=step.command,
+                        stdout=step.stdout,
+                        stderr=step.stderr,
+                        started_at=step.started_at,
+                        finished_at=step.finished_at,
+                        exit_code=step.exit_code,
+                    )
+                )
+        return deployment
+
+    def create_deployment(
+        self,
+        project_id: str,
+        service_id: str,
+        target_agent_id: str,
+        container_name: str,
+        image_tag: str,
+        resolved_image: str,
+        status: str = "Pending",
+    ) -> Deployment:
+        deployment = Deployment(
+            id=str(uuid.uuid4()),
+            project_id=project_id,
+            service_id=service_id,
+            target_agent_id=target_agent_id,
+            container_name=container_name,
+            image_tag=image_tag,
+            resolved_image=resolved_image,
+            status=status,
+        )
+        return self.save_deployment(deployment)
+
+    def find_active(self, target_agent_id: str, container_name: str) -> Optional[Deployment]:
+        with self.session_factory() as session:
+            row = session.execute(
+                select(deployments)
+                .where(deployments.c.target_agent_id == target_agent_id)
+                .where(deployments.c.container_name == container_name)
+                .where(deployments.c.status.in_(["Pending", "Running"]))
+            ).mappings().first()
+            return self._deployment_with_steps(session, row) if row else None
+
+    def _deployment_with_steps(self, session, row) -> Deployment:
+        step_rows = session.execute(
+            select(deployment_steps)
+            .where(deployment_steps.c.deployment_id == row["id"])
+            .order_by(deployment_steps.c.started_at, deployment_steps.c.name)
+        ).mappings().all()
+        return Deployment(
+            id=row["id"],
+            project_id=row["project_id"],
+            service_id=row["service_id"],
+            target_agent_id=row["target_agent_id"],
+            container_name=row["container_name"],
+            image_tag=row["image_tag"],
+            resolved_image=row["resolved_image"],
+            status=row["status"],
+            steps=[self._step(step_row) for step_row in step_rows],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+            started_at=row["started_at"],
+            finished_at=row["finished_at"],
+        )
+
+    def _step(self, row) -> DeploymentStep:
+        return DeploymentStep(
+            id=row["id"],
+            deployment_id=row["deployment_id"],
+            name=row["name"],
+            status=row["status"],
+            command=row["command"] or "",
+            stdout=row["stdout"] or "",
+            stderr=row["stderr"] or "",
+            started_at=row["started_at"],
+            finished_at=row["finished_at"],
+            exit_code=row["exit_code"],
+        )

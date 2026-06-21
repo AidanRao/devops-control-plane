@@ -151,3 +151,132 @@ class UpdateTerminalSessionRequest(BaseModel):
 
 class DeleteTerminalSessionResponse(BaseModel):
     ok: bool
+
+
+class ProjectPayload(BaseModel):
+    name: str = Field(..., max_length=100)
+    description: str = Field(default="", max_length=1000)
+
+
+class ProjectView(BaseModel):
+    id: str
+    name: str
+    description: str = ""
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProjectsResponse(BaseModel):
+    items: List[ProjectView] = Field(default_factory=list)
+
+
+class ServicePayload(BaseModel):
+    name: str = Field(..., max_length=100)
+    default_agent_id: str = Field(..., max_length=200)
+    container_name: str = Field(..., max_length=200)
+    image_repository: str = Field(..., max_length=500)
+    ports: List[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+    volumes: List[str] = Field(default_factory=list)
+    network: str = Field(default="", max_length=200)
+    restart_policy: str = Field(default="unless-stopped", max_length=80)
+    health_check_port: int = Field(default=0, ge=0)
+    health_check_path: str = Field(default="/", max_length=500)
+    health_check_timeout_seconds: int = Field(default=5, ge=1)
+    health_check_interval_seconds: int = Field(default=2, ge=0)
+    health_check_retries: int = Field(default=5, ge=1)
+
+
+class ComposeServiceConfigRequest(BaseModel):
+    content: str = Field(..., min_length=1)
+
+
+class ServiceView(ServicePayload):
+    id: str
+    project_id: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class ServicesResponse(BaseModel):
+    items: List[ServiceView] = Field(default_factory=list)
+
+
+class ContainerPortView(BaseModel):
+    private_port: str
+    type: str
+    public_address: str = ""
+    public_port: str = ""
+
+
+class ContainerResourceUsageView(BaseModel):
+    cpu_percent: Optional[float] = None
+    memory_usage: str = ""
+    memory_limit: str = ""
+    memory_percent: Optional[float] = None
+
+
+class ContainerStatusView(BaseModel):
+    agent_id: str
+    container_name: str
+    exists: bool
+    running: bool
+    status: str
+    image: str = ""
+    started_at: str = ""
+    finished_at: str = ""
+    restart_count: int = 0
+    env: dict[str, str] = Field(default_factory=dict)
+    ports: List[ContainerPortView] = Field(default_factory=list)
+    resources: Optional[ContainerResourceUsageView] = None
+
+
+class ContainerLogsView(BaseModel):
+    agent_id: str
+    container_name: str
+    logs: str = ""
+
+
+class ContainerActionResponse(BaseModel):
+    action: str
+    agent_id: str
+    container_name: str
+    ok: bool
+    message: str = ""
+
+
+class CreateDeploymentRequest(BaseModel):
+    image_tag: str = Field(..., max_length=200)
+
+
+class DeploymentStepView(BaseModel):
+    id: str
+    deployment_id: str
+    name: str
+    status: str
+    command: str = ""
+    stdout: str = ""
+    stderr: str = ""
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+    exit_code: Optional[int] = None
+
+
+class DeploymentView(BaseModel):
+    id: str
+    project_id: str
+    service_id: str
+    target_agent_id: str
+    container_name: str
+    image_tag: str
+    resolved_image: str
+    status: str
+    steps: List[DeploymentStepView] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+
+
+class DeploymentsResponse(BaseModel):
+    items: List[DeploymentView] = Field(default_factory=list)

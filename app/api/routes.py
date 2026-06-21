@@ -4,13 +4,28 @@ from ..schemas.rest import (
     AgentCommandHistoryResponse,
     AgentsResponse,
     AgentInfo,
+    ContainerActionResponse,
+    ContainerLogsView,
+    ContainerResourceUsageView,
+    ContainerStatusView,
+    ContainerPortView,
     CommandStatusResponse,
+    ComposeServiceConfigRequest,
+    CreateDeploymentRequest,
     CreateTerminalSessionRequest,
     CreateTerminalSessionResponse,
     CreateCommandRequest,
     CreateCommandResponse,
     DeleteTerminalSessionResponse,
+    DeploymentView,
+    DeploymentsResponse,
     ListTerminalSessionsResponse,
+    ProjectPayload,
+    ProjectsResponse,
+    ProjectView,
+    ServicePayload,
+    ServicesResponse,
+    ServiceView,
     TerminalSessionSnapshot,
     UpdateAgentRemarkRequest,
     UpdateAgentRemarkResponse,
@@ -22,6 +37,8 @@ from ..services.commands import (
     list_commands_for_agent,
 )
 from ..services.agent_registry import agent_registry
+from ..deployments import container_runtime_service, deployment_service, project_service, service_service
+from ..deployments.services import parse_compose_service_config
 from ..services.terminal_sessions import terminal_sessions
 from ..ws.manager import manager
 from ..schemas.ws import CommandPushPayload, TerminalSessionClosePayload, TerminalSessionOpenPayload
@@ -30,6 +47,359 @@ import uuid
 
 
 router = APIRouter()
+
+
+def _project_view(project) -> ProjectView:
+    return ProjectView(
+        id=project.id,
+        name=project.name,
+        description=project.description,
+        created_at=project.created_at,
+        updated_at=project.updated_at,
+    )
+
+
+def _service_view(service) -> ServiceView:
+    return ServiceView(
+        id=service.id,
+        project_id=service.project_id,
+        name=service.name,
+        default_agent_id=service.default_agent_id,
+        container_name=service.container_name,
+        image_repository=service.image_repository,
+        ports=service.ports,
+        env=service.env,
+        volumes=service.volumes,
+        network=service.network,
+        restart_policy=service.restart_policy,
+        health_check_port=service.health_check_port,
+        health_check_path=service.health_check_path,
+        health_check_timeout_seconds=service.health_check_timeout_seconds,
+        health_check_interval_seconds=service.health_check_interval_seconds,
+        health_check_retries=service.health_check_retries,
+        created_at=service.created_at,
+        updated_at=service.updated_at,
+    )
+
+
+def _deployment_view(deployment) -> DeploymentView:
+    return DeploymentView(
+        id=deployment.id,
+        project_id=deployment.project_id,
+        service_id=deployment.service_id,
+        target_agent_id=deployment.target_agent_id,
+        container_name=deployment.container_name,
+        image_tag=deployment.image_tag,
+        resolved_image=deployment.resolved_image,
+        status=deployment.status,
+        steps=[
+            {
+                "id": step.id,
+                "deployment_id": step.deployment_id,
+                "name": step.name,
+                "status": step.status,
+                "command": step.command,
+                "stdout": step.stdout,
+                "stderr": step.stderr,
+                "started_at": step.started_at,
+                "finished_at": step.finished_at,
+                "exit_code": step.exit_code,
+            }
+            for step in deployment.steps
+        ],
+        created_at=deployment.created_at,
+        updated_at=deployment.updated_at,
+        started_at=deployment.started_at,
+        finished_at=deployment.finished_at,
+    )
+
+
+def _container_status_view(status) -> ContainerStatusView:
+    return ContainerStatusView(
+        agent_id=status.agent_id,
+        container_name=status.container_name,
+        exists=status.exists,
+        running=status.running,
+        status=status.status,
+        image=status.image,
+        started_at=status.started_at,
+        finished_at=status.finished_at,
+        restart_count=status.restart_count,
+        env=status.env,
+        ports=[
+            ContainerPortView(
+                private_port=item.private_port,
+                type=item.type,
+                public_address=item.public_address,
+                public_port=item.public_port,
+            )
+            for item in status.ports
+        ],
+        resources=(
+            ContainerResourceUsageView(
+                cpu_percent=status.resources.cpu_percent,
+                memory_usage=status.resources.memory_usage,
+                memory_limit=status.resources.memory_limit,
+                memory_percent=status.resources.memory_percent,
+            )
+            if status.resources
+            else None
+        ),
+    )
+
+
+def _container_logs_view(logs) -> ContainerLogsView:
+    return ContainerLogsView(
+        agent_id=logs.agent_id,
+        container_name=logs.container_name,
+        logs=logs.logs,
+    )
+
+
+def _container_action_response(result) -> ContainerActionResponse:
+    return ContainerActionResponse(
+        action=result.action,
+        agent_id=result.agent_id,
+        container_name=result.container_name,
+        ok=result.ok,
+        message=result.message,
+    )
+
+
+def _map_domain_error(exc: Exception) -> HTTPException:
+    message = str(exc)
+    if isinstance(exc, KeyError):
+        return HTTPException(status_code=404, detail=message.strip("'"))
+    if "already running" in message:
+        return HTTPException(status_code=409, detail=message)
+    if "offline" in message:
+        return HTTPException(status_code=503, detail=message)
+    return HTTPException(status_code=422, detail=message)
+
+
+@router.get("/projects", response_model=ProjectsResponse)
+async def list_projects() -> ProjectsResponse:
+    return ProjectsResponse(items=[_project_view(item) for item in project_service.list_projects()])
+
+
+@router.post("/projects", response_model=ProjectView)
+async def create_project_endpoint(body: ProjectPayload) -> ProjectView:
+    try:
+        return _project_view(project_service.create_project(body.name, body.description))
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.get("/projects/{project_id}", response_model=ProjectView)
+async def get_project_endpoint(project_id: str) -> ProjectView:
+    project = project_service.get_project(project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    return _project_view(project)
+
+
+@router.put("/projects/{project_id}", response_model=ProjectView)
+async def update_project_endpoint(project_id: str, body: ProjectPayload) -> ProjectView:
+    try:
+        return _project_view(
+            project_service.update_project(
+                project_id,
+                name=body.name,
+                description=body.description,
+            )
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.delete("/projects/{project_id}")
+async def delete_project_endpoint(project_id: str) -> dict:
+    if not project_service.delete_project(project_id):
+        raise HTTPException(status_code=404, detail="project not found")
+    return {"ok": True}
+
+
+@router.get("/projects/{project_id}/services", response_model=ServicesResponse)
+async def list_services_endpoint(project_id: str) -> ServicesResponse:
+    try:
+        services = service_service.list_services(project_id)
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+    return ServicesResponse(items=[_service_view(item) for item in services])
+
+
+@router.post("/projects/{project_id}/services", response_model=ServiceView)
+async def create_service_endpoint(project_id: str, body: ServicePayload) -> ServiceView:
+    try:
+        return _service_view(
+            service_service.create_service(
+                project_id=project_id,
+                **body.model_dump(),
+            )
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.post("/projects/{project_id}/services/compose/parse", response_model=ServicePayload)
+async def parse_compose_service_config_endpoint(
+    project_id: str,
+    body: ComposeServiceConfigRequest,
+) -> ServicePayload:
+    if project_service.get_project(project_id) is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    try:
+        return ServicePayload(**parse_compose_service_config(body.content))
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.get("/projects/{project_id}/services/{service_id}", response_model=ServiceView)
+async def get_service_endpoint(project_id: str, service_id: str) -> ServiceView:
+    service = service_service.get_service(project_id, service_id)
+    if service is None:
+        raise HTTPException(status_code=404, detail="service not found")
+    return _service_view(service)
+
+
+@router.put("/projects/{project_id}/services/{service_id}", response_model=ServiceView)
+async def update_service_endpoint(project_id: str, service_id: str, body: ServicePayload) -> ServiceView:
+    try:
+        return _service_view(
+            service_service.update_service(
+                project_id,
+                service_id,
+                **body.model_dump(),
+            )
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.delete("/projects/{project_id}/services/{service_id}")
+async def delete_service_endpoint(project_id: str, service_id: str) -> dict:
+    if not service_service.delete_service(project_id, service_id):
+        raise HTTPException(status_code=404, detail="service not found")
+    return {"ok": True}
+
+
+@router.get(
+    "/projects/{project_id}/services/{service_id}/container",
+    response_model=ContainerStatusView,
+)
+async def get_container_status_endpoint(project_id: str, service_id: str) -> ContainerStatusView:
+    try:
+        return _container_status_view(
+            await container_runtime_service.get_status(project_id, service_id)
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.get(
+    "/projects/{project_id}/services/{service_id}/container/logs",
+    response_model=ContainerLogsView,
+)
+async def get_container_logs_endpoint(project_id: str, service_id: str) -> ContainerLogsView:
+    try:
+        return _container_logs_view(
+            await container_runtime_service.get_logs(project_id, service_id)
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.post(
+    "/projects/{project_id}/services/{service_id}/container/stop",
+    response_model=ContainerActionResponse,
+)
+async def stop_container_endpoint(project_id: str, service_id: str) -> ContainerActionResponse:
+    try:
+        return _container_action_response(
+            await container_runtime_service.stop(project_id, service_id)
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.post(
+    "/projects/{project_id}/services/{service_id}/container/start",
+    response_model=ContainerActionResponse,
+)
+async def start_container_endpoint(project_id: str, service_id: str) -> ContainerActionResponse:
+    try:
+        return _container_action_response(
+            await container_runtime_service.start(project_id, service_id)
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.post(
+    "/projects/{project_id}/services/{service_id}/container/restart",
+    response_model=ContainerActionResponse,
+)
+async def restart_container_endpoint(project_id: str, service_id: str) -> ContainerActionResponse:
+    try:
+        return _container_action_response(
+            await container_runtime_service.restart(project_id, service_id)
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.post(
+    "/projects/{project_id}/services/{service_id}/container/delete",
+    response_model=ContainerActionResponse,
+)
+async def delete_container_endpoint(project_id: str, service_id: str) -> ContainerActionResponse:
+    try:
+        return _container_action_response(
+            await container_runtime_service.delete(project_id, service_id)
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.post(
+    "/projects/{project_id}/services/{service_id}/deployments",
+    response_model=DeploymentView,
+)
+async def create_deployment_endpoint(
+    project_id: str,
+    service_id: str,
+    body: CreateDeploymentRequest,
+) -> DeploymentView:
+    try:
+        deployment = await deployment_service.deploy_service(
+            project_id,
+            service_id,
+            body.image_tag,
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+    return _deployment_view(deployment)
+
+
+@router.get(
+    "/projects/{project_id}/services/{service_id}/deployments",
+    response_model=DeploymentsResponse,
+)
+async def list_deployments_endpoint(project_id: str, service_id: str) -> DeploymentsResponse:
+    return DeploymentsResponse(
+        items=[
+            _deployment_view(item)
+            for item in deployment_service.list_deployments(project_id, service_id)
+        ]
+    )
+
+
+@router.get("/deployments/{deployment_id}", response_model=DeploymentView)
+async def get_deployment_endpoint(deployment_id: str) -> DeploymentView:
+    deployment = deployment_service.get_deployment(deployment_id)
+    if deployment is None:
+        raise HTTPException(status_code=404, detail="deployment not found")
+    return _deployment_view(deployment)
 
 
 @router.post("/commands", response_model=CreateCommandResponse)

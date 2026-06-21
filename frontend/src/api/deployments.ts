@@ -1,0 +1,278 @@
+import http from './http'
+
+export interface Project {
+  id: string
+  name: string
+  description: string
+  created_at: string
+  updated_at: string
+}
+
+export interface ProjectPayload {
+  name: string
+  description: string
+}
+
+export interface DockerService {
+  id: string
+  project_id: string
+  name: string
+  default_agent_id: string
+  container_name: string
+  image_repository: string
+  ports: string[]
+  env: Record<string, string>
+  volumes: string[]
+  network: string
+  restart_policy: string
+  health_check_port: number
+  health_check_path: string
+  health_check_timeout_seconds: number
+  health_check_interval_seconds: number
+  health_check_retries: number
+  created_at: string
+  updated_at: string
+}
+
+export interface ServicePayload {
+  name: string
+  default_agent_id: string
+  container_name: string
+  image_repository: string
+  ports: string[]
+  env: Record<string, string>
+  volumes: string[]
+  network: string
+  restart_policy: string
+  health_check_port: number
+  health_check_path: string
+  health_check_timeout_seconds: number
+  health_check_interval_seconds: number
+  health_check_retries: number
+}
+
+export type ParsedComposeServiceConfig = ServicePayload
+
+export interface DeploymentStep {
+  id: string
+  deployment_id: string
+  name: string
+  status: string
+  command: string
+  stdout: string
+  stderr: string
+  started_at?: string | null
+  finished_at?: string | null
+  exit_code?: number | null
+}
+
+export interface Deployment {
+  id: string
+  project_id: string
+  service_id: string
+  target_agent_id: string
+  container_name: string
+  image_tag: string
+  resolved_image: string
+  status: string
+  steps: DeploymentStep[]
+  created_at: string
+  updated_at: string
+  started_at?: string | null
+  finished_at?: string | null
+}
+
+export interface ContainerPort {
+  private_port: string
+  type: string
+  public_address: string
+  public_port: string
+}
+
+export interface ContainerResourceUsage {
+  cpu_percent?: number | null
+  memory_usage: string
+  memory_limit: string
+  memory_percent?: number | null
+}
+
+export interface ContainerStatus {
+  agent_id: string
+  container_name: string
+  exists: boolean
+  running: boolean
+  status: string
+  image: string
+  started_at: string
+  finished_at: string
+  restart_count: number
+  env: Record<string, string>
+  ports: ContainerPort[]
+  resources?: ContainerResourceUsage | null
+}
+
+export interface ContainerLogs {
+  agent_id: string
+  container_name: string
+  logs: string
+}
+
+export interface ContainerActionResponse {
+  action: string
+  agent_id: string
+  container_name: string
+  ok: boolean
+  message: string
+}
+
+export async function fetchProjects(): Promise<Project[]> {
+  const { data } = await http.get<{ items: Project[] }>('/api/projects')
+  return data?.items ?? []
+}
+
+export async function createProject(payload: ProjectPayload): Promise<Project> {
+  const { data } = await http.post<Project>('/api/projects', payload)
+  return data
+}
+
+export async function updateProject(projectId: string, payload: ProjectPayload): Promise<Project> {
+  const { data } = await http.put<Project>(`/api/projects/${encodeURIComponent(projectId)}`, payload)
+  return data
+}
+
+export async function fetchProject(projectId: string): Promise<Project> {
+  const { data } = await http.get<Project>(`/api/projects/${encodeURIComponent(projectId)}`)
+  return data
+}
+
+export async function fetchServices(projectId: string): Promise<DockerService[]> {
+  const { data } = await http.get<{ items: DockerService[] }>(
+    `/api/projects/${encodeURIComponent(projectId)}/services`,
+  )
+  return data?.items ?? []
+}
+
+export async function createService(
+  projectId: string,
+  payload: ServicePayload,
+): Promise<DockerService> {
+  const { data } = await http.post<DockerService>(
+    `/api/projects/${encodeURIComponent(projectId)}/services`,
+    payload,
+  )
+  return data
+}
+
+export async function parseComposeServiceConfig(
+  projectId: string,
+  content: string,
+): Promise<ParsedComposeServiceConfig> {
+  const { data } = await http.post<ParsedComposeServiceConfig>(
+    `/api/projects/${encodeURIComponent(projectId)}/services/compose/parse`,
+    { content },
+  )
+  return data
+}
+
+export async function updateService(
+  projectId: string,
+  serviceId: string,
+  payload: ServicePayload,
+): Promise<DockerService> {
+  const { data } = await http.put<DockerService>(
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}`,
+    payload,
+  )
+  return data
+}
+
+export async function fetchService(projectId: string, serviceId: string): Promise<DockerService> {
+  const { data } = await http.get<DockerService>(
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}`,
+  )
+  return data
+}
+
+export async function fetchContainerStatus(
+  projectId: string,
+  serviceId: string,
+): Promise<ContainerStatus> {
+  const { data } = await http.get<ContainerStatus>(
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/container`,
+  )
+  return data
+}
+
+export async function fetchContainerLogs(
+  projectId: string,
+  serviceId: string,
+): Promise<ContainerLogs> {
+  const { data } = await http.get<ContainerLogs>(
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/container/logs`,
+  )
+  return data
+}
+
+export async function stopServiceContainer(
+  projectId: string,
+  serviceId: string,
+): Promise<ContainerActionResponse> {
+  const { data } = await http.post<ContainerActionResponse>(
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/container/stop`,
+  )
+  return data
+}
+
+export async function startServiceContainer(
+  projectId: string,
+  serviceId: string,
+): Promise<ContainerActionResponse> {
+  const { data } = await http.post<ContainerActionResponse>(
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/container/start`,
+  )
+  return data
+}
+
+export async function restartServiceContainer(
+  projectId: string,
+  serviceId: string,
+): Promise<ContainerActionResponse> {
+  const { data } = await http.post<ContainerActionResponse>(
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/container/restart`,
+  )
+  return data
+}
+
+export async function deleteServiceContainer(
+  projectId: string,
+  serviceId: string,
+): Promise<ContainerActionResponse> {
+  const { data } = await http.post<ContainerActionResponse>(
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/container/delete`,
+  )
+  return data
+}
+
+export async function createDeployment(
+  projectId: string,
+  serviceId: string,
+  imageTag: string,
+): Promise<Deployment> {
+  const { data } = await http.post<Deployment>(
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/deployments`,
+    { image_tag: imageTag },
+  )
+  return data
+}
+
+export async function fetchDeployments(projectId: string, serviceId: string): Promise<Deployment[]> {
+  const { data } = await http.get<{ items: Deployment[] }>(
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/deployments`,
+  )
+  return data?.items ?? []
+}
+
+export async function fetchDeployment(deploymentId: string): Promise<Deployment> {
+  const { data } = await http.get<Deployment>(`/api/deployments/${encodeURIComponent(deploymentId)}`)
+  return data
+}
