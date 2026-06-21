@@ -7,7 +7,7 @@ __pycache__/
 .vscode/
 .trae/
 .claude/
-docs
+
 
 app/static/
 app/data/

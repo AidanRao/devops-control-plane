@@ -9,8 +9,10 @@ import {
   ElEmpty,
   ElInput,
   ElMessage,
+  ElOption,
   ElPopconfirm,
   ElProgress,
+  ElSelect,
   ElTable,
   ElTableColumn,
   ElTag,
@@ -20,10 +22,13 @@ import { fetchAgents, type AgentInfo } from '@/api/agents'
 import ServiceConfigDialog from '@/components/ServiceConfigDialog.vue'
 import {
   createDeployment,
+  createImageBuild,
   deleteServiceContainer,
   fetchContainerLogs,
   fetchContainerStatus,
   fetchDeployments,
+  fetchImageBuildBranches,
+  fetchImageBuilds,
   fetchProject,
   fetchService,
   restartServiceContainer,
@@ -34,6 +39,7 @@ import {
   type ContainerStatus,
   type Deployment,
   type DockerService,
+  type ImageBuild,
   type Project,
   type ServicePayload,
 } from '@/api/deployments'
@@ -43,9 +49,13 @@ const router = useRouter()
 const project = ref<Project | null>(null)
 const service = ref<DockerService | null>(null)
 const deployments = ref<Deployment[]>([])
+const imageBuilds = ref<ImageBuild[]>([])
+const imageBuildBranches = ref<string[]>([])
 const agents = ref<AgentInfo[]>([])
 const loading = ref(false)
 const deploying = ref(false)
+const buildingImage = ref(false)
+const branchesLoading = ref(false)
 const editDialogVisible = ref(false)
 const savingService = ref(false)
 const containerStatus = ref<ContainerStatus | null>(null)
@@ -60,6 +70,8 @@ const restarting = ref(false)
 const deleting = ref(false)
 const deleteDialogVisible = ref(false)
 const imageTag = ref('')
+const buildBranch = ref('main')
+const buildTag = ref('')
 const activeRuntimeTab = ref<'logs' | 'stats' | 'history'>('logs')
 
 const runtimeTabs = [
@@ -71,6 +83,11 @@ const runtimeTabs = [
 const resolvedPreview = computed(() => {
   if (!service.value || !imageTag.value.trim()) return ''
   return `${service.value.image_repository}:${imageTag.value.trim()}`
+})
+
+const buildImagePreview = computed(() => {
+  if (!service.value || !buildTag.value.trim()) return ''
+  return `${service.value.image_repository}:${buildTag.value.trim()}`
 })
 
 const runtimeImage = computed(() => containerStatus.value?.image || service.value?.image_repository || '-')
@@ -90,16 +107,23 @@ const runtimeStatusLabel = computed(() => {
 async function load() {
   loading.value = true
   try {
-    const [projectData, serviceData, deploymentData, agentData] = await Promise.all([
+    const [projectData, serviceData, deploymentData, imageBuildData, agentData] = await Promise.all([
       fetchProject(props.projectId),
       fetchService(props.projectId, props.serviceId),
       fetchDeployments(props.projectId, props.serviceId),
+      fetchImageBuilds(props.projectId, props.serviceId),
       fetchAgents(),
     ])
     project.value = projectData
     service.value = serviceData
     deployments.value = deploymentData
+    imageBuilds.value = imageBuildData
     agents.value = agentData
+    if (serviceData.build_enabled) {
+      await loadImageBuildBranches(false)
+    } else {
+      imageBuildBranches.value = []
+    }
     await refreshRuntime(false)
   } finally {
     loading.value = false
@@ -255,6 +279,51 @@ async function submitDeployment() {
   }
 }
 
+async function loadImageBuildBranches(showMessage = true) {
+  branchesLoading.value = true
+  try {
+    imageBuildBranches.value = await fetchImageBuildBranches(props.projectId, props.serviceId)
+    if (imageBuildBranches.value.length && !imageBuildBranches.value.includes(buildBranch.value)) {
+      buildBranch.value = imageBuildBranches.value[0]
+    }
+    if (!imageBuildBranches.value.length) buildBranch.value = ''
+    if (showMessage) ElMessage.success('分支列表已刷新')
+  } catch (e: any) {
+    imageBuildBranches.value = []
+    if (showMessage) ElMessage.error(e?.response?.data?.detail || '读取分支列表失败')
+  } finally {
+    branchesLoading.value = false
+  }
+}
+
+async function submitImageBuild() {
+  if (!service.value?.build_enabled) {
+    ElMessage.warning('当前服务未启用镜像构建')
+    return
+  }
+  const branch = buildBranch.value.trim()
+  const tag = buildTag.value.trim()
+  if (!branch || !tag) {
+    ElMessage.warning('分支和镜像 tag 不能为空')
+    return
+  }
+  if (tag.includes('/') || tag.includes(':')) {
+    ElMessage.warning('只填写 tag，不填写完整镜像')
+    return
+  }
+  buildingImage.value = true
+  try {
+    const build = await createImageBuild(props.projectId, props.serviceId, branch, tag)
+    buildTag.value = ''
+    await load()
+    await router.push({ name: 'image-build-detail', params: { buildId: build.id } })
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '构建失败')
+  } finally {
+    buildingImage.value = false
+  }
+}
+
 function openEditDialog() {
   editDialogVisible.value = true
 }
@@ -304,6 +373,20 @@ watch(() => [props.projectId, props.serviceId], load)
           <el-descriptions-item label="容器">{{ service.container_name }}</el-descriptions-item>
           <el-descriptions-item label="默认 Agent">{{ service.default_agent_id }}</el-descriptions-item>
           <el-descriptions-item label="镜像仓库">{{ service.image_repository }}</el-descriptions-item>
+          <el-descriptions-item label="镜像构建">
+            <el-tag size="small" :type="service.build_enabled ? 'success' : 'info'">
+              {{ service.build_enabled ? '已启用' : '未启用' }}
+            </el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="service.build_enabled" label="构建 Agent">
+            {{ service.build_agent_id || '-' }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="service.build_enabled" label="Git 仓库">
+            {{ service.git_repository || '-' }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="service.build_enabled" label="构建目录">
+            {{ service.build_context_dir || '.' }}
+          </el-descriptions-item>
           <el-descriptions-item label="端口">
             <div v-if="service.ports.length" class="tag-list">
               <el-tag v-for="port in service.ports" :key="port" size="small">{{ port }}</el-tag>
@@ -345,6 +428,69 @@ watch(() => [props.projectId, props.serviceId], load)
           </el-button>
         </div>
         <div class="resolved-image">{{ resolvedPreview || service?.image_repository || '-' }}</div>
+      </section>
+
+      <section class="panel build-panel">
+        <div class="panel-title">镜像构建</div>
+        <div v-if="service?.build_enabled" class="build-config-meta">
+          <span>Agent {{ service.build_agent_id || '-' }}</span>
+          <span class="mono">{{ service.git_repository || '-' }}</span>
+          <span class="mono">{{ service.build_context_dir || '.' }}</span>
+        </div>
+        <div v-if="service?.build_enabled" class="build-row">
+          <el-select
+            v-model="buildBranch"
+            filterable
+            default-first-option
+            placeholder="Git 分支"
+            :loading="branchesLoading"
+            :disabled="buildingImage"
+          >
+            <el-option
+              v-for="branch in imageBuildBranches"
+              :key="branch"
+              :label="branch"
+              :value="branch"
+            />
+          </el-select>
+          <el-input
+            v-model="buildTag"
+            placeholder="镜像 tag"
+            :disabled="buildingImage"
+            @keyup.enter="submitImageBuild"
+          />
+          <el-button :icon="Refresh" :loading="branchesLoading" :disabled="buildingImage" @click="loadImageBuildBranches()">
+            刷新分支
+          </el-button>
+          <el-button type="primary" :icon="Upload" :loading="buildingImage" @click="submitImageBuild">
+            构建并推送
+          </el-button>
+        </div>
+        <div v-if="service?.build_enabled" class="resolved-image">
+          {{ buildImagePreview || service?.image_repository || '-' }}
+        </div>
+        <el-empty v-else description="未启用镜像构建" :image-size="60" />
+        <el-table v-if="imageBuilds.length" :data="imageBuilds" size="small" class="build-table">
+          <el-table-column prop="git_branch" label="分支" min-width="120" />
+          <el-table-column prop="image_tag" label="Tag" min-width="120" />
+          <el-table-column prop="resolved_image" label="镜像" min-width="220" show-overflow-tooltip />
+          <el-table-column prop="agent_id" label="Agent" min-width="130" show-overflow-tooltip />
+          <el-table-column label="状态" width="110">
+            <template #default="{ row }: { row: ImageBuild }">
+              <el-tag size="small" :type="statusType(row.status)">{{ row.status }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="90">
+            <template #default="{ row }: { row: ImageBuild }">
+              <router-link
+                class="name-link"
+                :to="{ name: 'image-build-detail', params: { buildId: row.id } }"
+              >
+                查看
+              </router-link>
+            </template>
+          </el-table-column>
+        </el-table>
       </section>
 
       <section class="panel runtime-panel">
@@ -643,10 +789,33 @@ h1 {
 .publish-panel {
   align-self: start;
 }
+.build-panel {
+  align-self: start;
+}
 .publish-row {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 8px;
+}
+.build-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.9fr) minmax(120px, 0.8fr) auto auto;
+  gap: 8px;
+}
+.build-config-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-bottom: 10px;
+  color: #64748b;
+  font-size: 12px;
+}
+.build-config-meta span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.build-table {
+  margin-top: 12px;
 }
 .resolved-image {
   margin-top: 8px;
@@ -923,7 +1092,8 @@ h1 {
   .page-header,
   .layout,
   .runtime-hero,
-  .stats-layout {
+  .stats-layout,
+  .build-row {
     grid-template-columns: 1fr;
   }
   .runtime-control {

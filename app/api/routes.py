@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 
 from ..schemas.rest import (
     AgentCommandHistoryResponse,
@@ -12,6 +12,8 @@ from ..schemas.rest import (
     CommandStatusResponse,
     ComposeServiceConfigRequest,
     CreateDeploymentRequest,
+    CreateImageBuildRequest,
+    CreateTaskResponse,
     CreateTerminalSessionRequest,
     CreateTerminalSessionResponse,
     CreateCommandRequest,
@@ -19,6 +21,9 @@ from ..schemas.rest import (
     DeleteTerminalSessionResponse,
     DeploymentView,
     DeploymentsResponse,
+    ImageBuildBranchesResponse,
+    ImageBuildView,
+    ImageBuildsResponse,
     ListTerminalSessionsResponse,
     ProjectPayload,
     ProjectsResponse,
@@ -37,7 +42,13 @@ from ..services.commands import (
     list_commands_for_agent,
 )
 from ..services.agent_registry import agent_registry
-from ..deployments import container_runtime_service, deployment_service, project_service, service_service
+from ..deployments import (
+    container_runtime_service,
+    deployment_service,
+    image_build_service,
+    project_service,
+    service_service,
+)
 from ..deployments.services import parse_compose_service_config
 from ..services.terminal_sessions import terminal_sessions
 from ..ws.manager import manager
@@ -67,6 +78,10 @@ def _service_view(service) -> ServiceView:
         default_agent_id=service.default_agent_id,
         container_name=service.container_name,
         image_repository=service.image_repository,
+        build_enabled=service.build_enabled,
+        build_agent_id=service.build_agent_id,
+        git_repository=service.git_repository,
+        build_context_dir=service.build_context_dir,
         ports=service.ports,
         env=service.env,
         volumes=service.volumes,
@@ -111,6 +126,40 @@ def _deployment_view(deployment) -> DeploymentView:
         updated_at=deployment.updated_at,
         started_at=deployment.started_at,
         finished_at=deployment.finished_at,
+    )
+
+
+def _image_build_view(build) -> ImageBuildView:
+    return ImageBuildView(
+        id=build.id,
+        project_id=build.project_id,
+        service_id=build.service_id,
+        agent_id=build.agent_id,
+        git_repository=build.git_repository,
+        git_branch=build.git_branch,
+        build_context_dir=build.build_context_dir,
+        image_tag=build.image_tag,
+        resolved_image=build.resolved_image,
+        status=build.status,
+        steps=[
+            {
+                "id": step.id,
+                "build_id": step.build_id,
+                "name": step.name,
+                "status": step.status,
+                "command": step.command,
+                "stdout": step.stdout,
+                "stderr": step.stderr,
+                "started_at": step.started_at,
+                "finished_at": step.finished_at,
+                "exit_code": step.exit_code,
+            }
+            for step in build.steps
+        ],
+        created_at=build.created_at,
+        updated_at=build.updated_at,
+        started_at=build.started_at,
+        finished_at=build.finished_at,
     )
 
 
@@ -363,22 +412,24 @@ async def delete_container_endpoint(project_id: str, service_id: str) -> Contain
 
 @router.post(
     "/projects/{project_id}/services/{service_id}/deployments",
-    response_model=DeploymentView,
+    response_model=CreateTaskResponse,
 )
 async def create_deployment_endpoint(
     project_id: str,
     service_id: str,
     body: CreateDeploymentRequest,
-) -> DeploymentView:
+    background_tasks: BackgroundTasks,
+) -> CreateTaskResponse:
     try:
-        deployment = await deployment_service.deploy_service(
+        deployment = deployment_service.start_deployment(
             project_id,
             service_id,
             body.image_tag,
         )
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
-    return _deployment_view(deployment)
+    background_tasks.add_task(deployment_service.run_deployment_job, deployment.id)
+    return CreateTaskResponse(id=deployment.id)
 
 
 @router.get(
@@ -400,6 +451,66 @@ async def get_deployment_endpoint(deployment_id: str) -> DeploymentView:
     if deployment is None:
         raise HTTPException(status_code=404, detail="deployment not found")
     return _deployment_view(deployment)
+
+
+@router.post(
+    "/projects/{project_id}/services/{service_id}/image-builds",
+    response_model=CreateTaskResponse,
+)
+async def create_image_build_endpoint(
+    project_id: str,
+    service_id: str,
+    body: CreateImageBuildRequest,
+    background_tasks: BackgroundTasks,
+) -> CreateTaskResponse:
+    try:
+        build = image_build_service.start_build(
+            project_id,
+            service_id,
+            body.git_branch,
+            body.image_tag,
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+    background_tasks.add_task(image_build_service.run_build_job, build.id)
+    return CreateTaskResponse(id=build.id)
+
+
+@router.get(
+    "/projects/{project_id}/services/{service_id}/image-builds",
+    response_model=ImageBuildsResponse,
+)
+async def list_image_builds_endpoint(project_id: str, service_id: str) -> ImageBuildsResponse:
+    return ImageBuildsResponse(
+        items=[
+            _image_build_view(item)
+            for item in image_build_service.list_builds(project_id, service_id)
+        ]
+    )
+
+
+@router.get(
+    "/projects/{project_id}/services/{service_id}/image-build-branches",
+    response_model=ImageBuildBranchesResponse,
+)
+async def list_image_build_branches_endpoint(
+    project_id: str,
+    service_id: str,
+) -> ImageBuildBranchesResponse:
+    try:
+        return ImageBuildBranchesResponse(
+            items=await image_build_service.list_remote_branches(project_id, service_id)
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.get("/image-builds/{build_id}", response_model=ImageBuildView)
+async def get_image_build_endpoint(build_id: str) -> ImageBuildView:
+    build = image_build_service.get_build(build_id)
+    if build is None:
+        raise HTTPException(status_code=404, detail="image build not found")
+    return _image_build_view(build)
 
 
 @router.post("/commands", response_model=CreateCommandResponse)

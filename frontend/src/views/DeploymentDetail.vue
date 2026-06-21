@@ -1,29 +1,55 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ElButton,
   ElDescriptions,
   ElDescriptionsItem,
-  ElEmpty,
-  ElTable,
-  ElTableColumn,
   ElTag,
 } from 'element-plus'
 import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
-import { fetchDeployment, type Deployment, type DeploymentStep } from '@/api/deployments'
+import { fetchDeployment, type Deployment } from '@/api/deployments'
+import StepNode from '@/components/StepNode.vue'
+import StepDetailPanel from '@/components/StepDetailPanel.vue'
 
 const props = defineProps<{ deploymentId: string }>()
 const router = useRouter()
 const deployment = ref<Deployment | null>(null)
 const loading = ref(false)
+const activeStepIndex = ref<number | null>(null)
+let pollingTimer: number | undefined
 
-async function load() {
-  loading.value = true
+function isActiveStatus(status: string): boolean {
+  return status === 'Pending' || status === 'Running'
+}
+
+function stopPolling() {
+  if (pollingTimer !== undefined) {
+    window.clearInterval(pollingTimer)
+    pollingTimer = undefined
+  }
+}
+
+function syncPolling() {
+  if (deployment.value && isActiveStatus(deployment.value.status)) {
+    if (pollingTimer === undefined) {
+      pollingTimer = window.setInterval(() => {
+        void load(false).catch(stopPolling)
+      }, 2000)
+    }
+    return
+  }
+  stopPolling()
+}
+
+async function load(showLoading = true) {
+  if (loading.value) return
+  if (showLoading) loading.value = true
   try {
     deployment.value = await fetchDeployment(props.deploymentId)
+    syncPolling()
   } finally {
-    loading.value = false
+    if (showLoading) loading.value = false
   }
 }
 
@@ -48,8 +74,24 @@ function goBack() {
   router.push({ name: 'projects' })
 }
 
+function handleStepClick(index: number) {
+  activeStepIndex.value = activeStepIndex.value === index ? null : index
+}
+
+const activeStep = computed(() => {
+  if (activeStepIndex.value === null || !deployment.value) return null
+  return deployment.value.steps[activeStepIndex.value] || null
+})
+
 onMounted(load)
-watch(() => props.deploymentId, load)
+watch(
+  () => props.deploymentId,
+  () => {
+    stopPolling()
+    void load()
+  },
+)
+onBeforeUnmount(stopPolling)
 </script>
 
 <template>
@@ -63,7 +105,7 @@ watch(() => props.deploymentId, load)
         <h1>部署详情</h1>
         <div class="subhead">{{ deployment?.resolved_image || props.deploymentId }}</div>
       </div>
-      <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+      <el-button :icon="Refresh" :loading="loading" @click="() => load()">刷新</el-button>
     </header>
 
     <section v-if="deployment" class="panel">
@@ -81,37 +123,26 @@ watch(() => props.deploymentId, load)
     </section>
 
     <section class="panel">
-      <div class="panel-title">步骤</div>
-      <el-table
-        :data="deployment?.steps ?? []"
-        v-loading="loading"
-        size="small"
-        stripe
-        border
-        empty-text=" "
-      >
-        <template #empty>
-          <el-empty description="暂无步骤" :image-size="72" />
-        </template>
-        <el-table-column label="状态" width="110">
-          <template #default="{ row }: { row: DeploymentStep }">
-            <el-tag size="small" :type="statusType(row.status)">{{ row.status }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="name" label="步骤" min-width="180" />
-        <el-table-column prop="exit_code" label="退出码" width="90" />
-        <el-table-column prop="command" label="命令" min-width="360" show-overflow-tooltip />
-      </el-table>
-    </section>
-
-    <section v-if="deployment" class="log-grid">
-      <div v-for="step in deployment.steps" :key="step.id" class="log-panel">
-        <div class="log-title">
-          <span>{{ step.name }}</span>
-          <el-tag size="small" :type="statusType(step.status)">{{ step.status }}</el-tag>
+      <div class="panel-title">执行步骤</div>
+      <div v-if="deployment && deployment.steps.length > 0" class="steps-wrapper">
+        <div class="steps-scroll-container">
+          <div class="steps-grid">
+            <StepNode
+              v-for="(step, index) in deployment.steps"
+              :key="step.id"
+              :step="step"
+              :index="index"
+              :total="deployment.steps.length"
+              :is-active="activeStepIndex === index"
+              @click="handleStepClick(index)"
+            />
+          </div>
         </div>
-        <pre v-if="step.command" class="command">{{ step.command }}</pre>
-        <pre class="log">{{ step.stdout || step.stderr || '-' }}</pre>
+        <StepDetailPanel :step="activeStep" />
+      </div>
+      <div v-else class="empty-state">
+        <div class="empty-icon">📋</div>
+        <div class="empty-text">暂无执行步骤</div>
       </div>
     </section>
   </div>
@@ -122,6 +153,7 @@ watch(() => props.deploymentId, load)
   min-height: 100%;
   padding: 24px;
   box-sizing: border-box;
+  background: #f8fafc;
 }
 .page-header {
   display: grid;
@@ -140,6 +172,11 @@ watch(() => props.deploymentId, load)
   border-radius: 999px;
   color: #334155;
   cursor: pointer;
+  transition: all 0.2s ease;
+}
+.back-btn:hover {
+  border-color: #cbd5e1;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 .back-icon {
   width: 16px;
@@ -151,6 +188,7 @@ watch(() => props.deploymentId, load)
 h1 {
   margin: 0;
   font-size: 22px;
+  font-weight: 700;
   color: #0f172a;
 }
 .subhead {
@@ -159,65 +197,62 @@ h1 {
   color: #64748b;
   overflow-wrap: anywhere;
 }
-.panel,
-.log-panel {
+.panel {
   background: #ffffff;
   border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  padding: 14px;
-  margin-bottom: 16px;
+  border-radius: 12px;
+  padding: 20px;
+  margin-bottom: 20px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
 }
 .panel-title {
-  font-size: 13px;
-  color: #64748b;
-  margin-bottom: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #475569;
+  margin-bottom: 16px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
 }
 .summary-row {
   margin-bottom: 12px;
 }
-.log-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-.log-panel {
-  margin-bottom: 0;
-  min-width: 0;
-}
-.log-title {
+.steps-wrapper {
   display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.steps-scroll-container {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 8px;
+  margin-bottom: 20px;
+}
+.steps-grid {
+  display: flex;
+  gap: 16px;
+  min-width: max-content;
+}
+.empty-state {
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-  font-size: 13px;
-  color: #334155;
+  justify-content: center;
+  padding: 48px 24px;
+  color: #94a3b8;
 }
-.command,
-.log {
-  margin: 0;
-  padding: 10px;
-  border-radius: 6px;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 12px;
+.empty-icon {
+  font-size: 48px;
+  margin-bottom: 12px;
+  opacity: 0.5;
 }
-.command {
-  background: #f8fafc;
-  color: #334155;
-  margin-bottom: 8px;
-}
-.log {
-  min-height: 70px;
-  background: #0f172a;
-  color: #e2e8f0;
+.empty-text {
+  font-size: 14px;
+  font-weight: 500;
 }
 @media (max-width: 900px) {
-  .page-header,
-  .log-grid {
+  .page-header {
     grid-template-columns: 1fr;
+    gap: 12px;
   }
 }
 </style>

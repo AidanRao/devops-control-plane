@@ -20,6 +20,10 @@ export interface DockerService {
   default_agent_id: string
   container_name: string
   image_repository: string
+  build_enabled: boolean
+  build_agent_id: string
+  git_repository: string
+  build_context_dir: string
   ports: string[]
   env: Record<string, string>
   volumes: string[]
@@ -39,6 +43,10 @@ export interface ServicePayload {
   default_agent_id: string
   container_name: string
   image_repository: string
+  build_enabled: boolean
+  build_agent_id: string
+  git_repository: string
+  build_context_dir: string
   ports: string[]
   env: Record<string, string>
   volumes: string[]
@@ -80,6 +88,41 @@ export interface Deployment {
   updated_at: string
   started_at?: string | null
   finished_at?: string | null
+}
+
+export interface ImageBuildStep {
+  id: string
+  build_id: string
+  name: string
+  status: string
+  command: string
+  stdout: string
+  stderr: string
+  started_at?: string | null
+  finished_at?: string | null
+  exit_code?: number | null
+}
+
+export interface ImageBuild {
+  id: string
+  project_id: string
+  service_id: string
+  agent_id: string
+  git_repository: string
+  git_branch: string
+  build_context_dir: string
+  image_tag: string
+  resolved_image: string
+  status: string
+  steps: ImageBuildStep[]
+  created_at: string
+  updated_at: string
+  started_at?: string | null
+  finished_at?: string | null
+}
+
+export interface CreatedTask {
+  id: string
 }
 
 export interface ContainerPort {
@@ -257,8 +300,8 @@ export async function createDeployment(
   projectId: string,
   serviceId: string,
   imageTag: string,
-): Promise<Deployment> {
-  const { data } = await http.post<Deployment>(
+): Promise<CreatedTask> {
+  const { data } = await http.post<CreatedTask>(
     `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/deployments`,
     { image_tag: imageTag },
   )
@@ -275,4 +318,39 @@ export async function fetchDeployments(projectId: string, serviceId: string): Pr
 export async function fetchDeployment(deploymentId: string): Promise<Deployment> {
   const { data } = await http.get<Deployment>(`/api/deployments/${encodeURIComponent(deploymentId)}`)
   return data
+}
+
+export async function createImageBuild(
+  projectId: string,
+  serviceId: string,
+  gitBranch: string,
+  imageTag: string,
+): Promise<CreatedTask> {
+  const { data } = await http.post<CreatedTask>(
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/image-builds`,
+    { git_branch: gitBranch, image_tag: imageTag },
+  )
+  return data
+}
+
+export async function fetchImageBuilds(projectId: string, serviceId: string): Promise<ImageBuild[]> {
+  const { data } = await http.get<{ items: ImageBuild[] }>(
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/image-builds`,
+  )
+  return data?.items ?? []
+}
+
+export async function fetchImageBuild(buildId: string): Promise<ImageBuild> {
+  const { data } = await http.get<ImageBuild>(`/api/image-builds/${encodeURIComponent(buildId)}`)
+  return data
+}
+
+export async function fetchImageBuildBranches(
+  projectId: string,
+  serviceId: string,
+): Promise<string[]> {
+  const { data } = await http.get<{ items: string[] }>(
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/image-build-branches`,
+  )
+  return data?.items ?? []
 }

@@ -5,8 +5,13 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 
 import yaml
 
-from .domain import Deployment, DockerService, Project, utcnow
-from .repositories import DeploymentRepository, ProjectRepository, ServiceRepository
+from .domain import Deployment, DockerService, ImageBuild, Project, utcnow
+from .repositories import (
+    DeploymentRepository,
+    ImageBuildRepository,
+    ProjectRepository,
+    ServiceRepository,
+)
 
 
 def parse_compose_service_config(content: str) -> Dict[str, object]:
@@ -205,6 +210,10 @@ class ServiceService:
             default_agent_id=str(values.get("default_agent_id") or "").strip(),
             container_name=str(values.get("container_name") or "").strip(),
             image_repository=str(values.get("image_repository") or "").strip().rstrip(":"),
+            build_enabled=bool(values.get("build_enabled") or False),
+            build_agent_id=str(values.get("build_agent_id") or "").strip(),
+            git_repository=str(values.get("git_repository") or "").strip(),
+            build_context_dir=str(values.get("build_context_dir") or ".").strip() or ".",
             ports=list(values.get("ports") or []),
             env=dict(values.get("env") or {}),
             volumes=list(values.get("volumes") or []),
@@ -241,6 +250,10 @@ class ServiceService:
         service.default_agent_id = service.default_agent_id.strip()
         service.container_name = service.container_name.strip()
         service.image_repository = service.image_repository.strip().rstrip(":")
+        service.build_enabled = bool(service.build_enabled)
+        service.build_agent_id = service.build_agent_id.strip()
+        service.git_repository = service.git_repository.strip()
+        service.build_context_dir = service.build_context_dir.strip() or "."
         service.network = service.network.strip()
         service.restart_policy = service.restart_policy.strip() or "unless-stopped"
         service.health_check_path = self._normalize_health_check_path(service.health_check_path)
@@ -268,6 +281,15 @@ class ServiceService:
             raise ValueError("container name is required")
         if not service.image_repository:
             raise ValueError("image repository is required")
+        if service.build_enabled:
+            if not service.build_agent_id:
+                raise ValueError("build agent is required")
+            if not self.agent_exists(service.build_agent_id):
+                raise ValueError("unknown build agent")
+            if not service.git_repository:
+                raise ValueError("git repository is required")
+            if not service.build_context_dir:
+                raise ValueError("build context directory is required")
         service.health_check_path = self._normalize_health_check_path(service.health_check_path)
         if service.health_check_port < 0:
             raise ValueError("health check port must not be negative")
@@ -304,7 +326,7 @@ class DeploymentService:
     def get_deployment(self, deployment_id: str) -> Optional[Deployment]:
         return self.repository.get_deployment(deployment_id)
 
-    async def deploy_service(
+    def start_deployment(
         self,
         project_id: str,
         service_id: str,
@@ -339,11 +361,139 @@ class DeploymentService:
         )
         deployment.started_at = utcnow()
         self.repository.save_deployment(deployment)
+        return deployment
 
+    async def run_deployment_job(self, deployment_id: str) -> Deployment:
+        deployment = self.repository.get_deployment(deployment_id)
+        if deployment is None:
+            raise KeyError("deployment not found")
+        if deployment.status != "Running":
+            return deployment
+
+        service = self.service_repository.get_service(deployment.service_id)
+        if service is None:
+            deployment.status = "Failed"
+            deployment.finished_at = utcnow()
+            deployment.updated_at = deployment.finished_at
+            self.repository.save_deployment(deployment)
+            return deployment
         try:
             await self.runner.run(deployment, service)
+        except Exception:
+            deployment.status = "Failed"
+            raise
         finally:
             deployment.finished_at = utcnow()
             deployment.updated_at = deployment.finished_at
             self.repository.save_deployment(deployment)
         return deployment
+
+
+class ImageBuildService:
+    def __init__(
+        self,
+        repository: ImageBuildRepository,
+        service_repository: ServiceRepository,
+        project_repository: ProjectRepository,
+        runner,
+        agent_online: Callable[[str], bool],
+    ) -> None:
+        self.repository = repository
+        self.service_repository = service_repository
+        self.project_repository = project_repository
+        self.runner = runner
+        self.agent_online = agent_online
+
+    def list_builds(self, project_id: str, service_id: str) -> List[ImageBuild]:
+        return self.repository.list_builds(project_id, service_id)
+
+    def get_build(self, build_id: str) -> Optional[ImageBuild]:
+        return self.repository.get_build(build_id)
+
+    async def list_remote_branches(self, project_id: str, service_id: str) -> List[str]:
+        service = self._require_buildable_service(project_id, service_id)
+        if not self.agent_online(service.build_agent_id):
+            raise ValueError("agent is offline")
+        return await self.runner.list_remote_branches(
+            service.build_agent_id,
+            service.git_repository,
+        )
+
+    def start_build(
+        self,
+        project_id: str,
+        service_id: str,
+        git_branch: str,
+        image_tag: str,
+    ) -> ImageBuild:
+        service = self._require_buildable_service(project_id, service_id)
+
+        clean_branch = git_branch.strip()
+        clean_tag = image_tag.strip()
+        if not clean_branch:
+            raise ValueError("git branch is required")
+        if not clean_tag:
+            raise ValueError("image tag is required")
+        if "/" in clean_tag or ":" in clean_tag:
+            raise ValueError("image tag must not include a repository or ':'")
+        if self.repository.find_active(service.build_agent_id, service.id):
+            raise ValueError("image build already running for this agent and service")
+        if not self.agent_online(service.build_agent_id):
+            raise ValueError("agent is offline")
+
+        resolved_image = f"{service.image_repository}:{clean_tag}"
+        build = self.repository.create_build(
+            project_id=project_id,
+            service_id=service_id,
+            agent_id=service.build_agent_id,
+            git_repository=service.git_repository,
+            git_branch=clean_branch,
+            build_context_dir=service.build_context_dir,
+            image_tag=clean_tag,
+            resolved_image=resolved_image,
+            status="Running",
+        )
+        build.started_at = utcnow()
+        self.repository.save_build(build)
+        return build
+
+    async def run_build_job(self, build_id: str) -> ImageBuild:
+        build = self.repository.get_build(build_id)
+        if build is None:
+            raise KeyError("image build not found")
+        if build.status != "Running":
+            return build
+
+        service = self.service_repository.get_service(build.service_id)
+        if service is None:
+            build.status = "Failed"
+            build.finished_at = utcnow()
+            build.updated_at = build.finished_at
+            self.repository.save_build(build)
+            return build
+        try:
+            await self.runner.run(build, service)
+        except Exception:
+            build.status = "Failed"
+            raise
+        finally:
+            build.finished_at = utcnow()
+            build.updated_at = build.finished_at
+            self.repository.save_build(build)
+        return build
+
+    def _require_buildable_service(self, project_id: str, service_id: str) -> DockerService:
+        if self.project_repository.get_project(project_id) is None:
+            raise KeyError("project not found")
+        service = self.service_repository.get_service(service_id)
+        if service is None or service.project_id != project_id:
+            raise KeyError("service not found")
+        if not service.build_enabled:
+            raise ValueError("image build is not enabled")
+        if not service.build_agent_id:
+            raise ValueError("build agent is required")
+        if not service.git_repository:
+            raise ValueError("git repository is required")
+        if not service.build_context_dir:
+            raise ValueError("build context directory is required")
+        return service

@@ -3,11 +3,12 @@ from __future__ import annotations
 from ..db.session import SessionLocal
 from .repositories import (
     PostgresDeploymentRepository,
+    PostgresImageBuildRepository,
     PostgresProjectRepository,
     PostgresServiceRepository,
 )
-from .runner import AgentCommandExecutor, DockerDeploymentRunner
-from .services import DeploymentService, ProjectService, ServiceService
+from .runner import AgentCommandExecutor, DockerDeploymentRunner, DockerImageBuildRunner
+from .services import DeploymentService, ImageBuildService, ProjectService, ServiceService
 from .containers import ContainerRuntimeService
 
 
@@ -33,6 +34,7 @@ def _agent_online(agent_id: str) -> bool:
 project_repository = PostgresProjectRepository(SessionLocal)
 service_repository = PostgresServiceRepository(SessionLocal)
 deployment_repository = PostgresDeploymentRepository(SessionLocal)
+image_build_repository = PostgresImageBuildRepository(SessionLocal)
 
 project_service = ProjectService(project_repository)
 service_service = ServiceService(
@@ -41,6 +43,7 @@ service_service = ServiceService(
     agent_exists=_agent_exists,
 )
 deployment_runner = DockerDeploymentRunner(AgentCommandExecutor())
+image_build_runner = DockerImageBuildRunner(AgentCommandExecutor())
 container_runtime_service = ContainerRuntimeService(
     service_repository,
     project_repository,
@@ -52,5 +55,12 @@ deployment_service = DeploymentService(
     service_repository,
     project_repository,
     deployment_runner,
+    agent_online=_agent_online,
+)
+image_build_service = ImageBuildService(
+    image_build_repository,
+    service_repository,
+    project_repository,
+    image_build_runner,
     agent_online=_agent_online,
 )

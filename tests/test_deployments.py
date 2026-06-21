@@ -11,12 +11,14 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         from app.db.schema import metadata
         from app.deployments.repositories import (
             PostgresDeploymentRepository,
+            PostgresImageBuildRepository,
             PostgresProjectRepository,
             PostgresServiceRepository,
         )
-        from app.deployments.runner import DockerDeploymentRunner
+        from app.deployments.runner import DockerDeploymentRunner, DockerImageBuildRunner
         from app.deployments.services import (
             DeploymentService,
+            ImageBuildService,
             ProjectService,
             ServiceService,
         )
@@ -27,6 +29,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.project_repo = PostgresProjectRepository(self.session_factory)
         self.service_repo = PostgresServiceRepository(self.session_factory)
         self.deployment_repo = PostgresDeploymentRepository(self.session_factory)
+        self.image_build_repo = PostgresImageBuildRepository(self.session_factory)
         self.project_service = ProjectService(self.project_repo)
         self.service_service = ServiceService(
             self.service_repo,
@@ -35,11 +38,19 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         )
         self.executor = FakeCommandExecutor()
         self.runner = DockerDeploymentRunner(self.executor, sleep=_no_sleep)
+        self.image_build_runner = DockerImageBuildRunner(self.executor)
         self.deployment_service = DeploymentService(
             self.deployment_repo,
             self.service_repo,
             self.project_repo,
             self.runner,
+            agent_online=lambda agent_id: agent_id == "agent-1",
+        )
+        self.image_build_service = ImageBuildService(
+            self.image_build_repo,
+            self.service_repo,
+            self.project_repo,
+            self.image_build_runner,
             agent_online=lambda agent_id: agent_id == "agent-1",
         )
 
@@ -56,6 +67,21 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             volumes=["/data/billing:/app/data"],
             network="backend",
             restart_policy="always",
+        )
+        return project, service
+
+    def create_buildable_service(self):
+        project = self.project_service.create_project("Billing", "core billing")
+        service = self.service_service.create_service(
+            project_id=project.id,
+            name="api",
+            default_agent_id="agent-1",
+            container_name="billing-api",
+            image_repository="registry.example.com/billing/api",
+            build_enabled=True,
+            build_agent_id="agent-1",
+            git_repository="git@example.com:billing/api.git",
+            build_context_dir="services/api",
         )
         return project, service
 
@@ -82,6 +108,131 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 container_name="billing-api",
                 image_repository="registry.example.com/billing/api",
             )
+
+    def test_service_persists_manual_build_config(self) -> None:
+        project = self.project_service.create_project("Billing")
+
+        service = self.service_service.create_service(
+            project_id=project.id,
+            name="api",
+            default_agent_id="agent-1",
+            container_name="billing-api",
+            image_repository="registry.example.com/billing/api",
+            build_enabled=True,
+            build_agent_id="agent-1",
+            git_repository="git@example.com:billing/api.git",
+            build_context_dir="services/api",
+        )
+        reloaded = self.service_repo.get_service(service.id)
+
+        self.assertTrue(reloaded.build_enabled)
+        self.assertEqual(reloaded.build_agent_id, "agent-1")
+        self.assertEqual(reloaded.git_repository, "git@example.com:billing/api.git")
+        self.assertEqual(reloaded.build_context_dir, "services/api")
+
+    async def test_image_build_requires_enabled_config_and_rejects_full_tag(self) -> None:
+        project, service = self.create_service()
+
+        with self.assertRaisesRegex(ValueError, "image build is not enabled"):
+            self.image_build_service.start_build(project.id, service.id, "main", "20260621")
+
+        project, service = self.create_buildable_service()
+        with self.assertRaisesRegex(ValueError, "image tag must not include"):
+            self.image_build_service.start_build(
+                project.id,
+                service.id,
+                "main",
+                "registry.example.com/billing/api:latest",
+            )
+
+    async def test_image_build_lists_remote_git_branches_from_build_agent(self) -> None:
+        project, service = self.create_buildable_service()
+        self.executor.results = [
+            FakeCommandResult(
+                0,
+                "\n".join(
+                    [
+                        "abc123\trefs/heads/main",
+                        "def456\trefs/heads/release/2026.06",
+                        "ignored\trefs/tags/v1.0.0",
+                    ]
+                ),
+                "",
+            )
+        ]
+
+        branches = await self.image_build_service.list_remote_branches(project.id, service.id)
+
+        self.assertEqual(branches, ["main", "release/2026.06"])
+        self.assertEqual(
+            self.executor.commands,
+            ["git ls-remote --heads git@example.com:billing/api.git"],
+        )
+
+    async def test_successful_image_build_records_git_docker_and_push_steps(self) -> None:
+        project, service = self.create_buildable_service()
+        self.executor.results = [
+            FakeCommandResult(0, "", ""),
+            FakeCommandResult(0, "", ""),
+            FakeCommandResult(0, "", ""),
+            FakeCommandResult(0, "", ""),
+            FakeCommandResult(0, "built\n", ""),
+            FakeCommandResult(0, "pushed\n", ""),
+        ]
+
+        build = self.image_build_service.start_build(
+            project.id,
+            service.id,
+            git_branch="release/2026.06",
+            image_tag="20260621",
+        )
+        self.assertEqual(build.status, "Running")
+        self.assertEqual(self.executor.commands, [])
+
+        build = await self.image_build_service.run_build_job(build.id)
+
+        self.assertEqual(build.status, "Succeeded")
+        self.assertEqual(
+            [step.name for step in build.steps],
+            [
+                "Prepare workspace",
+                "Sync repository",
+                "Checkout branch",
+                "Pull branch",
+                "Build image",
+                "Push image",
+            ],
+        )
+        self.assertEqual(build.resolved_image, "registry.example.com/billing/api:20260621")
+        self.assertIn("git clone", self.executor.commands[1])
+        self.assertIn("release/2026.06", self.executor.commands[2])
+        self.assertEqual(
+            self.executor.commands[4],
+            "cd $HOME/.devops-control-plane/builds/"
+            f"{service.id}/repo && docker build -t "
+            "registry.example.com/billing/api:20260621 services/api",
+        )
+        self.assertEqual(
+            self.executor.commands[5],
+            "docker push registry.example.com/billing/api:20260621",
+        )
+
+    async def test_failed_image_build_stops_later_steps(self) -> None:
+        project, service = self.create_buildable_service()
+        self.executor.results = [
+            FakeCommandResult(0, "", ""),
+            FakeCommandResult(1, "", "clone failed\n"),
+        ]
+
+        build = self.image_build_service.start_build(project.id, service.id, "main", "bad")
+        self.assertEqual(build.status, "Running")
+        self.assertEqual(self.executor.commands, [])
+
+        build = await self.image_build_service.run_build_job(build.id)
+
+        self.assertEqual(build.status, "Failed")
+        self.assertEqual([step.name for step in build.steps], ["Prepare workspace", "Sync repository"])
+        self.assertEqual(build.steps[-1].stderr, "clone failed\n")
 
     def test_parse_single_container_compose_file_into_service_payload(self) -> None:
         from app.deployments.services import parse_compose_service_config
@@ -157,18 +308,20 @@ services:
             FakeCommandResult(0, "true\n", ""),
         ]
 
-        deployment = await self.deployment_service.deploy_service(
+        deployment = self.deployment_service.start_deployment(
             project.id,
             service.id,
             image_tag="202606171200",
         )
+        self.assertEqual(deployment.status, "Running")
+        self.assertEqual(self.executor.commands, [])
 
         self.assertEqual(
             deployment.resolved_image,
             "registry.example.com/billing/api:202606171200",
         )
         with self.assertRaisesRegex(ValueError, "image tag must not include"):
-            await self.deployment_service.deploy_service(
+            self.deployment_service.start_deployment(
                 project.id,
                 service.id,
                 image_tag="registry.example.com/billing/api:latest",
@@ -187,7 +340,7 @@ services:
         )
 
         with self.assertRaisesRegex(ValueError, "deployment already running"):
-            await self.deployment_service.deploy_service(project.id, service.id, "new")
+            self.deployment_service.start_deployment(project.id, service.id, "new")
 
     async def test_successful_deployment_records_docker_steps_and_skips_empty_health_check(self):
         project, service = self.create_service()
@@ -198,11 +351,15 @@ services:
             FakeCommandResult(0, "true\n", ""),
         ]
 
-        deployment = await self.deployment_service.deploy_service(
+        deployment = self.deployment_service.start_deployment(
             project.id,
             service.id,
             image_tag="202606171200",
         )
+        self.assertEqual(deployment.status, "Running")
+        self.assertEqual(self.executor.commands, [])
+
+        deployment = await self.deployment_service.run_deployment_job(deployment.id)
 
         self.assertEqual(deployment.status, "Succeeded")
         self.assertEqual([step.name for step in deployment.steps], [
@@ -221,7 +378,11 @@ services:
         project, service = self.create_service()
         self.executor.results = [FakeCommandResult(1, "", "pull failed\n")]
 
-        deployment = await self.deployment_service.deploy_service(project.id, service.id, "bad")
+        deployment = self.deployment_service.start_deployment(project.id, service.id, "bad")
+        self.assertEqual(deployment.status, "Running")
+        self.assertEqual(self.executor.commands, [])
+
+        deployment = await self.deployment_service.run_deployment_job(deployment.id)
 
         self.assertEqual(deployment.status, "Failed")
         self.assertEqual(deployment.steps[0].status, "Failed")
@@ -248,7 +409,11 @@ services:
             FakeCommandResult(22, "", "500\n"),
         ]
 
-        deployment = await self.deployment_service.deploy_service(project.id, service.id, "bad")
+        deployment = self.deployment_service.start_deployment(project.id, service.id, "bad")
+        self.assertEqual(deployment.status, "Running")
+        self.assertEqual(self.executor.commands, [])
+
+        deployment = await self.deployment_service.run_deployment_job(deployment.id)
 
         self.assertEqual(deployment.status, "Failed")
         self.assertEqual(deployment.steps[-1].name, "HTTP health check")
@@ -278,7 +443,11 @@ services:
             FakeCommandResult(0, "ok\n", ""),
         ]
 
-        deployment = await self.deployment_service.deploy_service(project.id, service.id, "good")
+        deployment = self.deployment_service.start_deployment(project.id, service.id, "good")
+        self.assertEqual(deployment.status, "Running")
+        self.assertEqual(self.executor.commands, [])
+
+        deployment = await self.deployment_service.run_deployment_job(deployment.id)
 
         self.assertEqual(deployment.status, "Succeeded")
         self.assertEqual(deployment.steps[-1].name, "HTTP health check")

@@ -175,6 +175,10 @@ class ServicePayload(BaseModel):
     default_agent_id: str = Field(..., max_length=200)
     container_name: str = Field(..., max_length=200)
     image_repository: str = Field(..., max_length=500)
+    build_enabled: bool = False
+    build_agent_id: str = Field(default="", max_length=200)
+    git_repository: str = Field(default="", max_length=1000)
+    build_context_dir: str = Field(default=".", max_length=1000)
     ports: List[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
     volumes: List[str] = Field(default_factory=list)
@@ -249,6 +253,15 @@ class CreateDeploymentRequest(BaseModel):
     image_tag: str = Field(..., max_length=200)
 
 
+class CreateImageBuildRequest(BaseModel):
+    git_branch: str = Field(..., max_length=300)
+    image_tag: str = Field(..., max_length=200)
+
+
+class CreateTaskResponse(BaseModel):
+    id: str
+
+
 class DeploymentStepView(BaseModel):
     id: str
     deployment_id: str
@@ -280,3 +293,42 @@ class DeploymentView(BaseModel):
 
 class DeploymentsResponse(BaseModel):
     items: List[DeploymentView] = Field(default_factory=list)
+
+
+class ImageBuildStepView(BaseModel):
+    id: str
+    build_id: str
+    name: str
+    status: str
+    command: str = ""
+    stdout: str = ""
+    stderr: str = ""
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+    exit_code: Optional[int] = None
+
+
+class ImageBuildView(BaseModel):
+    id: str
+    project_id: str
+    service_id: str
+    agent_id: str
+    git_repository: str
+    git_branch: str
+    build_context_dir: str
+    image_tag: str
+    resolved_image: str
+    status: str
+    steps: List[ImageBuildStepView] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+
+
+class ImageBuildsResponse(BaseModel):
+    items: List[ImageBuildView] = Field(default_factory=list)
+
+
+class ImageBuildBranchesResponse(BaseModel):
+    items: List[str] = Field(default_factory=list)

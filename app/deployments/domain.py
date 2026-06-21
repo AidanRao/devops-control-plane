@@ -26,6 +26,10 @@ class DockerService:
     default_agent_id: str
     container_name: str
     image_repository: str
+    build_enabled: bool = False
+    build_agent_id: str = ""
+    git_repository: str = ""
+    build_context_dir: str = "."
     ports: List[str] = field(default_factory=list)
     env: Dict[str, str] = field(default_factory=dict)
     volumes: List[str] = field(default_factory=list)
@@ -55,6 +59,20 @@ class DeploymentStep:
 
 
 @dataclass
+class ImageBuildStep:
+    id: str
+    build_id: str
+    name: str
+    status: str = "Pending"
+    command: str = ""
+    stdout: str = ""
+    stderr: str = ""
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+    exit_code: Optional[int] = None
+
+
+@dataclass
 class Deployment:
     id: str
     project_id: str
@@ -65,6 +83,25 @@ class Deployment:
     resolved_image: str
     status: str = "Pending"
     steps: List[DeploymentStep] = field(default_factory=list)
+    created_at: datetime = field(default_factory=utcnow)
+    updated_at: datetime = field(default_factory=utcnow)
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+
+
+@dataclass
+class ImageBuild:
+    id: str
+    project_id: str
+    service_id: str
+    agent_id: str
+    git_repository: str
+    git_branch: str
+    build_context_dir: str
+    image_tag: str
+    resolved_image: str
+    status: str = "Pending"
+    steps: List[ImageBuildStep] = field(default_factory=list)
     created_at: datetime = field(default_factory=utcnow)
     updated_at: datetime = field(default_factory=utcnow)
     started_at: Optional[datetime] = None

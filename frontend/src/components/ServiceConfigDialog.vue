@@ -7,6 +7,7 @@ import {
   ElMessage,
   ElOption,
   ElSelect,
+  ElSwitch,
 } from 'element-plus'
 import { Delete, Plus, Upload } from '@element-plus/icons-vue'
 import type { AgentInfo } from '@/api/agents'
@@ -57,6 +58,10 @@ const form = reactive({
   defaultAgentId: '',
   containerName: '',
   imageRepository: '',
+  buildEnabled: false,
+  buildAgentId: '',
+  gitRepository: '',
+  buildContextDir: '.',
   network: '',
   restartPolicy: 'unless-stopped',
   healthCheckPort: 0,
@@ -101,6 +106,10 @@ function applyConfig(config?: Partial<ServicePayload | DockerService> | null) {
     defaultAgentId: config?.default_agent_id || firstAgentId(),
     containerName: config?.container_name ?? '',
     imageRepository: config?.image_repository ?? '',
+    buildEnabled: config?.build_enabled ?? false,
+    buildAgentId: config?.build_agent_id || firstAgentId(),
+    gitRepository: config?.git_repository ?? '',
+    buildContextDir: config?.build_context_dir ?? '.',
     network: config?.network ?? '',
     restartPolicy: config?.restart_policy ?? 'unless-stopped',
     healthCheckPort: config?.health_check_port ?? 0,
@@ -214,6 +223,10 @@ function submit() {
       default_agent_id: form.defaultAgentId.trim(),
       container_name: form.containerName.trim(),
       image_repository: form.imageRepository.trim(),
+      build_enabled: form.buildEnabled,
+      build_agent_id: form.buildEnabled ? form.buildAgentId.trim() : '',
+      git_repository: form.buildEnabled ? form.gitRepository.trim() : '',
+      build_context_dir: form.buildEnabled ? form.buildContextDir.trim() || '.' : '.',
       ports: compactPorts(),
       env: compactEnv(),
       volumes: compactVolumes(),
@@ -228,6 +241,11 @@ function submit() {
 
     if (!payload.name || !payload.default_agent_id || !payload.container_name || !payload.image_repository) {
       ElMessage.warning('服务名称、Agent、容器名和镜像仓库不能为空')
+      return
+    }
+
+    if (payload.build_enabled && (!payload.build_agent_id || !payload.git_repository || !payload.build_context_dir)) {
+      ElMessage.warning('启用镜像构建时需要填写构建 Agent、Git 仓库和工作目录')
       return
     }
 
@@ -283,6 +301,25 @@ watch(
         <el-input v-model="form.containerName" placeholder="容器名称" />
         <el-input v-model="form.imageRepository" placeholder="镜像仓库，例如 registry.example.com/team/app" />
       </div>
+
+      <section class="entry-section">
+        <div class="section-head">
+          <span>镜像构建</span>
+          <el-switch v-model="form.buildEnabled" :disabled="saving" />
+        </div>
+        <div v-if="form.buildEnabled" class="form-grid form-grid--build">
+          <el-select v-model="form.buildAgentId" filterable placeholder="构建 Agent">
+            <el-option
+              v-for="agent in agents"
+              :key="agent.device_id"
+              :label="agent.remark || agent.device_id"
+              :value="agent.device_id"
+            />
+          </el-select>
+          <el-input v-model="form.gitRepository" placeholder="Git 仓库，例如 git@example.com:team/app.git" />
+          <el-input v-model="form.buildContextDir" placeholder="构建工作目录，例如 . 或 services/api" />
+        </div>
+      </section>
 
       <section class="entry-section">
         <div class="section-head">
@@ -384,6 +421,10 @@ watch(
 .form-grid--numbers {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+.form-grid--build {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 12px;
+}
 .compose-import {
   display: flex;
   align-items: center;
@@ -468,6 +509,7 @@ watch(
   .form-grid--primary,
   .form-grid--secondary,
   .form-grid--numbers,
+  .form-grid--build,
   .entry-header--ports,
   .entry-row--ports,
   .entry-header--env,

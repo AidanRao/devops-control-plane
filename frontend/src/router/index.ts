@@ -6,6 +6,7 @@ import ProjectList from '@/views/ProjectList.vue'
 import ProjectDetail from '@/views/ProjectDetail.vue'
 import ServiceDetail from '@/views/ServiceDetail.vue'
 import DeploymentDetail from '@/views/DeploymentDetail.vue'
+import ImageBuildDetail from '@/views/ImageBuildDetail.vue'
 
 const router = createRouter({
   history: createWebHistory('/ui/'),
@@ -42,6 +43,12 @@ const router = createRouter({
       path: '/deployments/:deploymentId',
       name: 'deployment-detail',
       component: DeploymentDetail,
+      props: true,
+    },
+    {
+      path: '/image-builds/:buildId',
+      name: 'image-build-detail',
+      component: ImageBuildDetail,
       props: true,
     },
     {

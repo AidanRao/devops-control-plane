@@ -7,7 +7,15 @@ from typing import Awaitable, Callable, Optional, Protocol
 
 from ..schemas.rest import CreateCommandRequest
 from ..schemas.ws import CommandPushPayload
-from .domain import CommandExecutionResult, Deployment, DeploymentStep, DockerService, utcnow
+from .domain import (
+    CommandExecutionResult,
+    Deployment,
+    DeploymentStep,
+    DockerService,
+    ImageBuild,
+    ImageBuildStep,
+    utcnow,
+)
 
 
 class CommandExecutor(Protocol):
@@ -204,6 +212,115 @@ class DockerDeploymentRunner:
             parts.extend(["--network", service.network])
         parts.append(resolved_image)
         return " ".join(shlex.quote(part) for part in parts)
+
+
+class DockerImageBuildRunner:
+    def __init__(self, executor: CommandExecutor) -> None:
+        self.executor = executor
+
+    async def list_remote_branches(self, agent_id: str, git_repository: str) -> list[str]:
+        result = await self.executor.execute(
+            agent_id,
+            f"git ls-remote --heads {shlex.quote(git_repository)}",
+            timeout_seconds=60,
+        )
+        if result.exit_code != 0:
+            message = result.stderr.strip() or result.stdout.strip() or "git ls-remote failed"
+            raise ValueError(message)
+        return self._parse_remote_branches(result.stdout)
+
+    async def run(self, build: ImageBuild, service: DockerService) -> None:
+        workspace = f"$HOME/.devops-control-plane/builds/{build.service_id}"
+        repo_dir = f"{workspace}/repo"
+        commands = [
+            ("Prepare workspace", f"mkdir -p {workspace}"),
+            (
+                "Sync repository",
+                "if [ -d {repo}/.git ]; then cd {repo} && git fetch --prune origin; "
+                "else git clone {git_repository} {repo}; fi".format(
+                    repo=repo_dir,
+                    git_repository=shlex.quote(build.git_repository),
+                ),
+            ),
+            (
+                "Checkout branch",
+                "cd {repo} && git checkout {branch}".format(
+                    repo=repo_dir,
+                    branch=shlex.quote(build.git_branch),
+                ),
+            ),
+            (
+                "Pull branch",
+                "cd {repo} && git pull --ff-only origin {branch}".format(
+                    repo=repo_dir,
+                    branch=shlex.quote(build.git_branch),
+                ),
+            ),
+            (
+                "Build image",
+                "cd {repo} && docker build -t {image} {context}".format(
+                    repo=repo_dir,
+                    image=shlex.quote(build.resolved_image),
+                    context=shlex.quote(build.build_context_dir),
+                ),
+            ),
+            ("Push image", f"docker push {shlex.quote(build.resolved_image)}"),
+        ]
+
+        for name, command in commands:
+            result = await self._execute_step(build, name, command, timeout_seconds=900)
+            if result.exit_code != 0:
+                build.status = "Failed"
+                return
+        build.status = "Succeeded"
+
+    def _parse_remote_branches(self, output: str) -> list[str]:
+        branches: list[str] = []
+        prefix = "refs/heads/"
+        for line in output.splitlines():
+            _commit, separator, ref = line.strip().partition("\t")
+            if not separator or not ref.startswith(prefix):
+                continue
+            branch = ref[len(prefix):].strip()
+            if branch:
+                branches.append(branch)
+        return branches
+
+    async def _execute_step(
+        self,
+        build: ImageBuild,
+        name: str,
+        command: str,
+        timeout_seconds: int = 900,
+    ) -> CommandExecutionResult:
+        step = ImageBuildStep(
+            id=str(uuid.uuid4()),
+            build_id=build.id,
+            name=name,
+            command=command,
+            status="Running",
+            started_at=utcnow(),
+        )
+        build.steps.append(step)
+        result = await self.executor.execute(
+            build.agent_id,
+            command,
+            timeout_seconds=timeout_seconds,
+        )
+        self._finish_step(step, "Succeeded" if result.exit_code == 0 else "Failed", result)
+        return result
+
+    def _finish_step(
+        self,
+        step: ImageBuildStep,
+        status: str,
+        result: CommandExecutionResult,
+    ) -> None:
+        step.status = status
+        step.stdout = result.stdout or ""
+        step.stderr = result.stderr or ""
+        step.exit_code = result.exit_code
+        step.finished_at = utcnow()
 
 
 class AgentCommandExecutor:

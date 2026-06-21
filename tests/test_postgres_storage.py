@@ -156,12 +156,73 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
             ports=["8080:80"],
         )
 
-        deployment = await deployment_service.deploy_service(project.id, service.id, "20260618")
+        deployment = deployment_service.start_deployment(project.id, service.id, "20260618")
+        deployment = await deployment_service.run_deployment_job(deployment.id)
         reloaded = deployment_repo.get_deployment(deployment.id)
 
         self.assertEqual(reloaded.status, "Succeeded")
         self.assertEqual(reloaded.steps[0].name, "Pull image")
         self.assertEqual(service_repo.get_service(service.id).ports, ["8080:80"])
+
+    async def test_image_build_repository_persists_build_and_steps(self) -> None:
+        from app.deployments.domain import CommandExecutionResult
+        from app.deployments.repositories import (
+            PostgresImageBuildRepository,
+            PostgresProjectRepository,
+            PostgresServiceRepository,
+        )
+        from app.deployments.runner import DockerImageBuildRunner
+        from app.deployments.services import ImageBuildService, ProjectService, ServiceService
+
+        project_repo = PostgresProjectRepository(self.session_factory)
+        service_repo = PostgresServiceRepository(self.session_factory)
+        build_repo = PostgresImageBuildRepository(self.session_factory)
+        project_service = ProjectService(project_repo)
+        service_service = ServiceService(
+            service_repo,
+            project_repo,
+            agent_exists=lambda agent_id: agent_id == "agent-1",
+        )
+        build_service = ImageBuildService(
+            build_repo,
+            service_repo,
+            project_repo,
+            DockerImageBuildRunner(
+                FakeCommandExecutor(
+                    [
+                        CommandExecutionResult(0, "", ""),
+                        CommandExecutionResult(0, "", ""),
+                        CommandExecutionResult(0, "", ""),
+                        CommandExecutionResult(0, "", ""),
+                        CommandExecutionResult(0, "built\n", ""),
+                        CommandExecutionResult(0, "pushed\n", ""),
+                    ]
+                )
+            ),
+            agent_online=lambda agent_id: agent_id == "agent-1",
+        )
+
+        project = project_service.create_project("Billing")
+        service = service_service.create_service(
+            project_id=project.id,
+            name="api",
+            default_agent_id="agent-1",
+            container_name="billing-api",
+            image_repository="registry.example.com/billing/api",
+            build_enabled=True,
+            build_agent_id="agent-1",
+            git_repository="git@example.com:billing/api.git",
+            build_context_dir=".",
+        )
+
+        build = build_service.start_build(project.id, service.id, "main", "20260621")
+        build = await build_service.run_build_job(build.id)
+        reloaded = build_repo.get_build(build.id)
+
+        self.assertEqual(reloaded.status, "Succeeded")
+        self.assertEqual(reloaded.resolved_image, "registry.example.com/billing/api:20260621")
+        self.assertEqual(reloaded.steps[-1].name, "Push image")
+        self.assertEqual(reloaded.steps[-1].stdout, "pushed\n")
 
 
 class FakeCommandExecutor:
