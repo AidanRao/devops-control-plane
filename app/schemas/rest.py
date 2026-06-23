@@ -220,6 +220,20 @@ class ContainerResourceUsageView(BaseModel):
     memory_percent: Optional[float] = None
 
 
+class ContainerResourceHistoryPointView(BaseModel):
+    sampled_at: datetime
+    cpu_percent: Optional[float] = None
+    memory_usage: str = ""
+    memory_limit: str = ""
+    memory_percent: Optional[float] = None
+
+
+class ContainerResourceHistoryView(BaseModel):
+    agent_id: str
+    container_name: str
+    items: List[ContainerResourceHistoryPointView] = Field(default_factory=list)
+
+
 class ContainerStatusView(BaseModel):
     agent_id: str
     container_name: str

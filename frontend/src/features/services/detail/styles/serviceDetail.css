@@ -1,0 +1,318 @@
+.service-detail-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: #f5f7fa;
+  overflow: hidden;
+}
+
+.service-detail-page .page-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  box-sizing: border-box;
+  padding: 20px;
+  gap: 20px;
+  overflow: hidden;
+}
+
+.service-detail-page .tabs-wrapper {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.service-detail-page .content-tabs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.service-detail-page .content-tabs .el-tabs__header {
+  flex-shrink: 0;
+}
+
+.service-detail-page .content-tabs .el-tabs__content {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.service-detail-page .content-tabs .el-tab-pane {
+  min-height: 0;
+}
+
+.service-detail-page .overview-content,
+.service-detail-page .deploy-content,
+.service-detail-page .logs-content,
+.service-detail-page .builds-content,
+.service-detail-page .monitor-content,
+.service-detail-page .config-content {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 20px 0;
+}
+
+.service-detail-page .section-title {
+  margin: 0 0 16px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.service-detail-page .deploy-section,
+.service-detail-page .builds-section,
+.service-detail-page .monitor-section {
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 20px;
+}
+
+.service-detail-page .deploy-form,
+.service-detail-page .build-form {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.service-detail-page .deploy-preview {
+  margin-top: 12px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.service-detail-page .builds-table {
+  overflow-x: auto;
+}
+
+.service-detail-page .builds-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.service-detail-page .builds-table th,
+.service-detail-page .builds-table td {
+  padding: 12px;
+  text-align: left;
+  border-bottom: 1px solid #f3f4f6;
+}
+
+.service-detail-page .builds-table th {
+  font-size: 12px;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.service-detail-page .builds-table td {
+  font-size: 13px;
+  color: #1f2937;
+}
+
+.service-detail-page .status-badge {
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.service-detail-page .status-badge.success {
+  background: #ecfdf5;
+  color: #10b981;
+}
+
+.service-detail-page .status-badge.danger {
+  background: #fef2f2;
+  color: #ef4444;
+}
+
+.service-detail-page .status-badge.warning {
+  background: #fffbeb;
+  color: #f59e0b;
+}
+
+.service-detail-page .builds-table a {
+  color: #2563eb;
+  text-decoration: none;
+}
+
+.service-detail-page .builds-table a:hover {
+  text-decoration: underline;
+}
+
+.service-detail-page .empty-state {
+  text-align: center;
+  padding: 40px;
+  color: #9ca3af;
+}
+
+.service-detail-page .error-box {
+  padding: 12px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  color: #dc2626;
+}
+
+.service-detail-page .resource-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.service-detail-page .resource-card {
+  padding: 16px;
+  background: #f9fafb;
+  border-radius: 8px;
+}
+
+.service-detail-page .resource-header {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.service-detail-page .resource-header span {
+  font-size: 13px;
+  color: #64748b;
+}
+
+.service-detail-page .resource-header strong {
+  font-size: 16px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.service-detail-page .resource-bar {
+  height: 8px;
+  background: #e5e7eb;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.service-detail-page .bar-fill {
+  height: 100%;
+  background: #2563eb;
+  border-radius: 4px;
+  transition: width 0.3s;
+}
+
+.service-detail-page .history-section {
+  margin-top: 20px;
+}
+
+.service-detail-page .history-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.service-detail-page .history-subtitle {
+  margin: -8px 0 0;
+  font-size: 13px;
+  color: #64748b;
+}
+
+.service-detail-page .chart-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.service-detail-page .chart-panel {
+  min-width: 0;
+  padding: 16px;
+  background: #f9fafb;
+  border: 1px solid #eef2f7;
+  border-radius: 8px;
+}
+
+.service-detail-page .resource-chart {
+  width: 100%;
+  height: 260px;
+}
+
+.service-detail-page .facts-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.service-detail-page .fact-item {
+  display: flex;
+  justify-content: space-between;
+  padding: 12px;
+  background: #f9fafb;
+  border-radius: 8px;
+}
+
+.service-detail-page .fact-label {
+  font-size: 13px;
+  color: #64748b;
+}
+
+.service-detail-page .fact-value {
+  font-size: 13px;
+  color: #1f2937;
+  font-weight: 500;
+}
+
+.service-detail-page .mono {
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.service-detail-deploy-dialog .deploy-dialog-content {
+  padding: 8px 0;
+}
+
+.service-detail-deploy-dialog .dialog-preview {
+  margin-top: 12px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  color: #64748b;
+}
+
+@media (max-width: 1024px) {
+  .service-detail-page .page-content {
+    flex-direction: column;
+  }
+
+  .service-detail-page .facts-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .service-detail-page .chart-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .service-detail-page .page-content {
+    padding: 12px;
+    gap: 12px;
+  }
+
+  .service-detail-page .resource-grid,
+  .service-detail-page .facts-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .service-detail-page .history-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .service-detail-page .deploy-form,
+  .service-detail-page .build-form {
+    flex-direction: column;
+  }
+}

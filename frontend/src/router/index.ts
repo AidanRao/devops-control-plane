@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import Dashboard from '@/views/Dashboard.vue'
+import AgentList from '@/views/AgentList.vue'
 import AgentDetail from '@/views/AgentDetail.vue'
 import ErrorPage from '@/views/ErrorPage.vue'
 import ProjectList from '@/views/ProjectList.vue'
@@ -13,8 +13,13 @@ const router = createRouter({
   routes: [
     {
       path: '/',
-      name: 'dashboard',
-      component: Dashboard,
+      name: 'overview',
+      component: AgentList,
+    },
+    {
+      path: '/agents',
+      name: 'agents',
+      component: AgentList,
     },
     {
       path: '/agents/:deviceId',

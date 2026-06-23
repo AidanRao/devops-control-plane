@@ -1,0 +1,322 @@
+<script setup lang="ts">
+import { DocumentCopy, Monitor, Setting, Delete } from '@element-plus/icons-vue'
+import { ElTag, ElButton, ElTable, ElTableColumn, ElMessage } from 'element-plus'
+import type { DockerService, ImageBuild } from '@/api/deployments'
+
+const props = defineProps<{
+  service: DockerService | null
+  imageBuilds: ImageBuild[]
+}>()
+
+const emit = defineEmits<{
+  (e: 'edit-config'): void
+  (e: 'copy-image'): void
+  (e: 'access-service'): void
+  (e: 'delete-service'): void
+  (e: 'view-all-builds'): void
+}>()
+
+function formatImageRepo(repo: string): string {
+  if (repo.length <= 50) return repo
+  const parts = repo.split('/')
+  if (parts.length > 2) {
+    return `${parts[0]}/.../${parts[parts.length - 1]}`
+  }
+  return repo.slice(0, 25) + '...' + repo.slice(-20)
+}
+
+function statusType(status: string): 'success' | 'warning' | 'danger' | 'info' {
+  if (status === 'Succeeded') return 'success'
+  if (status === 'Failed' || status === 'Rejected') return 'danger'
+  if (status === 'Running' || status === 'Pending') return 'warning'
+  return 'info'
+}
+
+async function handleCopyImage() {
+  if (!props.service?.image_repository) return
+  try {
+    await navigator.clipboard.writeText(props.service.image_repository)
+    ElMessage.success('镜像地址已复制')
+  } catch {
+    ElMessage.error('复制失败')
+  }
+}
+
+function envCount() {
+  return props.service ? Object.keys(props.service.env).length : 0
+}
+
+function volumeCount() {
+  return props.service ? props.service.volumes.length : 0
+}
+
+function hasHealthCheck() {
+  return props.service ? props.service.health_check_port > 0 : false
+}
+</script>
+
+<template>
+  <aside class="service-sidebar">
+    <div class="sidebar-card">
+      <div class="card-header">
+        <span class="card-title">基础信息</span>
+      </div>
+      <div class="info-grid">
+        <div class="info-item">
+          <span class="info-label">容器名称</span>
+          <span class="info-value mono">{{ service?.container_name || '-' }}</span>
+        </div>
+        <div class="info-item">
+          <span class="info-label">镜像仓库</span>
+          <div class="info-value-wrap">
+            <span class="info-value mono truncate">{{ service?.image_repository || '-' }}</span>
+            <el-button
+              v-if="service?.image_repository"
+              icon="Copy"
+              size="small"
+              @click="handleCopyImage"
+            />
+          </div>
+        </div>
+        <div class="info-item">
+          <span class="info-label">镜像标签</span>
+          <el-tag size="small" type="primary">{{ service?.build_enabled ? 'latest' : '-' }}</el-tag>
+        </div>
+        <div class="info-item">
+          <span class="info-label">代码仓库</span>
+          <span class="info-value mono truncate">{{ service?.git_repository || '-' }}</span>
+        </div>
+        <div class="info-item">
+          <span class="info-label">分支</span>
+          <span class="info-value">{{ service?.build_enabled ? 'main' : '-' }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="sidebar-card">
+      <div class="card-header">
+        <span class="card-title">运行配置</span>
+      </div>
+      <div class="config-list">
+        <div class="config-item" @click="emit('edit-config')">
+          <span class="config-label">环境变量</span>
+          <span class="config-value">{{ envCount() }} 个</span>
+          <span class="config-arrow">›</span>
+        </div>
+        <div class="config-item" @click="emit('edit-config')">
+          <span class="config-label">挂载卷</span>
+          <span class="config-value">{{ volumeCount() }} 个</span>
+          <span class="config-arrow">›</span>
+        </div>
+        <div class="config-item" @click="emit('edit-config')">
+          <span class="config-label">网络模式</span>
+          <span class="config-value">{{ service?.network || '-' }}</span>
+          <span class="config-arrow">›</span>
+        </div>
+        <div class="config-item" @click="emit('edit-config')">
+          <span class="config-label">重启策略</span>
+          <span class="config-value">{{ service?.restart_policy || '-' }}</span>
+          <span class="config-arrow">›</span>
+        </div>
+        <div class="config-item" @click="emit('edit-config')">
+          <span class="config-label">健康检查</span>
+          <span class="config-value">{{ hasHealthCheck() ? '已配置' : '未配置' }}</span>
+          <span class="config-arrow">›</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="sidebar-card">
+      <div class="card-header">
+        <span class="card-title">最近构建</span>
+        <button class="view-all-btn" @click="emit('view-all-builds')">查看全部 ›</button>
+      </div>
+      <el-table v-if="imageBuilds.length" :data="imageBuilds.slice(0, 4)" size="small" class="build-table">
+        <el-table-column prop="image_tag" label="镜像标签" min-width="120" show-overflow-tooltip />
+        <el-table-column label="状态" width="80">
+          <template #default="{ row }">
+            <el-tag size="small" :type="statusType(row.status)">{{ row.status }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="created_at" label="构建时间" width="130" />
+      </el-table>
+      <div v-else class="empty-build">暂无构建记录</div>
+    </div>
+  </aside>
+</template>
+
+<style scoped>
+.service-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 320px;
+  flex-shrink: 0;
+}
+
+.sidebar-card {
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 16px;
+}
+
+.card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.card-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.view-all-btn {
+  font-size: 12px;
+  color: #2563eb;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+}
+
+.view-all-btn:hover {
+  text-decoration: underline;
+}
+
+.info-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.info-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.info-label {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.info-value {
+  font-size: 13px;
+  color: #1f2937;
+}
+
+.info-value-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.truncate {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mono {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+}
+
+.config-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.config-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-bottom: 1px solid #f3f4f6;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.config-item:last-child {
+  border-bottom: none;
+}
+
+.config-item:hover {
+  background: #f9fafb;
+}
+
+.config-label {
+  font-size: 13px;
+  color: #4b5563;
+}
+
+.config-value {
+  font-size: 13px;
+  color: #1f2937;
+  font-weight: 500;
+}
+
+.config-arrow {
+  font-size: 14px;
+  color: #9ca3af;
+}
+
+.build-table {
+  margin-top: 4px;
+}
+
+.empty-build {
+  text-align: center;
+  padding: 24px 0;
+  color: #9ca3af;
+  font-size: 13px;
+}
+
+.action-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.action-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 8px;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s;
+  font-size: 12px;
+  color: #4b5563;
+}
+
+.action-btn:hover {
+  background: #f3f4f6;
+  border-color: #d1d5db;
+}
+
+.action-btn.danger {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #dc2626;
+}
+
+.action-btn.danger:hover {
+  background: #fee2e2;
+  border-color: #fca5a5;
+}
+
+.action-icon {
+  width: 16px;
+  height: 16px;
+}
+</style>

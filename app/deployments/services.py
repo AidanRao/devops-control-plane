@@ -472,7 +472,7 @@ class ImageBuildService:
             self.repository.save_build(build)
             return build
         try:
-            await self.runner.run(build, service)
+            await self.runner.run(build, service, self.repository.save_build)
         except Exception:
             build.status = "Failed"
             raise

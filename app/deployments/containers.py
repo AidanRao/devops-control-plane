@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import shlex
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional
 
 from .repositories import ProjectRepository, ServiceRepository
@@ -23,6 +25,22 @@ class ContainerResourceUsage:
     memory_usage: str = ""
     memory_limit: str = ""
     memory_percent: Optional[float] = None
+
+
+@dataclass(frozen=True)
+class ContainerResourceHistorySample:
+    sampled_at: datetime
+    cpu_percent: Optional[float] = None
+    memory_usage: str = ""
+    memory_limit: str = ""
+    memory_percent: Optional[float] = None
+
+
+@dataclass(frozen=True)
+class ContainerResourceHistory:
+    agent_id: str
+    container_name: str
+    items: List[ContainerResourceHistorySample] = field(default_factory=list)
 
 
 @dataclass
@@ -57,6 +75,96 @@ class ContainerActionResult:
     message: str = ""
 
 
+class InMemoryContainerResourceHistoryStore:
+    def __init__(self, retention: timedelta = timedelta(hours=6)) -> None:
+        self.retention = retention
+        self._samples: dict[tuple[str, str], List[ContainerResourceHistorySample]] = {}
+        self._lock = asyncio.Lock()
+
+    async def append(
+        self,
+        agent_id: str,
+        container_name: str,
+        sample: ContainerResourceHistorySample,
+        now: Optional[datetime] = None,
+    ) -> None:
+        cutoff_now = now or utcnow()
+        key = (agent_id, container_name)
+        async with self._lock:
+            items = self._samples.setdefault(key, [])
+            items.append(sample)
+            self._samples[key] = self._compact(items, cutoff_now)
+
+    async def list(
+        self,
+        agent_id: str,
+        container_name: str,
+        now: Optional[datetime] = None,
+    ) -> ContainerResourceHistory:
+        cutoff_now = now or utcnow()
+        key = (agent_id, container_name)
+        async with self._lock:
+            items = self._compact(list(self._samples.get(key, [])), cutoff_now)
+            self._samples[key] = items
+            return ContainerResourceHistory(
+                agent_id=agent_id,
+                container_name=container_name,
+                items=list(items),
+            )
+
+    def _compact(
+        self,
+        items: List[ContainerResourceHistorySample],
+        now: datetime,
+    ) -> List[ContainerResourceHistorySample]:
+        cutoff_now = ensure_aware_utc(now)
+        cutoff = cutoff_now - self.retention
+        buckets: dict[tuple[str, int], ContainerResourceHistorySample] = {}
+        for item in items:
+            sampled_at = ensure_aware_utc(item.sampled_at)
+            if sampled_at < cutoff or sampled_at > cutoff_now:
+                continue
+            age = cutoff_now - sampled_at
+            bucket_seconds = self._bucket_seconds(age)
+            bucket_index = int(age.total_seconds()) // bucket_seconds
+            bucket_key = (self._bucket_name(age), bucket_index)
+            current = buckets.get(bucket_key)
+            normalized = ContainerResourceHistorySample(
+                sampled_at=sampled_at,
+                cpu_percent=item.cpu_percent,
+                memory_usage=item.memory_usage,
+                memory_limit=item.memory_limit,
+                memory_percent=item.memory_percent,
+            )
+            if current is None or normalized.sampled_at >= current.sampled_at:
+                buckets[bucket_key] = normalized
+        return sorted(buckets.values(), key=lambda item: item.sampled_at)
+
+    def _bucket_name(self, age: timedelta) -> str:
+        if age <= timedelta(minutes=15):
+            return "recent"
+        if age <= timedelta(hours=1):
+            return "middle"
+        return "old"
+
+    def _bucket_seconds(self, age: timedelta) -> int:
+        if age <= timedelta(minutes=15):
+            return 30
+        if age <= timedelta(hours=1):
+            return 120
+        return 600
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def ensure_aware_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 class ContainerRuntimeService:
     def __init__(
         self,
@@ -64,11 +172,18 @@ class ContainerRuntimeService:
         project_repository: ProjectRepository,
         executor: CommandExecutor,
         agent_online: Callable[[str], bool],
+        history_store: Optional[InMemoryContainerResourceHistoryStore] = None,
+        now: Callable[[], datetime] = utcnow,
+        sampler_interval_seconds: float = 30,
     ) -> None:
         self.service_repository = service_repository
         self.project_repository = project_repository
         self.executor = executor
         self.agent_online = agent_online
+        self.history_store = history_store or InMemoryContainerResourceHistoryStore()
+        self.now = now
+        self.sampler_interval_seconds = sampler_interval_seconds
+        self._sampler_task: Optional[asyncio.Task] = None
 
     async def get_status(self, project_id: str, service_id: str) -> ContainerRuntimeStatus:
         service = self._require_service(project_id, service_id)
@@ -117,6 +232,57 @@ class ContainerRuntimeService:
             container_name=service.container_name,
             logs=await self._read_logs(service.default_agent_id, service.container_name),
         )
+
+    async def get_resource_history(self, project_id: str, service_id: str) -> ContainerResourceHistory:
+        service = self._require_service(project_id, service_id)
+        return await self.history_store.list(
+            service.default_agent_id,
+            service.container_name,
+            now=self.now(),
+        )
+
+    async def sample_all_running_containers(self) -> None:
+        for service in self.service_repository.list_services():
+            if not service.default_agent_id or not service.container_name:
+                continue
+            if not self.agent_online(service.default_agent_id):
+                continue
+            try:
+                sample = await self._sample_running_container_resources(
+                    service.default_agent_id,
+                    service.container_name,
+                )
+            except Exception:
+                continue
+            if sample is None:
+                continue
+            await self.history_store.append(
+                service.default_agent_id,
+                service.container_name,
+                sample,
+                now=self.now(),
+            )
+
+    def start_resource_history_sampler(self) -> None:
+        if self._sampler_task is not None and not self._sampler_task.done():
+            return
+        self._sampler_task = asyncio.create_task(self._run_resource_history_sampler())
+
+    async def stop_resource_history_sampler(self) -> None:
+        if self._sampler_task is None:
+            return
+        task = self._sampler_task
+        self._sampler_task = None
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    async def _run_resource_history_sampler(self) -> None:
+        while True:
+            await self.sample_all_running_containers()
+            await asyncio.sleep(self.sampler_interval_seconds)
 
     async def start(self, project_id: str, service_id: str) -> ContainerActionResult:
         return await self._run_action(project_id, service_id, "start", timeout_seconds=30)
@@ -195,6 +361,33 @@ class ContainerRuntimeService:
             memory_usage=memory_usage,
             memory_limit=memory_limit,
             memory_percent=self._parse_percent(payload.get("MemPerc")),
+        )
+
+    async def _sample_running_container_resources(
+        self,
+        agent_id: str,
+        container_name: str,
+    ) -> Optional[ContainerResourceHistorySample]:
+        inspect_result = await self.executor.execute(
+            agent_id,
+            f"docker inspect --format '{{{{json .}}}}' {shlex.quote(container_name)}",
+            timeout_seconds=10,
+        )
+        if inspect_result.exit_code != 0:
+            return None
+        payload = self._parse_inspect(inspect_result.stdout)
+        state = payload.get("State") or {}
+        if not bool(state.get("Running")):
+            return None
+        resources = await self._read_resources(agent_id, container_name)
+        if resources is None:
+            return None
+        return ContainerResourceHistorySample(
+            sampled_at=self.now(),
+            cpu_percent=resources.cpu_percent,
+            memory_usage=resources.memory_usage,
+            memory_limit=resources.memory_limit,
+            memory_percent=resources.memory_percent,
         )
 
     def _require_service(self, project_id: str, service_id: str):

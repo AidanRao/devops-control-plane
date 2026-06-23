@@ -229,7 +229,12 @@ class DockerImageBuildRunner:
             raise ValueError(message)
         return self._parse_remote_branches(result.stdout)
 
-    async def run(self, build: ImageBuild, service: DockerService) -> None:
+    async def run(
+        self,
+        build: ImageBuild,
+        service: DockerService,
+        record_progress: Callable[[ImageBuild], None] | None = None,
+    ) -> None:
         workspace = f"$HOME/.devops-control-plane/builds/{build.service_id}"
         repo_dir = f"{workspace}/repo"
         commands = [
@@ -268,11 +273,21 @@ class DockerImageBuildRunner:
         ]
 
         for name, command in commands:
-            result = await self._execute_step(build, name, command, timeout_seconds=900)
+            result = await self._execute_step(
+                build,
+                name,
+                command,
+                timeout_seconds=900,
+                record_progress=record_progress,
+            )
             if result.exit_code != 0:
                 build.status = "Failed"
+                if record_progress:
+                    record_progress(build)
                 return
         build.status = "Succeeded"
+        if record_progress:
+            record_progress(build)
 
     def _parse_remote_branches(self, output: str) -> list[str]:
         branches: list[str] = []
@@ -292,6 +307,7 @@ class DockerImageBuildRunner:
         name: str,
         command: str,
         timeout_seconds: int = 900,
+        record_progress: Callable[[ImageBuild], None] | None = None,
     ) -> CommandExecutionResult:
         step = ImageBuildStep(
             id=str(uuid.uuid4()),
@@ -302,12 +318,16 @@ class DockerImageBuildRunner:
             started_at=utcnow(),
         )
         build.steps.append(step)
+        if record_progress:
+            record_progress(build)
         result = await self.executor.execute(
             build.agent_id,
             command,
             timeout_seconds=timeout_seconds,
         )
         self._finish_step(step, "Succeeded" if result.exit_code == 0 else "Failed", result)
+        if record_progress:
+            record_progress(build)
         return result
 
     def _finish_step(

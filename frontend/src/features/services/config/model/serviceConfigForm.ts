@@ -1,0 +1,208 @@
+import type { DockerService, ServicePayload } from '@/api/deployments'
+
+export interface PortRow {
+  id: number
+  host: string
+  container: string
+}
+
+export interface EnvRow {
+  id: number
+  key: string
+  value: string
+}
+
+export interface VolumeRow {
+  id: number
+  source: string
+  target: string
+  mode: string
+}
+
+export interface ServiceConfigForm {
+  name: string
+  defaultAgentId: string
+  containerName: string
+  imageRepository: string
+  buildEnabled: boolean
+  buildAgentId: string
+  gitRepository: string
+  buildContextDir: string
+  network: string
+  restartPolicy: string
+  healthCheckPort: number
+  healthCheckPath: string
+  healthCheckTimeoutSeconds: number
+  healthCheckIntervalSeconds: number
+  healthCheckRetries: number
+  ports: PortRow[]
+  env: EnvRow[]
+  volumes: VolumeRow[]
+}
+
+export type ServiceConfigSource = Partial<ServicePayload | DockerService> | null | undefined
+
+let nextRowId = 1
+
+function newId() {
+  const id = nextRowId
+  nextRowId += 1
+  return id
+}
+
+export function createPortRow(): PortRow {
+  return { id: newId(), host: '', container: '' }
+}
+
+export function createEnvRow(): EnvRow {
+  return { id: newId(), key: '', value: '' }
+}
+
+export function createVolumeRow(): VolumeRow {
+  return { id: newId(), source: '', target: '', mode: '' }
+}
+
+export function parsePort(value: string): PortRow {
+  const parts = value.split(':')
+  const host = parts.length > 1 ? parts.slice(0, -1).join(':') : ''
+  const container = parts.length > 1 ? parts[parts.length - 1] : parts[0] ?? ''
+  return { id: newId(), host, container }
+}
+
+export function parseVolume(value: string): VolumeRow {
+  const [source = '', target = '', ...modeParts] = value.split(':')
+  return { id: newId(), source, target, mode: modeParts.join(':') }
+}
+
+export function createServiceConfigForm(): ServiceConfigForm {
+  return {
+    name: '',
+    defaultAgentId: '',
+    containerName: '',
+    imageRepository: '',
+    buildEnabled: false,
+    buildAgentId: '',
+    gitRepository: '',
+    buildContextDir: '.',
+    network: '',
+    restartPolicy: 'unless-stopped',
+    healthCheckPort: 0,
+    healthCheckPath: '/',
+    healthCheckTimeoutSeconds: 5,
+    healthCheckIntervalSeconds: 2,
+    healthCheckRetries: 5,
+    ports: [],
+    env: [],
+    volumes: [],
+  }
+}
+
+export function serviceConfigToForm(
+  config: ServiceConfigSource,
+  fallbackAgentId = '',
+): ServiceConfigForm {
+  return {
+    name: config?.name ?? '',
+    defaultAgentId: config?.default_agent_id || fallbackAgentId,
+    containerName: config?.container_name ?? '',
+    imageRepository: config?.image_repository ?? '',
+    buildEnabled: config?.build_enabled ?? false,
+    buildAgentId: config?.build_agent_id || fallbackAgentId,
+    gitRepository: config?.git_repository ?? '',
+    buildContextDir: config?.build_context_dir ?? '.',
+    network: config?.network ?? '',
+    restartPolicy: config?.restart_policy ?? 'unless-stopped',
+    healthCheckPort: config?.health_check_port ?? 0,
+    healthCheckPath: config?.health_check_path ?? '/',
+    healthCheckTimeoutSeconds: config?.health_check_timeout_seconds ?? 5,
+    healthCheckIntervalSeconds: config?.health_check_interval_seconds ?? 2,
+    healthCheckRetries: config?.health_check_retries ?? 5,
+    ports: (config?.ports ?? []).map(parsePort),
+    env: Object.entries(config?.env ?? {}).map(([key, value]) => ({
+      id: newId(),
+      key,
+      value,
+    })),
+    volumes: (config?.volumes ?? []).map(parseVolume),
+  }
+}
+
+export function applyServiceConfigForm(
+  target: ServiceConfigForm,
+  config: ServiceConfigSource,
+  fallbackAgentId = '',
+) {
+  Object.assign(target, serviceConfigToForm(config, fallbackAgentId))
+}
+
+function compactPorts(form: ServiceConfigForm) {
+  const ports: string[] = []
+  for (const row of form.ports) {
+    const host = row.host.trim()
+    const container = row.container.trim()
+    if (!host && !container) continue
+    if (!host || !container) throw new Error('端口映射需要同时填写主机端口和容器端口')
+    ports.push(`${host}:${container}`)
+  }
+  return ports
+}
+
+function compactEnv(form: ServiceConfigForm) {
+  const env: Record<string, string> = {}
+  for (const row of form.env) {
+    const key = row.key.trim()
+    if (!key && !row.value.trim()) continue
+    if (!key) throw new Error('环境变量名称不能为空')
+    env[key] = row.value
+  }
+  return env
+}
+
+function compactVolumes(form: ServiceConfigForm) {
+  const volumes: string[] = []
+  for (const row of form.volumes) {
+    const source = row.source.trim()
+    const target = row.target.trim()
+    const mode = row.mode.trim()
+    if (!source && !target) continue
+    if (!source || !target) throw new Error('卷挂载需要同时填写来源路径和容器路径')
+    volumes.push(mode ? `${source}:${target}:${mode}` : `${source}:${target}`)
+  }
+  return volumes
+}
+
+export function serviceConfigFormToPayload(form: ServiceConfigForm): ServicePayload {
+  const payload: ServicePayload = {
+    name: form.name.trim(),
+    default_agent_id: form.defaultAgentId.trim(),
+    container_name: form.containerName.trim(),
+    image_repository: form.imageRepository.trim(),
+    build_enabled: form.buildEnabled,
+    build_agent_id: form.buildEnabled ? form.buildAgentId.trim() : '',
+    git_repository: form.buildEnabled ? form.gitRepository.trim() : '',
+    build_context_dir: form.buildEnabled ? form.buildContextDir.trim() || '.' : '.',
+    ports: compactPorts(form),
+    env: compactEnv(form),
+    volumes: compactVolumes(form),
+    network: form.network.trim(),
+    restart_policy: form.restartPolicy.trim() || 'unless-stopped',
+    health_check_port: Number(form.healthCheckPort) || 0,
+    health_check_path: form.healthCheckPath.trim() || '/',
+    health_check_timeout_seconds: Number(form.healthCheckTimeoutSeconds) || 5,
+    health_check_interval_seconds: Number(form.healthCheckIntervalSeconds) || 2,
+    health_check_retries: Number(form.healthCheckRetries) || 5,
+  }
+
+  validateServicePayload(payload)
+  return payload
+}
+
+export function validateServicePayload(payload: ServicePayload) {
+  if (!payload.name || !payload.default_agent_id || !payload.container_name || !payload.image_repository) {
+    throw new Error('服务名称、Agent、容器名和镜像仓库不能为空')
+  }
+
+  if (payload.build_enabled && (!payload.build_agent_id || !payload.git_repository || !payload.build_context_dir)) {
+    throw new Error('启用镜像构建时需要填写构建 Agent、Git 仓库和工作目录')
+  }
+}

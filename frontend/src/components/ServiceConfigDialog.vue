@@ -12,25 +12,14 @@ import {
 import { Delete, Plus, Upload } from '@element-plus/icons-vue'
 import type { AgentInfo } from '@/api/agents'
 import type { DockerService, ServicePayload } from '@/api/deployments'
-
-interface PortRow {
-  id: number
-  host: string
-  container: string
-}
-
-interface EnvRow {
-  id: number
-  key: string
-  value: string
-}
-
-interface VolumeRow {
-  id: number
-  source: string
-  target: string
-  mode: string
-}
+import {
+  applyServiceConfigForm,
+  createEnvRow,
+  createPortRow,
+  createServiceConfigForm,
+  createVolumeRow,
+  serviceConfigFormToPayload,
+} from '@/features/services/config/model/serviceConfigForm'
 
 const props = defineProps<{
   visible: boolean
@@ -48,37 +37,11 @@ const emit = defineEmits<{
   (event: 'submit', payload: ServicePayload): void
 }>()
 
-let nextRowId = 1
 const fileInput = ref<HTMLInputElement | null>(null)
 const importingCompose = ref(false)
 const composeFileName = ref('')
 
-const form = reactive({
-  name: '',
-  defaultAgentId: '',
-  containerName: '',
-  imageRepository: '',
-  buildEnabled: false,
-  buildAgentId: '',
-  gitRepository: '',
-  buildContextDir: '.',
-  network: '',
-  restartPolicy: 'unless-stopped',
-  healthCheckPort: 0,
-  healthCheckPath: '/',
-  healthCheckTimeoutSeconds: 5,
-  healthCheckIntervalSeconds: 2,
-  healthCheckRetries: 5,
-  ports: [] as PortRow[],
-  env: [] as EnvRow[],
-  volumes: [] as VolumeRow[],
-})
-
-function newId() {
-  const id = nextRowId
-  nextRowId += 1
-  return id
-}
+const form = reactive(createServiceConfigForm())
 
 function closeDialog() {
   if (!props.saving) emit('update:visible', false)
@@ -88,52 +51,13 @@ function firstAgentId() {
   return props.agents[0]?.device_id ?? ''
 }
 
-function parsePort(value: string): PortRow {
-  const parts = value.split(':')
-  const host = parts.length > 1 ? parts.slice(0, -1).join(':') : ''
-  const container = parts.length > 1 ? parts[parts.length - 1] : parts[0] ?? ''
-  return { id: newId(), host, container }
-}
-
-function parseVolume(value: string): VolumeRow {
-  const [source = '', target = '', ...modeParts] = value.split(':')
-  return { id: newId(), source, target, mode: modeParts.join(':') }
-}
-
-function applyConfig(config?: Partial<ServicePayload | DockerService> | null) {
-  Object.assign(form, {
-    name: config?.name ?? '',
-    defaultAgentId: config?.default_agent_id || firstAgentId(),
-    containerName: config?.container_name ?? '',
-    imageRepository: config?.image_repository ?? '',
-    buildEnabled: config?.build_enabled ?? false,
-    buildAgentId: config?.build_agent_id || firstAgentId(),
-    gitRepository: config?.git_repository ?? '',
-    buildContextDir: config?.build_context_dir ?? '.',
-    network: config?.network ?? '',
-    restartPolicy: config?.restart_policy ?? 'unless-stopped',
-    healthCheckPort: config?.health_check_port ?? 0,
-    healthCheckPath: config?.health_check_path ?? '/',
-    healthCheckTimeoutSeconds: config?.health_check_timeout_seconds ?? 5,
-    healthCheckIntervalSeconds: config?.health_check_interval_seconds ?? 2,
-    healthCheckRetries: config?.health_check_retries ?? 5,
-    ports: (config?.ports ?? []).map(parsePort),
-    env: Object.entries(config?.env ?? {}).map(([key, value]) => ({
-      id: newId(),
-      key,
-      value,
-    })),
-    volumes: (config?.volumes ?? []).map(parseVolume),
-  })
-}
-
 function resetForm() {
   composeFileName.value = ''
-  applyConfig(props.service)
+  applyServiceConfigForm(form, props.service, firstAgentId())
 }
 
 function addPort() {
-  form.ports.push({ id: newId(), host: '', container: '' })
+  form.ports.push(createPortRow())
 }
 
 function removePort(id: number) {
@@ -141,7 +65,7 @@ function removePort(id: number) {
 }
 
 function addEnv() {
-  form.env.push({ id: newId(), key: '', value: '' })
+  form.env.push(createEnvRow())
 }
 
 function removeEnv(id: number) {
@@ -149,47 +73,11 @@ function removeEnv(id: number) {
 }
 
 function addVolume() {
-  form.volumes.push({ id: newId(), source: '', target: '', mode: '' })
+  form.volumes.push(createVolumeRow())
 }
 
 function removeVolume(id: number) {
   form.volumes = form.volumes.filter((row) => row.id !== id)
-}
-
-function compactPorts() {
-  const ports: string[] = []
-  for (const row of form.ports) {
-    const host = row.host.trim()
-    const container = row.container.trim()
-    if (!host && !container) continue
-    if (!host || !container) throw new Error('端口映射需要同时填写主机端口和容器端口')
-    ports.push(`${host}:${container}`)
-  }
-  return ports
-}
-
-function compactEnv() {
-  const env: Record<string, string> = {}
-  for (const row of form.env) {
-    const key = row.key.trim()
-    if (!key && !row.value.trim()) continue
-    if (!key) throw new Error('环境变量名称不能为空')
-    env[key] = row.value
-  }
-  return env
-}
-
-function compactVolumes() {
-  const volumes: string[] = []
-  for (const row of form.volumes) {
-    const source = row.source.trim()
-    const target = row.target.trim()
-    const mode = row.mode.trim()
-    if (!source && !target) continue
-    if (!source || !target) throw new Error('卷挂载需要同时填写来源路径和容器路径')
-    volumes.push(mode ? `${source}:${target}:${mode}` : `${source}:${target}`)
-  }
-  return volumes
 }
 
 function openComposePicker() {
@@ -206,7 +94,7 @@ async function importCompose(event: Event) {
   try {
     const parsed = await props.parseCompose(await file.text())
     const defaultAgentId = form.defaultAgentId || firstAgentId()
-    applyConfig({ ...parsed, default_agent_id: parsed.default_agent_id || defaultAgentId })
+    applyServiceConfigForm(form, parsed, defaultAgentId)
     composeFileName.value = file.name
     ElMessage.success('已从 Docker Compose 填充服务配置')
   } catch (error: any) {
@@ -218,38 +106,7 @@ async function importCompose(event: Event) {
 
 function submit() {
   try {
-    const payload: ServicePayload = {
-      name: form.name.trim(),
-      default_agent_id: form.defaultAgentId.trim(),
-      container_name: form.containerName.trim(),
-      image_repository: form.imageRepository.trim(),
-      build_enabled: form.buildEnabled,
-      build_agent_id: form.buildEnabled ? form.buildAgentId.trim() : '',
-      git_repository: form.buildEnabled ? form.gitRepository.trim() : '',
-      build_context_dir: form.buildEnabled ? form.buildContextDir.trim() || '.' : '.',
-      ports: compactPorts(),
-      env: compactEnv(),
-      volumes: compactVolumes(),
-      network: form.network.trim(),
-      restart_policy: form.restartPolicy.trim() || 'unless-stopped',
-      health_check_port: Number(form.healthCheckPort) || 0,
-      health_check_path: form.healthCheckPath.trim() || '/',
-      health_check_timeout_seconds: Number(form.healthCheckTimeoutSeconds) || 5,
-      health_check_interval_seconds: Number(form.healthCheckIntervalSeconds) || 2,
-      health_check_retries: Number(form.healthCheckRetries) || 5,
-    }
-
-    if (!payload.name || !payload.default_agent_id || !payload.container_name || !payload.image_repository) {
-      ElMessage.warning('服务名称、Agent、容器名和镜像仓库不能为空')
-      return
-    }
-
-    if (payload.build_enabled && (!payload.build_agent_id || !payload.git_repository || !payload.build_context_dir)) {
-      ElMessage.warning('启用镜像构建时需要填写构建 Agent、Git 仓库和工作目录')
-      return
-    }
-
-    emit('submit', payload)
+    emit('submit', serviceConfigFormToPayload(form))
   } catch (error) {
     ElMessage.warning((error as Error).message)
   }

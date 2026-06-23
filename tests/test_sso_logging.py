@@ -18,7 +18,7 @@ class _HTTPException(Exception):
 def _install_import_stubs() -> None:
     dotenv = types.ModuleType("dotenv")
     dotenv.load_dotenv = lambda: None
-    sys.modules.setdefault("dotenv", dotenv)
+    sys.modules["dotenv"] = dotenv
 
     fastapi = types.ModuleType("fastapi")
     fastapi.HTTPException = _HTTPException
@@ -29,7 +29,7 @@ def _install_import_stubs() -> None:
         HTTP_403_FORBIDDEN=403,
         HTTP_503_SERVICE_UNAVAILABLE=503,
     )
-    sys.modules.setdefault("fastapi", fastapi)
+    sys.modules["fastapi"] = fastapi
 
 
 class SsoRequestLoggingTests(unittest.TestCase):

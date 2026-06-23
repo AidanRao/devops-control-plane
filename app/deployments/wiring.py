@@ -9,7 +9,7 @@ from .repositories import (
 )
 from .runner import AgentCommandExecutor, DockerDeploymentRunner, DockerImageBuildRunner
 from .services import DeploymentService, ImageBuildService, ProjectService, ServiceService
-from .containers import ContainerRuntimeService
+from .containers import ContainerRuntimeService, InMemoryContainerResourceHistoryStore
 
 
 def _agent_exists(agent_id: str) -> bool:
@@ -44,11 +44,13 @@ service_service = ServiceService(
 )
 deployment_runner = DockerDeploymentRunner(AgentCommandExecutor())
 image_build_runner = DockerImageBuildRunner(AgentCommandExecutor())
+container_resource_history_store = InMemoryContainerResourceHistoryStore()
 container_runtime_service = ContainerRuntimeService(
     service_repository,
     project_repository,
     AgentCommandExecutor(),
     agent_online=_agent_online,
+    history_store=container_resource_history_store,
 )
 deployment_service = DeploymentService(
     deployment_repository,

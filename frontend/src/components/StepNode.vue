@@ -15,6 +15,8 @@ export interface Step {
   command?: string
   stdout?: string
   stderr?: string
+  started_at?: string | null
+  finished_at?: string | null
 }
 
 const props = defineProps<{
@@ -47,7 +49,14 @@ function handleClick() {
 }
 
 const hasDetails = computed(() => {
-  return props.step.command || props.step.exit_code !== null || props.step.stdout || props.step.stderr
+  return Boolean(
+    props.step.command ||
+    props.step.exit_code !== null ||
+    props.step.stdout ||
+    props.step.stderr ||
+    props.step.started_at ||
+    props.step.finished_at
+  )
 })
 </script>
 
@@ -63,7 +72,10 @@ const hasDetails = computed(() => {
     <!-- 节点内容 -->
     <div class="node-content">
       <!-- 状态图标 -->
-      <div class="status-icon-wrapper" :class="`status-${statusType(step.status)}`">
+      <div
+        class="status-icon-wrapper"
+        :class="[`status-${statusType(step.status)}`, { 'is-running': step.status === 'Running' }]"
+      >
         <component :is="statusIcon(step.status)" class="status-icon" />
       </div>
 
@@ -80,13 +92,13 @@ const hasDetails = computed(() => {
 /* 节点卡片 */
 .step-node {
   position: relative;
-  padding: 16px 20px;
+  padding: 8px 10px;
   background: #ffffff;
-  border: 2px solid #e5e7eb;
-  border-radius: 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-  min-width: 240px;
+  min-width: 160px;
 }
 
 .step-node.clickable {
@@ -106,9 +118,9 @@ const hasDetails = computed(() => {
 /* 连接线 */
 .connector-line {
   position: absolute;
-  right: -32px;
+  right: -20px;
   top: 50%;
-  width: 32px;
+  width: 20px;
   height: 2px;
   background: linear-gradient(90deg, #e2e8f0 0%, #cbd5e1 100%);
   z-index: 0;
@@ -118,15 +130,15 @@ const hasDetails = computed(() => {
 .node-content {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 8px;
   position: relative;
   z-index: 1;
 }
 
 /* 状态图标 */
 .status-icon-wrapper {
-  width: 32px;
-  height: 32px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -137,28 +149,27 @@ const hasDetails = computed(() => {
 
 .status-icon-wrapper.status-success {
   background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%);
-  border: 2px solid #10b981;
+  border: 1px solid #10b981;
 }
 
 .status-icon-wrapper.status-danger {
   background: linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%);
-  border: 2px solid #ef4444;
+  border: 1px solid #ef4444;
 }
 
 .status-icon-wrapper.status-warning {
   background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
-  border: 2px solid #f59e0b;
-  animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  border: 1px solid #f59e0b;
 }
 
 .status-icon-wrapper.status-info {
   background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
-  border: 2px solid #3b82f6;
+  border: 1px solid #3b82f6;
 }
 
 .status-icon {
-  width: 16px;
-  height: 16px;
+  width: 11px;
+  height: 11px;
 }
 
 .status-icon-wrapper.status-success .status-icon {
@@ -177,12 +188,17 @@ const hasDetails = computed(() => {
   color: #3b82f6;
 }
 
-@keyframes pulse {
-  0%, 100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.7;
+.status-icon-wrapper.is-running {
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.12);
+}
+
+.status-icon-wrapper.is-running .status-icon {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 
@@ -193,16 +209,16 @@ const hasDetails = computed(() => {
 }
 
 .step-number {
-  font-size: 11px;
+  font-size: 9px;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0;
   color: #64748b;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 
 .step-name {
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 600;
   color: #0f172a;
   overflow: hidden;
@@ -213,22 +229,22 @@ const hasDetails = computed(() => {
 /* 响应式设计 */
 @media (max-width: 768px) {
   .step-node {
-    padding: 12px 16px;
-    min-width: 200px;
+    padding: 7px 9px;
+    min-width: 145px;
   }
 
   .status-icon-wrapper {
-    width: 28px;
-    height: 28px;
+    width: 18px;
+    height: 18px;
   }
 
   .status-icon {
-    width: 14px;
-    height: 14px;
+    width: 10px;
+    height: 10px;
   }
 
   .step-name {
-    font-size: 14px;
+    font-size: 12px;
   }
 
   .connector-line {

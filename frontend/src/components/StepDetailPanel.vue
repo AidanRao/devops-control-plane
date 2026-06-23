@@ -17,6 +17,21 @@ function copyToClipboard(text: string) {
   <transition name="slide-down">
     <div v-if="step" class="detail-panel">
       <div class="detail-content">
+        <!-- 执行时间 -->
+        <div v-if="step.started_at || step.finished_at" class="detail-section">
+          <div class="detail-label">执行时间</div>
+          <div class="time-grid">
+            <div class="time-item">
+              <span class="time-label">开始时间</span>
+              <span class="time-value">{{ step.started_at || '-' }}</span>
+            </div>
+            <div class="time-item">
+              <span class="time-label">完成时间</span>
+              <span class="time-value">{{ step.finished_at || '-' }}</span>
+            </div>
+          </div>
+        </div>
+
         <!-- 命令 -->
         <div v-if="step.command" class="detail-section">
           <div class="detail-label">
@@ -91,6 +106,35 @@ function copyToClipboard(text: string) {
   margin-bottom: 12px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
+}
+
+.time-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.time-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.time-label {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.time-value {
+  font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #0f172a;
+  overflow-wrap: anywhere;
 }
 
 .copy-btn {
@@ -196,6 +240,10 @@ function copyToClipboard(text: string) {
 
   .detail-text {
     font-size: 12px;
+  }
+
+  .time-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

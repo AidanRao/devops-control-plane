@@ -1,6 +1,103 @@
 from __future__ import annotations
 
+import asyncio
 import unittest
+from datetime import datetime, timedelta, timezone
+
+
+class ContainerResourceHistoryStoreTests(unittest.IsolatedAsyncioTestCase):
+    async def test_store_prunes_samples_older_than_six_hours(self) -> None:
+        from app.deployments.containers import (
+            ContainerResourceHistorySample,
+            InMemoryContainerResourceHistoryStore,
+        )
+
+        now = datetime(2026, 6, 23, 12, 0, tzinfo=timezone.utc)
+        store = InMemoryContainerResourceHistoryStore()
+
+        await store.append(
+            "agent-1",
+            "billing-api",
+            ContainerResourceHistorySample(
+                sampled_at=now - timedelta(hours=6, minutes=1),
+                cpu_percent=5.0,
+                memory_usage="64MiB",
+                memory_limit="1GiB",
+                memory_percent=6.25,
+            ),
+            now=now,
+        )
+        await store.append(
+            "agent-1",
+            "billing-api",
+            ContainerResourceHistorySample(
+                sampled_at=now - timedelta(hours=5, minutes=59),
+                cpu_percent=10.0,
+                memory_usage="128MiB",
+                memory_limit="1GiB",
+                memory_percent=12.5,
+            ),
+            now=now,
+        )
+
+        history = await store.list("agent-1", "billing-api", now=now)
+
+        self.assertEqual(len(history.items), 1)
+        self.assertEqual(history.items[0].cpu_percent, 10.0)
+        self.assertEqual(history.agent_id, "agent-1")
+        self.assertEqual(history.container_name, "billing-api")
+
+    async def test_store_keeps_recent_samples_denser_than_old_samples(self) -> None:
+        from app.deployments.containers import (
+            ContainerResourceHistorySample,
+            InMemoryContainerResourceHistoryStore,
+        )
+
+        now = datetime(2026, 6, 23, 12, 0, tzinfo=timezone.utc)
+        store = InMemoryContainerResourceHistoryStore()
+
+        for index in range(6):
+            sampled_at = now - timedelta(minutes=2, seconds=(5 - index) * 10)
+            await store.append(
+                "agent-1",
+                "billing-api",
+                ContainerResourceHistorySample(
+                    sampled_at=sampled_at,
+                    cpu_percent=float(index),
+                    memory_usage=f"{index}MiB",
+                    memory_limit="1GiB",
+                    memory_percent=float(index),
+                ),
+                now=now,
+            )
+
+        for index in range(6):
+            sampled_at = now - timedelta(hours=2, seconds=(5 - index) * 60)
+            await store.append(
+                "agent-1",
+                "billing-api",
+                ContainerResourceHistorySample(
+                    sampled_at=sampled_at,
+                    cpu_percent=100.0 + index,
+                    memory_usage=f"{100 + index}MiB",
+                    memory_limit="1GiB",
+                    memory_percent=50.0,
+                ),
+                now=now,
+            )
+
+        history = await store.list("agent-1", "billing-api", now=now)
+        recent = [item for item in history.items if now - item.sampled_at <= timedelta(minutes=15)]
+        old = [
+            item
+            for item in history.items
+            if timedelta(hours=1) < now - item.sampled_at <= timedelta(hours=6)
+        ]
+
+        self.assertGreaterEqual(len(recent), 2)
+        self.assertEqual(len(old), 1)
+        self.assertEqual(old[0].cpu_percent, 105.0)
+        self.assertEqual(history.items, sorted(history.items, key=lambda item: item.sampled_at))
 
 
 class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -233,6 +330,32 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(build.status, "Failed")
         self.assertEqual([step.name for step in build.steps], ["Prepare workspace", "Sync repository"])
         self.assertEqual(build.steps[-1].stderr, "clone failed\n")
+
+    async def test_running_image_build_persists_current_step_for_polling(self) -> None:
+        from app.deployments.runner import DockerImageBuildRunner
+        from app.deployments.services import ImageBuildService
+
+        project, service = self.create_buildable_service()
+        executor = BlockingCommandExecutor(FakeCommandResult(0, "", ""))
+        runner = DockerImageBuildRunner(executor)
+        image_build_service = ImageBuildService(
+            self.image_build_repo,
+            self.service_repo,
+            self.project_repo,
+            runner,
+            agent_online=lambda agent_id: agent_id == "agent-1",
+        )
+        build = image_build_service.start_build(project.id, service.id, "main", "20260621")
+
+        job = asyncio.create_task(image_build_service.run_build_job(build.id))
+        await executor.started.wait()
+
+        reloaded = image_build_service.get_build(build.id)
+        self.assertEqual(reloaded.status, "Running")
+        self.assertEqual([(step.name, step.status) for step in reloaded.steps], [("Prepare workspace", "Running")])
+
+        executor.release.set()
+        await job
 
     def test_parse_single_container_compose_file_into_service_payload(self) -> None:
         from app.deployments.services import parse_compose_service_config
@@ -505,6 +628,163 @@ services:
         self.assertEqual(self.executor.commands[0], "docker inspect --format '{{json .}}' billing-api")
         self.assertEqual(self.executor.commands[1], "docker stats --no-stream --format '{{json .}}' billing-api")
 
+    async def test_resource_sampler_stores_running_container_stats(self):
+        from app.deployments.containers import (
+            ContainerRuntimeService,
+            InMemoryContainerResourceHistoryStore,
+        )
+
+        project, service = self.create_service()
+        now = datetime(2026, 6, 23, 12, 0, tzinfo=timezone.utc)
+        self.executor.results = [
+            FakeCommandResult(
+                0,
+                '{"State":{"Status":"running","Running":true},'
+                '"Config":{"Image":"registry.example.com/billing/api:20260623"},'
+                '"NetworkSettings":{"Ports":{}}}\n',
+                "",
+            ),
+            FakeCommandResult(
+                0,
+                '{"CPUPerc":"22.25%","MemUsage":"256MiB / 2GiB","MemPerc":"12.50%"}\n',
+                "",
+            ),
+        ]
+        history_store = InMemoryContainerResourceHistoryStore()
+        runtime = ContainerRuntimeService(
+            self.service_repo,
+            self.project_repo,
+            self.executor,
+            agent_online=lambda agent_id: agent_id == "agent-1",
+            history_store=history_store,
+            now=lambda: now,
+        )
+
+        await runtime.sample_all_running_containers()
+        history = await runtime.get_resource_history(project.id, service.id)
+
+        self.assertEqual(history.agent_id, "agent-1")
+        self.assertEqual(history.container_name, "billing-api")
+        self.assertEqual(len(history.items), 1)
+        self.assertEqual(history.items[0].sampled_at, now)
+        self.assertEqual(history.items[0].cpu_percent, 22.25)
+        self.assertEqual(history.items[0].memory_usage, "256MiB")
+        self.assertEqual(history.items[0].memory_limit, "2GiB")
+        self.assertEqual(history.items[0].memory_percent, 12.5)
+
+    async def test_resource_sampler_continues_after_missing_container(self):
+        from app.deployments.containers import (
+            ContainerRuntimeService,
+            InMemoryContainerResourceHistoryStore,
+        )
+
+        project = self.project_service.create_project("Billing")
+        self.service_service.create_service(
+            project_id=project.id,
+            name="missing",
+            default_agent_id="agent-1",
+            container_name="missing-api",
+            image_repository="registry.example.com/billing/missing",
+        )
+        good = self.service_service.create_service(
+            project_id=project.id,
+            name="good",
+            default_agent_id="agent-1",
+            container_name="good-api",
+            image_repository="registry.example.com/billing/good",
+        )
+        self.executor.results = [
+            FakeCommandResult(1, "", "No such container\n"),
+            FakeCommandResult(
+                0,
+                '{"State":{"Status":"running","Running":true},'
+                '"Config":{"Image":"registry.example.com/billing/good:20260623"},'
+                '"NetworkSettings":{"Ports":{}}}\n',
+                "",
+            ),
+            FakeCommandResult(
+                0,
+                '{"CPUPerc":"3.00%","MemUsage":"64MiB / 1GiB","MemPerc":"6.25%"}\n',
+                "",
+            ),
+        ]
+        history_store = InMemoryContainerResourceHistoryStore()
+        runtime = ContainerRuntimeService(
+            self.service_repo,
+            self.project_repo,
+            self.executor,
+            agent_online=lambda agent_id: agent_id == "agent-1",
+            history_store=history_store,
+            now=lambda: datetime(2026, 6, 23, 12, 0, tzinfo=timezone.utc),
+        )
+
+        await runtime.sample_all_running_containers()
+        history = await runtime.get_resource_history(project.id, good.id)
+
+        self.assertEqual(len(history.items), 1)
+        self.assertEqual(history.items[0].cpu_percent, 3.0)
+        self.assertEqual(
+            self.executor.commands,
+            [
+                "docker inspect --format '{{json .}}' missing-api",
+                "docker inspect --format '{{json .}}' good-api",
+                "docker stats --no-stream --format '{{json .}}' good-api",
+            ],
+        )
+
+    async def test_resource_sampler_lifecycle_starts_once_and_stops(self):
+        from app.deployments.containers import ContainerRuntimeService
+
+        runtime = ContainerRuntimeService(
+            self.service_repo,
+            self.project_repo,
+            self.executor,
+            agent_online=lambda agent_id: False,
+            sampler_interval_seconds=3600,
+        )
+
+        runtime.start_resource_history_sampler()
+        first_task = runtime._sampler_task
+        runtime.start_resource_history_sampler()
+
+        self.assertIs(runtime._sampler_task, first_task)
+        self.assertIsNotNone(first_task)
+        self.assertFalse(first_task.done())
+
+        await runtime.stop_resource_history_sampler()
+
+        self.assertIsNone(runtime._sampler_task)
+        self.assertTrue(first_task.cancelled())
+
+    async def test_container_resource_history_view_maps_domain_history(self):
+        from app.api.routes import _container_resource_history_view
+        from app.deployments.containers import (
+            ContainerResourceHistory,
+            ContainerResourceHistorySample,
+        )
+
+        sampled_at = datetime(2026, 6, 23, 12, 0, tzinfo=timezone.utc)
+        view = _container_resource_history_view(
+            ContainerResourceHistory(
+                agent_id="agent-1",
+                container_name="billing-api",
+                items=[
+                    ContainerResourceHistorySample(
+                        sampled_at=sampled_at,
+                        cpu_percent=12.5,
+                        memory_usage="128MiB",
+                        memory_limit="1GiB",
+                        memory_percent=12.5,
+                    )
+                ],
+            )
+        )
+
+        self.assertEqual(view.agent_id, "agent-1")
+        self.assertEqual(view.container_name, "billing-api")
+        self.assertEqual(view.items[0].sampled_at, sampled_at)
+        self.assertEqual(view.items[0].cpu_percent, 12.5)
+
     async def test_container_logs_reads_logs_with_dedicated_call(self):
         from app.deployments.containers import ContainerRuntimeService
 
@@ -615,6 +895,25 @@ class FakeCommandExecutor:
         if not self.results:
             raise AssertionError(f"unexpected command for {agent_id}: {command}")
         return self.results.pop(0)
+
+
+class BlockingCommandExecutor:
+    def __init__(self, result: FakeCommandResult) -> None:
+        self.result = result
+        self.commands: list[str] = []
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def execute(
+        self,
+        agent_id: str,
+        command: str,
+        timeout_seconds: int = 30,
+    ) -> FakeCommandResult:
+        self.commands.append(command)
+        self.started.set()
+        await self.release.wait()
+        return self.result
 
 
 async def _no_sleep(_seconds: float) -> None:

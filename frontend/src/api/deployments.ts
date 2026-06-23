@@ -139,6 +139,20 @@ export interface ContainerResourceUsage {
   memory_percent?: number | null
 }
 
+export interface ContainerResourceHistoryPoint {
+  sampled_at: string
+  cpu_percent?: number | null
+  memory_usage: string
+  memory_limit: string
+  memory_percent?: number | null
+}
+
+export interface ContainerResourceHistory {
+  agent_id: string
+  container_name: string
+  items: ContainerResourceHistoryPoint[]
+}
+
 export interface ContainerStatus {
   agent_id: string
   container_name: string
@@ -242,6 +256,16 @@ export async function fetchContainerStatus(
 ): Promise<ContainerStatus> {
   const { data } = await http.get<ContainerStatus>(
     `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/container`,
+  )
+  return data
+}
+
+export async function fetchContainerResourceHistory(
+  projectId: string,
+  serviceId: string,
+): Promise<ContainerResourceHistory> {
+  const { data } = await http.get<ContainerResourceHistory>(
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/container/resources/history`,
   )
   return data
 }

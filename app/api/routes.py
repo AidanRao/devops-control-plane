@@ -6,6 +6,8 @@ from ..schemas.rest import (
     AgentInfo,
     ContainerActionResponse,
     ContainerLogsView,
+    ContainerResourceHistoryPointView,
+    ContainerResourceHistoryView,
     ContainerResourceUsageView,
     ContainerStatusView,
     ContainerPortView,
@@ -197,6 +199,23 @@ def _container_status_view(status) -> ContainerStatusView:
     )
 
 
+def _container_resource_history_view(history) -> ContainerResourceHistoryView:
+    return ContainerResourceHistoryView(
+        agent_id=history.agent_id,
+        container_name=history.container_name,
+        items=[
+            ContainerResourceHistoryPointView(
+                sampled_at=item.sampled_at,
+                cpu_percent=item.cpu_percent,
+                memory_usage=item.memory_usage,
+                memory_limit=item.memory_limit,
+                memory_percent=item.memory_percent,
+            )
+            for item in history.items
+        ],
+    )
+
+
 def _container_logs_view(logs) -> ContainerLogsView:
     return ContainerLogsView(
         agent_id=logs.agent_id,
@@ -340,6 +359,22 @@ async def get_container_status_endpoint(project_id: str, service_id: str) -> Con
     try:
         return _container_status_view(
             await container_runtime_service.get_status(project_id, service_id)
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.get(
+    "/projects/{project_id}/services/{service_id}/container/resources/history",
+    response_model=ContainerResourceHistoryView,
+)
+async def get_container_resource_history_endpoint(
+    project_id: str,
+    service_id: str,
+) -> ContainerResourceHistoryView:
+    try:
+        return _container_resource_history_view(
+            await container_runtime_service.get_resource_history(project_id, service_id)
         )
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
