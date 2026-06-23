@@ -259,3 +259,55 @@ class ImageRegistryServiceTests(unittest.TestCase):
         self.assertEqual(len(tags), 1)
         self.assertEqual(tags[0].tag, "latest")
         self.assertEqual(self.service.list_tags(image_repository.id)[0].platform, "linux/amd64")
+
+    def test_update_repository_changes_namespace_and_name_without_changing_id(self) -> None:
+        registry = self.service.create_registry("Aliyun", "aliyun_acr", "crpi.example.com")
+        image_repository = self.service.create_repository(registry.id, "personal_demos", "api")
+
+        updated = self.service.update_repository(
+            image_repository.id,
+            registry.id,
+            "personal_tools",
+            "worker",
+        )
+
+        self.assertEqual(updated.id, image_repository.id)
+        self.assertEqual(updated.namespace, "personal_tools")
+        self.assertEqual(updated.name, "worker")
+        self.assertEqual(updated.full_name, "crpi.example.com/personal_tools/worker")
+
+    def test_update_repository_requires_existing_repository(self) -> None:
+        registry = self.service.create_registry("Aliyun", "aliyun_acr", "crpi.example.com")
+
+        with self.assertRaisesRegex(KeyError, "image repository not found"):
+            self.service.update_repository("missing", registry.id, "personal_demos", "api")
+
+    def test_registry_url_normalization_accepts_uppercase_scheme(self) -> None:
+        registry = self.service.create_registry("Aliyun", "aliyun_acr", "HTTPS://crpi.example.com/")
+
+        self.assertEqual(registry.registry_url, "crpi.example.com")
+
+    def test_registry_url_normalization_rejects_path(self) -> None:
+        with self.assertRaisesRegex(ValueError, "registry url must be a host without path"):
+            self.service.create_registry("Aliyun", "aliyun_acr", "https://crpi.example.com/v2")
+
+    def test_update_registry_preserves_password_when_empty_password_is_passed(self) -> None:
+        registry = self.service.create_registry(
+            "Aliyun",
+            "aliyun_acr",
+            "crpi.example.com",
+            username="user",
+            password="secret",
+        )
+
+        updated = self.service.update_registry(
+            registry.id,
+            "Aliyun Updated",
+            "aliyun_acr",
+            "crpi.example.com",
+            username="updated-user",
+            password="",
+        )
+
+        self.assertEqual(updated.password, "secret")
+        self.assertEqual(self.service.get_registry(registry.id).password, "secret")

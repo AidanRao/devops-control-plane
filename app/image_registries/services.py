@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from typing import Callable, Optional
+from urllib.parse import urlparse
 
 from .domain import (
     ImageNamespace,
@@ -86,6 +87,24 @@ class ImageRegistryService:
         clean_name = self._require_clean_string(name, "repository name is required")
         return self.repository.save_repository(registry_id, clean_namespace, clean_name)
 
+    def update_repository(
+        self,
+        repository_id: str,
+        registry_id: str,
+        namespace: str,
+        name: str,
+    ) -> ImageRepository:
+        self._require_repository(repository_id)
+        self._require_registry(registry_id)
+        clean_namespace = self._require_clean_string(namespace, "namespace is required")
+        clean_name = self._require_clean_string(name, "repository name is required")
+        return self.repository.save_repository(
+            registry_id,
+            clean_namespace,
+            clean_name,
+            repository_id=repository_id,
+        )
+
     def list_repositories(self, registry_id: str | None = None) -> list[ImageRepository]:
         if registry_id is not None:
             self._require_registry(registry_id)
@@ -137,14 +156,30 @@ class ImageRegistryService:
 
     def _normalize_registry_url(self, registry_url: str) -> str:
         value = self._require_clean_string(registry_url, "registry url is required")
-        if value.startswith("https://"):
-            value = value[len("https://") :]
-        elif value.startswith("http://"):
-            value = value[len("http://") :]
-        value = value.rstrip("/")
-        if not value:
+        if "://" in value:
+            parsed = urlparse(value)
+            if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+                raise ValueError("registry url must be a host without path")
+            if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
+                raise ValueError("registry url must be a host without path")
+            return self._normalize_netloc(parsed.netloc)
+
+        host = value.rstrip("/")
+        if not host:
             raise ValueError("registry url is required")
-        return value
+        if "/" in host or "?" in host or "#" in host:
+            raise ValueError("registry url must be a host without path")
+        return self._normalize_netloc(host)
+
+    def _normalize_netloc(self, netloc: str) -> str:
+        parsed = urlparse(f"//{netloc}")
+        try:
+            parsed.port
+        except ValueError as exc:
+            raise ValueError("registry url must be a host without path") from exc
+        if not parsed.hostname or parsed.username or parsed.password or "@" in netloc:
+            raise ValueError("registry url must be a host without path")
+        return parsed.netloc
 
     def _require_clean_string(self, value: str, message: str) -> str:
         clean_value = str(value or "").strip()
