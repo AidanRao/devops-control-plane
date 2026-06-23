@@ -86,7 +86,7 @@ def parse_image_reference(value: str) -> ImageReference:
     slash_index = without_digest.rfind("/")
     tag_index = without_digest.rfind(":")
     without_tag = without_digest[:tag_index] if tag_index > slash_index else without_digest
-    parts = [part for part in without_tag.split("/") if part]
-    if len(parts) != 3:
+    parts = without_tag.split("/")
+    if len(parts) != 3 or any(not part for part in parts):
         raise ValueError("image reference must include registry, namespace, and repository")
     return ImageReference(registry_url=parts[0], namespace=parts[1], repository=parts[2])

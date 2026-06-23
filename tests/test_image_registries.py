@@ -26,6 +26,21 @@ class ImageRegistryDomainTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "image reference must include registry, namespace, and repository"):
             parse_image_reference("nginx:latest")
 
+    def test_parse_image_reference_rejects_empty_path_components(self) -> None:
+        invalid_references = [
+            "/registry/ns/repo",
+            "registry/ns/repo/",
+            "registry/ns//repo",
+        ]
+
+        for image_reference in invalid_references:
+            with self.subTest(image_reference=image_reference):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "image reference must include registry, namespace, and repository",
+                ):
+                    parse_image_reference(image_reference)
+
     def test_image_repository_full_name_uses_registry_namespace_and_name(self) -> None:
         registry = ImageRegistry(
             id="registry-1",
