@@ -13,6 +13,7 @@ from app.image_registries.domain import (
     parse_image_reference,
 )
 from app.image_registries.repositories import PostgresImageRegistryRepository
+from app.image_registries.services import ImageRegistryService
 
 
 class ImageRegistryDomainTests(unittest.TestCase):
@@ -213,3 +214,48 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
                 image_repository.id,
                 [ImageTagMetadata(tag="latest"), ImageTagMetadata(tag="latest")],
             )
+
+
+class FakeRegistryClient:
+    def __init__(self, tags: list[ImageTagMetadata]) -> None:
+        self.tags = tags
+
+    def list_tag_metadata(self, registry: ImageRegistry, repository):
+        return self.tags
+
+
+class ImageRegistryServiceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.engine = create_engine("sqlite:///:memory:", future=True)
+        metadata.create_all(self.engine)
+        self.session_factory = sessionmaker(bind=self.engine, future=True)
+        self.repository = PostgresImageRegistryRepository(self.session_factory)
+        self.service = ImageRegistryService(
+            self.repository,
+            client_factory=lambda registry: FakeRegistryClient(
+                [ImageTagMetadata(tag="latest", digest="sha256:a", size_bytes=1024, platform="linux/amd64")]
+            ),
+        )
+
+    def test_creates_registry_and_repository_then_resolves_image(self) -> None:
+        registry = self.service.create_registry(
+            name="Aliyun",
+            registry_type="aliyun_acr",
+            registry_url="crpi.example.com",
+            username="user",
+            password="secret",
+        )
+        image_repository = self.service.create_repository(registry.id, "personal_demos", "api")
+
+        self.assertEqual(self.service.resolve_repository_full_name(image_repository.id), "crpi.example.com/personal_demos/api")
+        self.assertEqual(self.service.find_repository_for_image("crpi.example.com/personal_demos/api:latest").id, image_repository.id)
+
+    def test_sync_tags_uses_registry_client_and_persists_metadata(self) -> None:
+        registry = self.service.create_registry("Aliyun", "aliyun_acr", "crpi.example.com")
+        image_repository = self.service.create_repository(registry.id, "personal_demos", "api")
+
+        tags = self.service.sync_tags(image_repository.id)
+
+        self.assertEqual(len(tags), 1)
+        self.assertEqual(tags[0].tag, "latest")
+        self.assertEqual(self.service.list_tags(image_repository.id)[0].platform, "linux/amd64")

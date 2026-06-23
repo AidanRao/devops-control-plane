@@ -8,6 +8,7 @@ from .domain import (
     parse_image_reference,
     utcnow,
 )
+from .services import ImageRegistryService
 
 __all__ = [
     "ImageNamespace",
@@ -16,6 +17,7 @@ __all__ = [
     "ImageRepository",
     "ImageTag",
     "ImageTagMetadata",
+    "ImageRegistryService",
     "parse_image_reference",
     "utcnow",
 ]
