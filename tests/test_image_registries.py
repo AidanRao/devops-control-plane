@@ -1,10 +1,16 @@
 import unittest
 
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.db.schema import metadata
 from app.image_registries.domain import (
     ImageRegistry,
     ImageRepository,
+    ImageTagMetadata,
     parse_image_reference,
 )
+from app.image_registries.repositories import PostgresImageRegistryRepository
 
 
 class ImageRegistryDomainTests(unittest.TestCase):
@@ -60,3 +66,56 @@ class ImageRegistryDomainTests(unittest.TestCase):
         )
 
         self.assertEqual(repository.full_name, "crpi.example.com/personal_demos/test-case-generate")
+
+
+class ImageRegistryRepositoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.engine = create_engine("sqlite:///:memory:", future=True)
+        metadata.create_all(self.engine)
+        self.session_factory = sessionmaker(bind=self.engine, future=True)
+        self.repository = PostgresImageRegistryRepository(self.session_factory)
+
+    def test_saves_repository_and_reuses_namespace(self) -> None:
+        registry = self.repository.save_registry(
+            ImageRegistry(
+                id="registry-1",
+                name="Aliyun",
+                registry_type="aliyun_acr",
+                registry_url="crpi.example.com",
+                username="user",
+                password="secret",
+            )
+        )
+
+        first = self.repository.save_repository(registry.id, "personal_demos", "api")
+        second = self.repository.save_repository(registry.id, "personal_demos", "worker")
+        namespaces = self.repository.list_namespaces(registry.id)
+
+        self.assertEqual(first.full_name, "crpi.example.com/personal_demos/api")
+        self.assertEqual(second.namespace_id, first.namespace_id)
+        self.assertEqual([item.name for item in namespaces], ["personal_demos"])
+
+    def test_replaces_synced_tags_for_repository(self) -> None:
+        registry = self.repository.save_registry(
+            ImageRegistry(
+                id="registry-1",
+                name="Aliyun",
+                registry_type="aliyun_acr",
+                registry_url="crpi.example.com",
+            )
+        )
+        image_repository = self.repository.save_repository(registry.id, "personal_demos", "api")
+
+        self.repository.replace_tags(
+            image_repository.id,
+            [
+                ImageTagMetadata(tag="latest", digest="sha256:a", size_bytes=1048576, platform="linux/amd64"),
+                ImageTagMetadata(tag="stable", digest="sha256:b", size_bytes=2097152, platform="linux/arm64"),
+            ],
+        )
+
+        tags = self.repository.list_tags(image_repository.id)
+        refreshed = self.repository.get_repository(image_repository.id)
+        self.assertEqual([tag.tag for tag in tags], ["latest", "stable"])
+        self.assertEqual(tags[0].size_bytes, 1048576)
+        self.assertIsNotNone(refreshed.last_synced_at)

@@ -83,6 +83,55 @@ terminal_replay_chunks = Table(
     Column("is_binary", Boolean, nullable=False),
 )
 
+image_registries = Table(
+    "image_registries",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("name", String(100), nullable=False),
+    Column("registry_type", String(80), nullable=False),
+    Column("registry_url", String(500), nullable=False, unique=True),
+    Column("username", String(200), nullable=False, default=""),
+    Column("password", String(500), nullable=False, default=""),
+    Column("auth_config", JSON, nullable=False, default=dict),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+image_namespaces = Table(
+    "image_namespaces",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("registry_id", String(64), ForeignKey("image_registries.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("name", String(200), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+image_repositories = Table(
+    "image_repositories",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("registry_id", String(64), ForeignKey("image_registries.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("namespace_id", String(64), ForeignKey("image_namespaces.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("name", String(300), nullable=False),
+    Column("last_synced_at", DateTime(timezone=True), nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+image_tags = Table(
+    "image_tags",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("repository_id", String(64), ForeignKey("image_repositories.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("tag", String(300), nullable=False),
+    Column("digest", String(300), nullable=False, default=""),
+    Column("size_bytes", Integer, nullable=False, default=0),
+    Column("image_created_at", DateTime(timezone=True), nullable=True),
+    Column("platform", String(100), nullable=False, default="-"),
+    Column("synced_at", DateTime(timezone=True), nullable=False),
+)
+
 projects = Table(
     "projects",
     metadata,
