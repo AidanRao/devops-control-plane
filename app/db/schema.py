@@ -133,6 +133,7 @@ image_tags = Table(
     Column("image_created_at", DateTime(timezone=True), nullable=True),
     Column("platform", String(100), nullable=False, default="-"),
     Column("synced_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("repository_id", "tag"),
 )
 
 projects = Table(

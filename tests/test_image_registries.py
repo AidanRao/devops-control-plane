@@ -2,6 +2,7 @@ import unittest
 from datetime import datetime
 
 from sqlalchemy import create_engine, event
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from app.db.schema import metadata
@@ -195,3 +196,20 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
     def test_replace_tags_requires_existing_repository(self) -> None:
         with self.assertRaisesRegex(KeyError, "image repository not found"):
             self.repository.replace_tags("missing", [])
+
+    def test_replace_tags_rejects_duplicate_tag_metadata(self) -> None:
+        registry = self.repository.save_registry(
+            ImageRegistry(
+                id="registry-1",
+                name="Aliyun",
+                registry_type="aliyun_acr",
+                registry_url="crpi.example.com",
+            )
+        )
+        image_repository = self.repository.save_repository(registry.id, "personal_demos", "api")
+
+        with self.assertRaises(IntegrityError):
+            self.repository.replace_tags(
+                image_repository.id,
+                [ImageTagMetadata(tag="latest"), ImageTagMetadata(tag="latest")],
+            )
