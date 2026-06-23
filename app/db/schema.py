@@ -11,6 +11,7 @@ from sqlalchemy import (
     String,
     Table,
     Text,
+    UniqueConstraint,
 )
 
 
@@ -105,6 +106,7 @@ image_namespaces = Table(
     Column("name", String(200), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("registry_id", "name"),
 )
 
 image_repositories = Table(
@@ -117,6 +119,7 @@ image_repositories = Table(
     Column("last_synced_at", DateTime(timezone=True), nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("registry_id", "namespace_id", "name"),
 )
 
 image_tags = Table(

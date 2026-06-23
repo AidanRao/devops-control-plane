@@ -85,22 +85,41 @@ class PostgresImageRegistryRepository:
             return self._registry(row) if row else None
 
     def save_registry(self, registry: ImageRegistry) -> ImageRegistry:
-        registry.updated_at = utcnow()
+        updated_at = utcnow()
         with self.session_factory.begin() as session:
-            session.execute(delete(image_registries).where(image_registries.c.id == registry.id))
-            session.execute(
-                image_registries.insert().values(
-                    id=registry.id,
-                    name=registry.name,
-                    registry_type=registry.registry_type,
-                    registry_url=registry.registry_url,
-                    username=registry.username,
-                    password=registry.password,
-                    auth_config=registry.auth_config,
-                    created_at=registry.created_at,
-                    updated_at=registry.updated_at,
+            existing = session.execute(
+                select(image_registries).where(image_registries.c.id == registry.id)
+            ).mappings().first()
+            registry.updated_at = updated_at
+            if existing:
+                registry.created_at = existing["created_at"]
+                session.execute(
+                    image_registries.update()
+                    .where(image_registries.c.id == registry.id)
+                    .values(
+                        name=registry.name,
+                        registry_type=registry.registry_type,
+                        registry_url=registry.registry_url,
+                        username=registry.username,
+                        password=registry.password,
+                        auth_config=registry.auth_config,
+                        updated_at=registry.updated_at,
+                    )
                 )
-            )
+            else:
+                session.execute(
+                    image_registries.insert().values(
+                        id=registry.id,
+                        name=registry.name,
+                        registry_type=registry.registry_type,
+                        registry_url=registry.registry_url,
+                        username=registry.username,
+                        password=registry.password,
+                        auth_config=registry.auth_config,
+                        created_at=registry.created_at,
+                        updated_at=registry.updated_at,
+                    )
+                )
         return registry
 
     def delete_registry(self, registry_id: str) -> bool:
@@ -163,28 +182,46 @@ class PostgresImageRegistryRepository:
                     )
                 )
 
+            resolved_repository_id = repository_id or str(uuid.uuid4())
+            existing_repository = session.execute(
+                select(image_repositories).where(image_repositories.c.id == resolved_repository_id)
+            ).mappings().first()
+            created_at = existing_repository["created_at"] if existing_repository else now
+            last_synced_at = existing_repository["last_synced_at"] if existing_repository else None
             image_repository = ImageRepository(
-                id=repository_id or str(uuid.uuid4()),
+                id=resolved_repository_id,
                 registry_id=registry_id,
                 namespace_id=namespace_id,
                 namespace=namespace_name,
                 name=repository_name,
                 registry_url=registry["registry_url"],
-                created_at=now,
+                last_synced_at=last_synced_at,
+                created_at=created_at,
                 updated_at=now,
             )
-            session.execute(delete(image_repositories).where(image_repositories.c.id == image_repository.id))
-            session.execute(
-                image_repositories.insert().values(
-                    id=image_repository.id,
-                    registry_id=image_repository.registry_id,
-                    namespace_id=image_repository.namespace_id,
-                    name=image_repository.name,
-                    last_synced_at=image_repository.last_synced_at,
-                    created_at=image_repository.created_at,
-                    updated_at=image_repository.updated_at,
+            if existing_repository:
+                session.execute(
+                    image_repositories.update()
+                    .where(image_repositories.c.id == image_repository.id)
+                    .values(
+                        registry_id=image_repository.registry_id,
+                        namespace_id=image_repository.namespace_id,
+                        name=image_repository.name,
+                        updated_at=image_repository.updated_at,
+                    )
                 )
-            )
+            else:
+                session.execute(
+                    image_repositories.insert().values(
+                        id=image_repository.id,
+                        registry_id=image_repository.registry_id,
+                        namespace_id=image_repository.namespace_id,
+                        name=image_repository.name,
+                        last_synced_at=image_repository.last_synced_at,
+                        created_at=image_repository.created_at,
+                        updated_at=image_repository.updated_at,
+                    )
+                )
             return image_repository
 
     def list_repositories(self, registry_id: str | None = None) -> list[ImageRepository]:
@@ -238,6 +275,11 @@ class PostgresImageRegistryRepository:
             for index, item in enumerate(tags)
         ]
         with self.session_factory.begin() as session:
+            exists = session.execute(
+                select(image_repositories.c.id).where(image_repositories.c.id == repository_id)
+            ).first()
+            if not exists:
+                raise KeyError("image repository not found")
             session.execute(delete(image_tags).where(image_tags.c.repository_id == repository_id))
             session.execute(
                 image_repositories.update()

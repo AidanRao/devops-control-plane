@@ -1,6 +1,7 @@
 import unittest
+from datetime import datetime
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from app.db.schema import metadata
@@ -71,6 +72,11 @@ class ImageRegistryDomainTests(unittest.TestCase):
 class ImageRegistryRepositoryTests(unittest.TestCase):
     def setUp(self) -> None:
         self.engine = create_engine("sqlite:///:memory:", future=True)
+
+        @event.listens_for(self.engine, "connect")
+        def enable_foreign_keys(dbapi_connection, connection_record) -> None:
+            dbapi_connection.execute("PRAGMA foreign_keys=ON")
+
         metadata.create_all(self.engine)
         self.session_factory = sessionmaker(bind=self.engine, future=True)
         self.repository = PostgresImageRegistryRepository(self.session_factory)
@@ -119,3 +125,73 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
         self.assertEqual([tag.tag for tag in tags], ["latest", "stable"])
         self.assertEqual(tags[0].size_bytes, 1048576)
         self.assertIsNotNone(refreshed.last_synced_at)
+
+    def test_updating_registry_preserves_repository_and_tags(self) -> None:
+        original_created_at = datetime(2026, 1, 1)
+        registry = self.repository.save_registry(
+            ImageRegistry(
+                id="registry-1",
+                name="Aliyun",
+                registry_type="aliyun_acr",
+                registry_url="crpi.example.com",
+                created_at=original_created_at,
+            )
+        )
+        image_repository = self.repository.save_repository(registry.id, "personal_demos", "api")
+        self.repository.replace_tags(
+            image_repository.id,
+            [ImageTagMetadata(tag="latest", digest="sha256:a", size_bytes=1048576)],
+        )
+
+        self.repository.save_registry(
+            ImageRegistry(
+                id=registry.id,
+                name="Aliyun Updated",
+                registry_type="aliyun_acr",
+                registry_url="crpi-updated.example.com",
+                created_at=datetime(2026, 2, 1),
+            )
+        )
+
+        refreshed_registry = self.repository.get_registry(registry.id)
+        refreshed_repository = self.repository.get_repository(image_repository.id)
+        tags = self.repository.list_tags(image_repository.id)
+        self.assertEqual(refreshed_registry.created_at, original_created_at)
+        self.assertEqual(refreshed_registry.name, "Aliyun Updated")
+        self.assertEqual(refreshed_repository.full_name, "crpi-updated.example.com/personal_demos/api")
+        self.assertEqual([tag.tag for tag in tags], ["latest"])
+
+    def test_resaving_existing_repository_preserves_tags_and_last_synced_at(self) -> None:
+        registry = self.repository.save_registry(
+            ImageRegistry(
+                id="registry-1",
+                name="Aliyun",
+                registry_type="aliyun_acr",
+                registry_url="crpi.example.com",
+            )
+        )
+        image_repository = self.repository.save_repository(registry.id, "personal_demos", "api")
+        self.repository.replace_tags(
+            image_repository.id,
+            [ImageTagMetadata(tag="latest", digest="sha256:a", size_bytes=1048576)],
+        )
+        synced_repository = self.repository.get_repository(image_repository.id)
+        original_created_at = synced_repository.created_at
+
+        self.repository.save_repository(
+            registry.id,
+            "personal_demos",
+            "api-renamed",
+            repository_id=image_repository.id,
+        )
+
+        refreshed_repository = self.repository.get_repository(image_repository.id)
+        tags = self.repository.list_tags(image_repository.id)
+        self.assertEqual(refreshed_repository.name, "api-renamed")
+        self.assertEqual(refreshed_repository.created_at, original_created_at)
+        self.assertEqual(refreshed_repository.last_synced_at, synced_repository.last_synced_at)
+        self.assertEqual([tag.tag for tag in tags], ["latest"])
+
+    def test_replace_tags_requires_existing_repository(self) -> None:
+        with self.assertRaisesRegex(KeyError, "image repository not found"):
+            self.repository.replace_tags("missing", [])
