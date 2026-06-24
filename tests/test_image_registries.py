@@ -493,6 +493,12 @@ class ImageRegistryServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "registry url must be a host without path"):
             self.service.create_registry("Aliyun", "aliyun_acr", "https://crpi.example.com/v2")
 
+    def test_registry_url_normalization_rejects_empty_query_or_fragment(self) -> None:
+        for registry_url in ("https://query.example.com?", "https://fragment.example.com#"):
+            with self.subTest(registry_url=registry_url):
+                with self.assertRaisesRegex(ValueError, "registry url must be a host without path"):
+                    self.service.create_registry("Aliyun", "aliyun_acr", registry_url)
+
     def test_update_registry_preserves_password_when_empty_password_is_passed(self) -> None:
         registry = self.service.create_registry(
             "Aliyun",

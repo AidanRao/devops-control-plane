@@ -156,6 +156,8 @@ class ImageRegistryService:
 
     def _normalize_registry_url(self, registry_url: str) -> str:
         value = self._require_clean_string(registry_url, "registry url is required")
+        if "?" in value or "#" in value:
+            raise ValueError("registry url must be a host without path")
         if "://" in value:
             parsed = urlparse(value)
             if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
