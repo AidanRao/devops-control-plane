@@ -7,6 +7,7 @@ import ProjectDetail from '@/views/ProjectDetail.vue'
 import ServiceDetail from '@/views/ServiceDetail.vue'
 import DeploymentDetail from '@/views/DeploymentDetail.vue'
 import ImageBuildDetail from '@/views/ImageBuildDetail.vue'
+import ImageRegistryList from '@/views/ImageRegistryList.vue'
 
 const router = createRouter({
   history: createWebHistory('/ui/'),
@@ -55,6 +56,11 @@ const router = createRouter({
       name: 'image-build-detail',
       component: ImageBuildDetail,
       props: true,
+    },
+    {
+      path: '/image-registries',
+      name: 'image-registries',
+      component: ImageRegistryList,
     },
     {
       path: '/error',

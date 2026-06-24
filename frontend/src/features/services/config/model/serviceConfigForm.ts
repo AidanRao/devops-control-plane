@@ -23,7 +23,7 @@ export interface ServiceConfigForm {
   name: string
   defaultAgentId: string
   containerName: string
-  imageRepository: string
+  imageRepositoryId: string
   buildEnabled: boolean
   buildAgentId: string
   gitRepository: string
@@ -79,7 +79,7 @@ export function createServiceConfigForm(): ServiceConfigForm {
     name: '',
     defaultAgentId: '',
     containerName: '',
-    imageRepository: '',
+    imageRepositoryId: '',
     buildEnabled: false,
     buildAgentId: '',
     gitRepository: '',
@@ -105,7 +105,7 @@ export function serviceConfigToForm(
     name: config?.name ?? '',
     defaultAgentId: config?.default_agent_id || fallbackAgentId,
     containerName: config?.container_name ?? '',
-    imageRepository: config?.image_repository ?? '',
+    imageRepositoryId: config?.image_repository_id ?? '',
     buildEnabled: config?.build_enabled ?? false,
     buildAgentId: config?.build_agent_id || fallbackAgentId,
     gitRepository: config?.git_repository ?? '',
@@ -176,7 +176,7 @@ export function serviceConfigFormToPayload(form: ServiceConfigForm): ServicePayl
     name: form.name.trim(),
     default_agent_id: form.defaultAgentId.trim(),
     container_name: form.containerName.trim(),
-    image_repository: form.imageRepository.trim(),
+    image_repository_id: form.imageRepositoryId.trim(),
     build_enabled: form.buildEnabled,
     build_agent_id: form.buildEnabled ? form.buildAgentId.trim() : '',
     git_repository: form.buildEnabled ? form.gitRepository.trim() : '',
@@ -198,7 +198,7 @@ export function serviceConfigFormToPayload(form: ServiceConfigForm): ServicePayl
 }
 
 export function validateServicePayload(payload: ServicePayload) {
-  if (!payload.name || !payload.default_agent_id || !payload.container_name || !payload.image_repository) {
+  if (!payload.name || !payload.default_agent_id || !payload.container_name || !payload.image_repository_id) {
     throw new Error('服务名称、Agent、容器名和镜像仓库不能为空')
   }
 

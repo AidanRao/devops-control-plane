@@ -19,6 +19,7 @@ export interface DockerService {
   name: string
   default_agent_id: string
   container_name: string
+  image_repository_id: string
   image_repository: string
   build_enabled: boolean
   build_agent_id: string
@@ -42,7 +43,7 @@ export interface ServicePayload {
   name: string
   default_agent_id: string
   container_name: string
-  image_repository: string
+  image_repository_id: string
   build_enabled: boolean
   build_agent_id: string
   git_repository: string
@@ -119,6 +120,13 @@ export interface ImageBuild {
   updated_at: string
   started_at?: string | null
   finished_at?: string | null
+}
+
+export interface ImageBuildsResponse {
+  items: ImageBuild[]
+  total: number
+  page: number
+  page_size: number
 }
 
 export interface CreatedTask {
@@ -357,11 +365,22 @@ export async function createImageBuild(
   return data
 }
 
-export async function fetchImageBuilds(projectId: string, serviceId: string): Promise<ImageBuild[]> {
-  const { data } = await http.get<{ items: ImageBuild[] }>(
+export async function fetchImageBuilds(
+  projectId: string,
+  serviceId: string,
+  page = 1,
+  pageSize = 10,
+): Promise<ImageBuildsResponse> {
+  const { data } = await http.get<ImageBuildsResponse>(
     `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/image-builds`,
+    { params: { page, page_size: pageSize } },
   )
-  return data?.items ?? []
+  return {
+    items: data?.items ?? [],
+    total: data?.total ?? 0,
+    page: data?.page ?? page,
+    page_size: data?.page_size ?? pageSize,
+  }
 }
 
 export async function fetchImageBuild(buildId: string): Promise<ImageBuild> {

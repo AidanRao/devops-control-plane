@@ -1,12 +1,19 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { RouterView } from 'vue-router'
 import Sidebar from '@/components/Sidebar.vue'
+
+const sidebarCollapsed = ref(false)
+
+const handleSidebarToggle = (value: boolean) => {
+  sidebarCollapsed.value = value
+}
 </script>
 
 <template>
   <div class="app-container">
-    <Sidebar />
-    <main class="main-content">
+    <Sidebar @toggle="handleSidebarToggle" />
+    <main :class="['main-content', { 'main-content-collapsed': sidebarCollapsed }]">
       <RouterView />
     </main>
   </div>
@@ -34,5 +41,15 @@ html, body, #app {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
+  transition: margin-left 0.2s ease;
+}
+.main-content-collapsed {
+  margin-left: 60px;
+}
+@media (max-width: 640px) {
+  .main-content,
+  .main-content-collapsed {
+    margin-left: 60px;
+  }
 }
 </style>

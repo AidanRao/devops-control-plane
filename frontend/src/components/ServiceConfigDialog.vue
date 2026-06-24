@@ -12,6 +12,7 @@ import {
 import { Delete, Plus, Upload } from '@element-plus/icons-vue'
 import type { AgentInfo } from '@/api/agents'
 import type { DockerService, ServicePayload } from '@/api/deployments'
+import { fetchImageRepositories, type ImageRepository } from '@/api/imageRegistries'
 import {
   applyServiceConfigForm,
   createEnvRow,
@@ -40,6 +41,7 @@ const emit = defineEmits<{
 const fileInput = ref<HTMLInputElement | null>(null)
 const importingCompose = ref(false)
 const composeFileName = ref('')
+const imageRepositories = ref<ImageRepository[]>([])
 
 const form = reactive(createServiceConfigForm())
 
@@ -119,6 +121,14 @@ watch(
   },
   { immediate: true },
 )
+
+watch(
+  () => props.visible,
+  async (visible) => {
+    if (visible) imageRepositories.value = await fetchImageRepositories()
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -156,7 +166,14 @@ watch(
           />
         </el-select>
         <el-input v-model="form.containerName" placeholder="容器名称" />
-        <el-input v-model="form.imageRepository" placeholder="镜像仓库，例如 registry.example.com/team/app" />
+        <el-select v-model="form.imageRepositoryId" filterable placeholder="镜像仓库">
+          <el-option
+            v-for="repository in imageRepositories"
+            :key="repository.id"
+            :label="repository.full_name"
+            :value="repository.id"
+          />
+        </el-select>
       </div>
 
       <section class="entry-section">

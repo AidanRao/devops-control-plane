@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { onMounted, ref } from 'vue'
 import { ElButton, ElInput, ElSelect } from 'element-plus'
 import type { DockerService } from '@/api/deployments'
 import type { AgentInfo } from '@/api/agents'
+import { fetchImageRepositories, type ImageRepository } from '@/api/imageRegistries'
 
 defineProps<{
   service: DockerService
@@ -12,9 +14,14 @@ defineProps<{
     name: string
     defaultAgentId: string
     containerName: string
-    imageRepository: string
+    imageRepositoryId: string
   }
 }>()
+
+const imageRepositories = ref<ImageRepository[]>([])
+onMounted(async () => {
+  imageRepositories.value = await fetchImageRepositories()
+})
 
 const emit = defineEmits<{
   edit: []
@@ -57,7 +64,14 @@ const emit = defineEmits<{
         <el-option v-for="agent in agents" :key="agent.device_id" :label="agent.remark || agent.device_id" :value="agent.device_id" />
       </ElSelect>
       <ElInput v-model="form.containerName" placeholder="容器名称" />
-      <ElInput v-model="form.imageRepository" placeholder="镜像仓库，例如 registry.example.com/team/app" />
+      <ElSelect v-model="form.imageRepositoryId" filterable placeholder="镜像仓库">
+        <el-option
+          v-for="repository in imageRepositories"
+          :key="repository.id"
+          :label="repository.full_name"
+          :value="repository.id"
+        />
+      </ElSelect>
     </div>
   </div>
 </template>
