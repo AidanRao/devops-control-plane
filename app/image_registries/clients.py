@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Callable, Protocol
 from urllib.error import HTTPError, URLError
@@ -57,9 +58,11 @@ class DockerManifestInspector:
         self,
         fetch_manifest: Callable[[str], dict],
         fetch_blob: Callable[[str], dict],
+        max_workers: int = 8,
     ) -> None:
         self._fetch_manifest = fetch_manifest
         self._fetch_blob = fetch_blob
+        self._max_workers = max(1, max_workers)
 
     def inspect(self, tag: str) -> ImageTagMetadata:
         manifest = self._fetch_manifest(tag)
@@ -74,14 +77,33 @@ class DockerManifestInspector:
             raise RegistryResponseError("manifest index has no valid platform")
         return ImageTagMetadata(
             tag=tag,
-            platforms=[
-                self._inspect_manifest(
-                    self._fetch_manifest(item["digest"]),
-                    tag,
-                    self._platform_name(item["platform"]),
+            platforms=self._inspect_index(tag, candidates),
+        )
+
+    def _inspect_index(
+        self,
+        tag: str,
+        candidates: list[dict],
+    ) -> list[ImagePlatformMetadata]:
+        with ThreadPoolExecutor(
+            max_workers=min(self._max_workers, len(candidates))
+        ) as executor:
+            return list(
+                executor.map(
+                    lambda item: self._inspect_candidate(tag, item),
+                    candidates,
                 )
-                for item in candidates
-            ],
+            )
+
+    def _inspect_candidate(
+        self,
+        tag: str,
+        item: dict,
+    ) -> ImagePlatformMetadata:
+        return self._inspect_manifest(
+            self._fetch_manifest(item["digest"]),
+            tag,
+            self._platform_name(item["platform"]),
         )
 
     def _inspect_manifest(
@@ -140,9 +162,11 @@ class AliyunAcrRegistryClient:
         self,
         urlopen_func: Callable = urlopen,
         timeout_seconds: int = 30,
+        max_workers: int = 8,
     ) -> None:
         self._urlopen = urlopen_func
         self._timeout_seconds = timeout_seconds
+        self._max_workers = max(1, max_workers)
 
     def list_tag_metadata(
         self,
@@ -169,8 +193,24 @@ class AliyunAcrRegistryClient:
                 f"{base_url}/blobs/{quote(digest, safe=':')}",
                 token,
             ),
+            max_workers=self._max_workers,
         )
-        return [inspector.inspect(str(tag)) for tag in tags if str(tag)]
+        return self._inspect_tags(
+            [str(tag) for tag in tags if str(tag)],
+            inspector,
+        )
+
+    def _inspect_tags(
+        self,
+        tags: list[str],
+        inspector: DockerManifestInspector,
+    ) -> list[ImageTagMetadata]:
+        if not tags:
+            return []
+        with ThreadPoolExecutor(
+            max_workers=min(self._max_workers, len(tags))
+        ) as executor:
+            return list(executor.map(inspector.inspect, tags))
 
     def _fetch_token(
         self,

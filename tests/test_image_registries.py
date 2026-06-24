@@ -1,5 +1,6 @@
 import unittest
 import asyncio
+import time
 from base64 import b64encode
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
@@ -299,6 +300,25 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
         token_url = urlparse(requests[0].full_url)
         self.assertEqual(f"{token_url.scheme}://{token_url.netloc}{token_url.path}", "https://auth.example.com/custom-token")
         self.assertEqual(parse_qs(token_url.query)["service"], ["custom-registry-service"])
+
+    def test_concurrent_tag_inspection_preserves_registry_order(self) -> None:
+        completed = []
+
+        class FakeInspector:
+            def inspect(self, tag: str) -> ImageTagMetadata:
+                if tag == "first":
+                    time.sleep(0.03)
+                completed.append(tag)
+                return ImageTagMetadata(
+                    tag=tag,
+                    platforms=[ImagePlatformMetadata(platform="linux/amd64")],
+                )
+
+        client = AliyunAcrRegistryClient(max_workers=2)
+        result = client._inspect_tags(["first", "second"], FakeInspector())
+
+        self.assertEqual(completed, ["second", "first"])
+        self.assertEqual([item.tag for item in result], ["first", "second"])
 
     def test_merges_token_parameters_into_existing_realm_query(self) -> None:
         requests = []
@@ -778,6 +798,11 @@ class FakeRegistryClient:
         return self.tags
 
 
+class FailingRegistryClient:
+    def list_tag_metadata(self, registry: ImageRegistry, repository):
+        raise RegistryResponseError("child failed")
+
+
 class ImageRegistryServiceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.engine = create_engine("sqlite:///:memory:", future=True)
@@ -826,6 +851,41 @@ class ImageRegistryServiceTests(unittest.TestCase):
         self.assertEqual(
             self.service.list_tags(image_repository.id)[0].platforms[0].platform,
             "linux/amd64",
+        )
+
+    def test_failed_sync_preserves_existing_tag_metadata(self) -> None:
+        registry = self.service.create_registry(
+            "Aliyun",
+            "aliyun_acr",
+            "crpi.example.com",
+        )
+        image_repository = self.service.create_repository(
+            registry.id,
+            "personal_demos",
+            "api",
+        )
+        self.repository.replace_tags(
+            image_repository.id,
+            [
+                ImageTagMetadata(
+                    tag="stable",
+                    platforms=[
+                        ImagePlatformMetadata(
+                            platform="linux/amd64",
+                            size_bytes=10,
+                        )
+                    ],
+                )
+            ],
+        )
+        self.service.client_factory = lambda registry: FailingRegistryClient()
+
+        with self.assertRaisesRegex(RegistryResponseError, "child failed"):
+            self.service.sync_tags(image_repository.id)
+
+        self.assertEqual(
+            self.service.list_tags(image_repository.id)[0].platforms[0].size_bytes,
+            10,
         )
 
     def test_update_repository_changes_namespace_and_name_without_changing_id(self) -> None:
