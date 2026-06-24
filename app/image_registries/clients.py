@@ -3,10 +3,10 @@ from __future__ import annotations
 import base64
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Callable, Protocol
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 from .domain import ImageRegistry, ImageRepository, ImageTagMetadata
@@ -21,6 +21,22 @@ ACCEPT_MANIFESTS = ", ".join(
     ]
 )
 DEFAULT_ALIYUN_REALM = "https://dockerauth.cn-hangzhou.aliyuncs.com/auth"
+
+
+class RegistryClientError(ValueError):
+    pass
+
+
+class RegistryAuthenticationError(RegistryClientError):
+    pass
+
+
+class RegistryConnectionError(RegistryClientError):
+    pass
+
+
+class RegistryResponseError(RegistryClientError):
+    pass
 
 
 class RegistryClient(Protocol):
@@ -47,7 +63,7 @@ class DockerManifestInspector:
         if self._is_index(manifest):
             selected = self._select_manifest(manifest)
             if selected is None:
-                raise ValueError("manifest index has no valid platform")
+                raise RegistryResponseError("manifest index has no valid platform")
             platform_data = selected["platform"]
             platform = f"{platform_data['os']}/{platform_data['architecture']}"
             manifest = self._fetch_manifest(selected["digest"])
@@ -61,7 +77,11 @@ class DockerManifestInspector:
                 try:
                     created_at = datetime.fromisoformat(str(created).replace("Z", "+00:00"))
                 except ValueError as exc:
-                    raise ValueError(f"invalid created time for image tag {tag}") from exc
+                    raise RegistryResponseError(
+                        f"invalid created time for image tag {tag}"
+                    ) from exc
+                if created_at.tzinfo is None:
+                    created_at = created_at.replace(tzinfo=timezone.utc)
 
         return ImageTagMetadata(
             tag=tag,
@@ -108,21 +128,23 @@ class AliyunAcrRegistryClient:
         repository: ImageRepository,
     ) -> list[ImageTagMetadata]:
         token = self._fetch_token(registry, repository)
-        repository_path = f"{repository.namespace}/{repository.name}"
+        namespace = quote(repository.namespace, safe="")
+        repository_name = quote(repository.name, safe="")
+        repository_path = f"{namespace}/{repository_name}"
         base_url = f"https://{registry.registry_url}/v2/{repository_path}"
         tags_payload = self._get_json(f"{base_url}/tags/list", token)
         tags = tags_payload.get("tags") or []
         if not isinstance(tags, list):
-            raise ValueError("registry tags response must contain a list")
+            raise RegistryResponseError("registry tags response must contain a list")
 
         inspector = DockerManifestInspector(
             fetch_manifest=lambda ref: self._get_json(
-                f"{base_url}/manifests/{ref}",
+                f"{base_url}/manifests/{quote(ref, safe=':')}",
                 token,
                 accept=ACCEPT_MANIFESTS,
             ),
             fetch_blob=lambda digest: self._get_json(
-                f"{base_url}/blobs/{digest}",
+                f"{base_url}/blobs/{quote(digest, safe=':')}",
                 token,
             ),
         )
@@ -135,24 +157,23 @@ class AliyunAcrRegistryClient:
     ) -> str:
         realm = registry.auth_config.get("realm") or DEFAULT_ALIYUN_REALM
         service = registry.auth_config.get("service") or self._default_service(registry.registry_url)
-        query = urlencode(
-            {
-                "service": service,
-                "scope": f"repository:{repository.namespace}/{repository.name}:pull",
-            }
+        token_url = self._token_url(
+            realm,
+            service,
+            f"repository:{repository.namespace}/{repository.name}:pull",
         )
         credentials = f"{registry.username}:{registry.password}".encode("utf-8")
         basic_token = base64.b64encode(credentials).decode("ascii")
         payload = self._request_json(
             Request(
-                f"{realm}?{query}",
+                token_url,
                 headers={"Authorization": f"Basic {basic_token}"},
                 method="GET",
             )
         )
         token = payload.get("token") or payload.get("access_token")
         if not isinstance(token, str) or not token:
-            raise ValueError("token response did not include a token")
+            raise RegistryResponseError("token response did not include a token")
         return token
 
     def _get_json(
@@ -173,21 +194,43 @@ class AliyunAcrRegistryClient:
         )
 
     def _request_json(self, request: Request) -> dict:
+        display_url = self._display_url(request.full_url)
         try:
             with self._urlopen(request, timeout=self._timeout_seconds) as response:
                 body = response.read()
-        except (HTTPError, URLError, OSError) as exc:
-            raise ValueError(f"registry request failed for {request.full_url}: {exc}") from exc
+        except HTTPError as exc:
+            error_type = RegistryAuthenticationError if exc.code in (401, 403) else RegistryResponseError
+            raise error_type(f"registry request failed for {display_url}: HTTP {exc.code}") from exc
+        except (URLError, TimeoutError, OSError) as exc:
+            raise RegistryConnectionError(f"registry connection failed for {display_url}") from exc
 
         if not body:
-            raise ValueError(f"empty response from {request.full_url}")
+            raise RegistryResponseError(f"empty response from {display_url}")
         try:
             payload = json.loads(body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValueError(f"invalid JSON response from {request.full_url}") from exc
+            raise RegistryResponseError(f"invalid JSON response from {display_url}") from exc
         if not isinstance(payload, dict):
-            raise ValueError(f"JSON response from {request.full_url} must be an object")
+            raise RegistryResponseError(f"JSON response from {display_url} must be an object")
         return payload
+
+    @staticmethod
+    def _token_url(realm: str, service: str, scope: str) -> str:
+        parts = urlsplit(realm)
+        query_items = [
+            (key, value)
+            for key, value in parse_qsl(parts.query, keep_blank_values=True)
+            if key not in {"service", "scope"}
+        ]
+        query_items.extend([("service", service), ("scope", scope)])
+        return urlunsplit(
+            (parts.scheme, parts.netloc, parts.path, urlencode(query_items), "")
+        )
+
+    @staticmethod
+    def _display_url(url: str) -> str:
+        parts = urlsplit(url)
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
 
     @staticmethod
     def _default_service(registry_url: str) -> str:

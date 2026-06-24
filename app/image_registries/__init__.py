@@ -1,7 +1,11 @@
 from .clients import (
     AliyunAcrRegistryClient,
     DockerManifestInspector,
+    RegistryAuthenticationError,
     RegistryClient,
+    RegistryClientError,
+    RegistryConnectionError,
+    RegistryResponseError,
     create_registry_client,
 )
 from .domain import (
@@ -26,7 +30,11 @@ __all__ = [
     "ImageTag",
     "ImageTagMetadata",
     "ImageRegistryService",
+    "RegistryAuthenticationError",
     "RegistryClient",
+    "RegistryClientError",
+    "RegistryConnectionError",
+    "RegistryResponseError",
     "create_registry_client",
     "parse_image_reference",
     "utcnow",

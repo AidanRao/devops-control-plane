@@ -1,6 +1,7 @@
 import unittest
 from base64 import b64encode
 from datetime import datetime, timezone
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlparse
 
 from sqlalchemy import create_engine, event
@@ -12,6 +13,9 @@ from app.image_registries.clients import (
     ACCEPT_MANIFESTS,
     AliyunAcrRegistryClient,
     DockerManifestInspector,
+    RegistryAuthenticationError,
+    RegistryConnectionError,
+    RegistryResponseError,
     create_registry_client,
 )
 from app.image_registries.domain import (
@@ -80,7 +84,7 @@ class DockerManifestInspectorTests(unittest.TestCase):
             fetch_blob=lambda digest: {},
         )
 
-        with self.assertRaisesRegex(ValueError, "manifest index has no valid platform"):
+        with self.assertRaisesRegex(RegistryResponseError, "manifest index has no valid platform"):
             inspector.inspect("latest")
 
     def test_rejects_invalid_image_creation_time_with_tag_context(self) -> None:
@@ -93,8 +97,25 @@ class DockerManifestInspectorTests(unittest.TestCase):
             fetch_blob=lambda digest: {"created": "not-a-time"},
         )
 
-        with self.assertRaisesRegex(ValueError, "invalid created time for image tag latest"):
+        with self.assertRaisesRegex(RegistryResponseError, "invalid created time for image tag latest"):
             inspector.inspect("latest")
+
+    def test_treats_created_time_without_timezone_as_utc(self) -> None:
+        inspector = DockerManifestInspector(
+            fetch_manifest=lambda ref: {
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "config": {"digest": "sha256:config"},
+                "layers": [],
+            },
+            fetch_blob=lambda digest: {"created": "2026-06-23T10:00:00"},
+        )
+
+        metadata = inspector.inspect("latest")
+
+        self.assertEqual(
+            metadata.created_at,
+            datetime(2026, 6, 23, 10, 0, tzinfo=timezone.utc),
+        )
 
 
 class FakeHttpResponse:
@@ -194,12 +215,124 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
         self.assertEqual(f"{token_url.scheme}://{token_url.netloc}{token_url.path}", "https://auth.example.com/custom-token")
         self.assertEqual(parse_qs(token_url.query)["service"], ["custom-registry-service"])
 
+    def test_merges_token_parameters_into_existing_realm_query(self) -> None:
+        requests = []
+        self.registry.auth_config = {
+            "realm": (
+                "https://auth.example.com/token?audience=acr"
+                "&service=legacy-service&scope=legacy-scope#ignored"
+            ),
+            "service": "current-service",
+        }
+
+        def fake_urlopen(request, timeout):
+            requests.append(request)
+            if len(requests) == 1:
+                return FakeHttpResponse(b'{"token":"registry-token"}')
+            return FakeHttpResponse(b'{"tags":[]}')
+
+        AliyunAcrRegistryClient(urlopen_func=fake_urlopen).list_tag_metadata(
+            self.registry,
+            self.repository,
+        )
+
+        token_url = urlparse(requests[0].full_url)
+        token_query = parse_qs(token_url.query)
+        self.assertEqual(token_query["audience"], ["acr"])
+        self.assertEqual(token_query["service"], ["current-service"])
+        self.assertEqual(token_query["scope"], ["repository:personal_demos/api:pull"])
+        self.assertEqual(token_url.fragment, "")
+
+    def test_encodes_registry_api_path_segments_without_changing_url_semantics(self) -> None:
+        requests = []
+        responses = [
+            b'{"token":"registry-token"}',
+            b'{"tags":["release/one?#"]}',
+            (
+                b'{"mediaType":"application/vnd.oci.image.manifest.v1+json",'
+                b'"config":{"digest":"sha256:abc/def?#"},"layers":[]}'
+            ),
+            b'{"created":"2026-06-23T10:00:00Z"}',
+        ]
+        self.repository.namespace = "team/blue?x#y"
+        self.repository.name = "api/worker?x#y"
+
+        def fake_urlopen(request, timeout):
+            requests.append(request)
+            return FakeHttpResponse(responses[len(requests) - 1])
+
+        AliyunAcrRegistryClient(urlopen_func=fake_urlopen).list_tag_metadata(
+            self.registry,
+            self.repository,
+        )
+
+        self.assertEqual(
+            urlparse(requests[1].full_url).path,
+            "/v2/team%2Fblue%3Fx%23y/api%2Fworker%3Fx%23y/tags/list",
+        )
+        self.assertEqual(
+            urlparse(requests[2].full_url).path,
+            "/v2/team%2Fblue%3Fx%23y/api%2Fworker%3Fx%23y/manifests/release%2Fone%3F%23",
+        )
+        self.assertEqual(
+            urlparse(requests[3].full_url).path,
+            "/v2/team%2Fblue%3Fx%23y/api%2Fworker%3Fx%23y/blobs/sha256:abc%2Fdef%3F%23",
+        )
+
+    def test_preserves_digest_colon_when_fetching_child_manifest(self) -> None:
+        requests = []
+        responses = [
+            b'{"token":"registry-token"}',
+            b'{"tags":["latest"]}',
+            (
+                b'{"mediaType":"application/vnd.oci.image.index.v1+json","manifests":['
+                b'{"digest":"sha256:child/unsafe?#","platform":{"os":"linux","architecture":"amd64"}}]}'
+            ),
+            (
+                b'{"mediaType":"application/vnd.oci.image.manifest.v1+json",'
+                b'"config":{"digest":"sha256:config"},"layers":[]}'
+            ),
+            b'{"created":"2026-06-23T10:00:00Z"}',
+        ]
+
+        def fake_urlopen(request, timeout):
+            requests.append(request)
+            return FakeHttpResponse(responses[len(requests) - 1])
+
+        AliyunAcrRegistryClient(urlopen_func=fake_urlopen).list_tag_metadata(
+            self.registry,
+            self.repository,
+        )
+
+        self.assertEqual(
+            urlparse(requests[3].full_url).path,
+            "/v2/personal_demos/api/manifests/sha256:child%2Funsafe%3F%23",
+        )
+
     def test_rejects_token_response_without_token(self) -> None:
         client = AliyunAcrRegistryClient(
             urlopen_func=lambda request, timeout: FakeHttpResponse(b"{}"),
         )
 
-        with self.assertRaisesRegex(ValueError, "token response did not include a token"):
+        with self.assertRaisesRegex(RegistryResponseError, "token response did not include a token"):
+            client.list_tag_metadata(self.registry, self.repository)
+
+    def test_rejects_non_list_tags_as_response_error(self) -> None:
+        responses = [
+            b'{"token":"registry-token"}',
+            b'{"tags":"latest"}',
+        ]
+        request_count = 0
+
+        def fake_urlopen(request, timeout):
+            nonlocal request_count
+            response = FakeHttpResponse(responses[request_count])
+            request_count += 1
+            return response
+
+        client = AliyunAcrRegistryClient(urlopen_func=fake_urlopen)
+
+        with self.assertRaisesRegex(RegistryResponseError, "must contain a list"):
             client.list_tag_metadata(self.registry, self.repository)
 
     def test_rejects_invalid_json_response(self) -> None:
@@ -207,8 +340,67 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
             urlopen_func=lambda request, timeout: FakeHttpResponse(b"not-json"),
         )
 
-        with self.assertRaisesRegex(ValueError, "invalid JSON response"):
+        with self.assertRaisesRegex(RegistryResponseError, "invalid JSON response"):
             client.list_tag_metadata(self.registry, self.repository)
+
+    def test_maps_unauthorized_http_responses_to_authentication_error(self) -> None:
+        for status in (401, 403):
+            with self.subTest(status=status):
+                def reject(request, timeout):
+                    raise HTTPError(request.full_url, status, "denied", {}, None)
+
+                client = AliyunAcrRegistryClient(urlopen_func=reject)
+
+                with self.assertRaisesRegex(RegistryAuthenticationError, f"HTTP {status}"):
+                    client.list_tag_metadata(self.registry, self.repository)
+
+    def test_maps_url_errors_to_connection_error(self) -> None:
+        def reject(request, timeout):
+            raise URLError("network unavailable")
+
+        client = AliyunAcrRegistryClient(urlopen_func=reject)
+
+        with self.assertRaisesRegex(RegistryConnectionError, "registry connection failed"):
+            client.list_tag_metadata(self.registry, self.repository)
+
+    def test_maps_timeouts_to_connection_error(self) -> None:
+        def reject(request, timeout):
+            raise TimeoutError("timed out")
+
+        client = AliyunAcrRegistryClient(urlopen_func=reject)
+
+        with self.assertRaisesRegex(RegistryConnectionError, "registry connection failed"):
+            client.list_tag_metadata(self.registry, self.repository)
+
+    def test_maps_other_http_errors_to_response_error(self) -> None:
+        def reject(request, timeout):
+            raise HTTPError(request.full_url, 500, "server error", {}, None)
+
+        client = AliyunAcrRegistryClient(urlopen_func=reject)
+
+        with self.assertRaisesRegex(RegistryResponseError, "HTTP 500"):
+            client.list_tag_metadata(self.registry, self.repository)
+
+    def test_error_messages_omit_query_and_fragment(self) -> None:
+        self.registry.auth_config["realm"] = (
+            "https://auth.example.com/token?existing=visible&secret=sensitive#private"
+        )
+
+        def reject(request, timeout):
+            raise HTTPError(request.full_url, 500, "server error", {}, None)
+
+        client = AliyunAcrRegistryClient(urlopen_func=reject)
+
+        with self.assertRaises(RegistryResponseError) as context:
+            client.list_tag_metadata(self.registry, self.repository)
+
+        message = str(context.exception)
+        self.assertIn("https://auth.example.com/token", message)
+        self.assertNotIn("existing", message)
+        self.assertNotIn("sensitive", message)
+        self.assertNotIn("private", message)
+        self.assertNotIn("service=", message)
+        self.assertNotIn("scope=", message)
 
     def test_create_registry_client_supports_only_aliyun_acr(self) -> None:
         self.assertIsInstance(create_registry_client(self.registry), AliyunAcrRegistryClient)
