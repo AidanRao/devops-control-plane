@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Optional, Protocol
 
 from sqlalchemy import delete, select
@@ -14,6 +14,7 @@ from ..db.schema import (
 )
 from .domain import (
     ImageNamespace,
+    ImagePlatformMetadata,
     ImageRegistry,
     ImageRepository,
     ImageTag,
@@ -266,10 +267,7 @@ class PostgresImageRegistryRepository:
                 id=str(uuid.uuid4()),
                 repository_id=repository_id,
                 tag=item.tag,
-                digest=item.digest,
-                size_bytes=item.size_bytes,
-                created_at=item.created_at,
-                platform=item.platform,
+                platforms=list(item.platforms),
                 synced_at=synced_at + timedelta(microseconds=index),
             )
             for index, item in enumerate(tags)
@@ -292,10 +290,10 @@ class PostgresImageRegistryRepository:
                         id=image_tag.id,
                         repository_id=image_tag.repository_id,
                         tag=image_tag.tag,
-                        digest=image_tag.digest,
-                        size_bytes=image_tag.size_bytes,
-                        image_created_at=image_tag.created_at,
-                        platform=image_tag.platform,
+                        platforms=[
+                            self._platform_value(item)
+                            for item in image_tag.platforms
+                        ],
                         synced_at=image_tag.synced_at,
                     )
                 )
@@ -370,9 +368,28 @@ class PostgresImageRegistryRepository:
             id=row["id"],
             repository_id=row["repository_id"],
             tag=row["tag"],
-            digest=row["digest"] or "",
-            size_bytes=row["size_bytes"] or 0,
-            created_at=row["image_created_at"],
-            platform=row["platform"] or "-",
+            platforms=[
+                self._platform(item)
+                for item in (row["platforms"] or [])
+            ],
             synced_at=row["synced_at"],
+        )
+
+    @staticmethod
+    def _platform_value(item: ImagePlatformMetadata) -> dict[str, object]:
+        return {
+            "digest": item.digest,
+            "platform": item.platform,
+            "size_bytes": item.size_bytes,
+            "created_at": item.created_at.isoformat() if item.created_at else None,
+        }
+
+    @staticmethod
+    def _platform(item: dict[str, object]) -> ImagePlatformMetadata:
+        created_at = item.get("created_at")
+        return ImagePlatformMetadata(
+            digest=str(item.get("digest") or ""),
+            platform=str(item.get("platform") or "-"),
+            size_bytes=int(item.get("size_bytes") or 0),
+            created_at=datetime.fromisoformat(str(created_at)) if created_at else None,
         )

@@ -10,6 +10,7 @@ from .clients import (
 )
 from .domain import (
     ImageNamespace,
+    ImagePlatformMetadata,
     ImageReference,
     ImageRegistry,
     ImageRepository,
@@ -24,6 +25,7 @@ __all__ = [
     "AliyunAcrRegistryClient",
     "DockerManifestInspector",
     "ImageNamespace",
+    "ImagePlatformMetadata",
     "ImageReference",
     "ImageRegistry",
     "ImageRepository",

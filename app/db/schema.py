@@ -128,10 +128,7 @@ image_tags = Table(
     Column("id", String(64), primary_key=True),
     Column("repository_id", String(64), ForeignKey("image_repositories.id", ondelete="CASCADE"), nullable=False, index=True),
     Column("tag", String(300), nullable=False),
-    Column("digest", String(300), nullable=False, default=""),
-    Column("size_bytes", Integer, nullable=False, default=0),
-    Column("image_created_at", DateTime(timezone=True), nullable=True),
-    Column("platform", String(100), nullable=False, default="-"),
+    Column("platforms", JSON, nullable=False, default=list),
     Column("synced_at", DateTime(timezone=True), nullable=False),
     UniqueConstraint("repository_id", "tag"),
 )

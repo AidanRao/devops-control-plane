@@ -60,24 +60,26 @@ class ImageRepository:
 
 
 @dataclass
+class ImagePlatformMetadata:
+    digest: str = ""
+    platform: str = "-"
+    size_bytes: int = 0
+    created_at: Optional[datetime] = None
+
+
+@dataclass
 class ImageTag:
     id: str
     repository_id: str
     tag: str
-    digest: str = ""
-    size_bytes: int = 0
-    created_at: Optional[datetime] = None
-    platform: str = "-"
+    platforms: list[ImagePlatformMetadata] = field(default_factory=list)
     synced_at: datetime = field(default_factory=utcnow)
 
 
 @dataclass
 class ImageTagMetadata:
     tag: str
-    digest: str = ""
-    size_bytes: int = 0
-    created_at: Optional[datetime] = None
-    platform: str = "-"
+    platforms: list[ImagePlatformMetadata] = field(default_factory=list)
 
 
 def parse_image_reference(value: str) -> ImageReference:

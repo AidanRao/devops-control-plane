@@ -21,6 +21,7 @@ from app.image_registries.clients import (
     create_registry_client,
 )
 from app.image_registries.domain import (
+    ImagePlatformMetadata,
     ImageRegistry,
     ImageRepository,
     ImageTagMetadata,
@@ -545,6 +546,43 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
         self.assertEqual(second.namespace_id, first.namespace_id)
         self.assertEqual([item.name for item in namespaces], ["personal_demos"])
 
+    def test_replaces_and_reloads_tag_platform_metadata(self) -> None:
+        registry = self.repository.save_registry(
+            ImageRegistry(
+                id="registry-platforms",
+                name="Aliyun",
+                registry_type="aliyun_acr",
+                registry_url="crpi.platforms.example.com",
+            )
+        )
+        image_repository = self.repository.save_repository(
+            registry.id,
+            "personal_demos",
+            "api",
+        )
+        platforms = [
+            ImagePlatformMetadata(
+                digest="sha256:amd",
+                platform="linux/amd64",
+                size_bytes=100,
+                created_at=datetime(2026, 6, 23, 10, 0, tzinfo=timezone.utc),
+            ),
+            ImagePlatformMetadata(
+                digest="sha256:armv7",
+                platform="linux/arm/v7",
+                size_bytes=80,
+                created_at=datetime(2026, 6, 23, 10, 2, tzinfo=timezone.utc),
+            ),
+        ]
+
+        self.repository.replace_tags(
+            image_repository.id,
+            [ImageTagMetadata(tag="v1.0.0", platforms=platforms)],
+        )
+
+        tag = self.repository.list_tags(image_repository.id)[0]
+        self.assertEqual(tag.platforms, platforms)
+
     def test_replaces_synced_tags_for_repository(self) -> None:
         registry = self.repository.save_registry(
             ImageRegistry(
@@ -559,15 +597,33 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
         self.repository.replace_tags(
             image_repository.id,
             [
-                ImageTagMetadata(tag="latest", digest="sha256:a", size_bytes=1048576, platform="linux/amd64"),
-                ImageTagMetadata(tag="stable", digest="sha256:b", size_bytes=2097152, platform="linux/arm64"),
+                ImageTagMetadata(
+                    tag="latest",
+                    platforms=[
+                        ImagePlatformMetadata(
+                            digest="sha256:a",
+                            size_bytes=1048576,
+                            platform="linux/amd64",
+                        )
+                    ],
+                ),
+                ImageTagMetadata(
+                    tag="stable",
+                    platforms=[
+                        ImagePlatformMetadata(
+                            digest="sha256:b",
+                            size_bytes=2097152,
+                            platform="linux/arm64",
+                        )
+                    ],
+                ),
             ],
         )
 
         tags = self.repository.list_tags(image_repository.id)
         refreshed = self.repository.get_repository(image_repository.id)
         self.assertEqual([tag.tag for tag in tags], ["latest", "stable"])
-        self.assertEqual(tags[0].size_bytes, 1048576)
+        self.assertEqual(tags[0].platforms[0].size_bytes, 1048576)
         self.assertIsNotNone(refreshed.last_synced_at)
 
     def test_updating_registry_preserves_repository_and_tags(self) -> None:
@@ -584,7 +640,17 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
         image_repository = self.repository.save_repository(registry.id, "personal_demos", "api")
         self.repository.replace_tags(
             image_repository.id,
-            [ImageTagMetadata(tag="latest", digest="sha256:a", size_bytes=1048576)],
+            [
+                ImageTagMetadata(
+                    tag="latest",
+                    platforms=[
+                        ImagePlatformMetadata(
+                            digest="sha256:a",
+                            size_bytes=1048576,
+                        )
+                    ],
+                )
+            ],
         )
 
         self.repository.save_registry(
@@ -617,7 +683,17 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
         image_repository = self.repository.save_repository(registry.id, "personal_demos", "api")
         self.repository.replace_tags(
             image_repository.id,
-            [ImageTagMetadata(tag="latest", digest="sha256:a", size_bytes=1048576)],
+            [
+                ImageTagMetadata(
+                    tag="latest",
+                    platforms=[
+                        ImagePlatformMetadata(
+                            digest="sha256:a",
+                            size_bytes=1048576,
+                        )
+                    ],
+                )
+            ],
         )
         synced_repository = self.repository.get_repository(image_repository.id)
         original_created_at = synced_repository.created_at
@@ -675,7 +751,18 @@ class ImageRegistryServiceTests(unittest.TestCase):
         self.service = ImageRegistryService(
             self.repository,
             client_factory=lambda registry: FakeRegistryClient(
-                [ImageTagMetadata(tag="latest", digest="sha256:a", size_bytes=1024, platform="linux/amd64")]
+                [
+                    ImageTagMetadata(
+                        tag="latest",
+                        platforms=[
+                            ImagePlatformMetadata(
+                                digest="sha256:a",
+                                size_bytes=1024,
+                                platform="linux/amd64",
+                            )
+                        ],
+                    )
+                ]
             ),
         )
 
@@ -700,7 +787,10 @@ class ImageRegistryServiceTests(unittest.TestCase):
 
         self.assertEqual(len(tags), 1)
         self.assertEqual(tags[0].tag, "latest")
-        self.assertEqual(self.service.list_tags(image_repository.id)[0].platform, "linux/amd64")
+        self.assertEqual(
+            self.service.list_tags(image_repository.id)[0].platforms[0].platform,
+            "linux/amd64",
+        )
 
     def test_update_repository_changes_namespace_and_name_without_changing_id(self) -> None:
         registry = self.service.create_registry("Aliyun", "aliyun_acr", "crpi.example.com")
