@@ -187,33 +187,46 @@ class PostgresServiceRepository:
     def save_service(self, service: DockerService) -> DockerService:
         service.updated_at = utcnow()
         with self.session_factory.begin() as session:
-            session.execute(delete(services).where(services.c.id == service.id))
-            session.execute(
-                services.insert().values(
-                    id=service.id,
-                    project_id=service.project_id,
-                    name=service.name,
-                    default_agent_id=service.default_agent_id,
-                    container_name=service.container_name,
-                    image_repository_id=service.image_repository_id,
-                    build_enabled=service.build_enabled,
-                    build_agent_id=service.build_agent_id,
-                    git_repository=service.git_repository,
-                    build_context_dir=service.build_context_dir,
-                    ports=service.ports,
-                    env=service.env,
-                    volumes=service.volumes,
-                    network=service.network,
-                    restart_policy=service.restart_policy,
-                    health_check_port=service.health_check_port,
-                    health_check_path=service.health_check_path,
-                    health_check_timeout_seconds=service.health_check_timeout_seconds,
-                    health_check_interval_seconds=service.health_check_interval_seconds,
-                    health_check_retries=service.health_check_retries,
-                    created_at=service.created_at,
-                    updated_at=service.updated_at,
+            existing_created_at = session.execute(
+                select(services.c.created_at).where(services.c.id == service.id)
+            ).scalar_one_or_none()
+            values = {
+                "project_id": service.project_id,
+                "name": service.name,
+                "default_agent_id": service.default_agent_id,
+                "container_name": service.container_name,
+                "image_repository_id": service.image_repository_id,
+                "build_enabled": service.build_enabled,
+                "build_agent_id": service.build_agent_id,
+                "git_repository": service.git_repository,
+                "build_context_dir": service.build_context_dir,
+                "ports": service.ports,
+                "env": service.env,
+                "volumes": service.volumes,
+                "network": service.network,
+                "restart_policy": service.restart_policy,
+                "health_check_port": service.health_check_port,
+                "health_check_path": service.health_check_path,
+                "health_check_timeout_seconds": service.health_check_timeout_seconds,
+                "health_check_interval_seconds": service.health_check_interval_seconds,
+                "health_check_retries": service.health_check_retries,
+                "updated_at": service.updated_at,
+            }
+            if existing_created_at is None:
+                session.execute(
+                    services.insert().values(
+                        id=service.id,
+                        created_at=service.created_at,
+                        **values,
+                    )
                 )
-            )
+            else:
+                service.created_at = existing_created_at
+                session.execute(
+                    services.update()
+                    .where(services.c.id == service.id)
+                    .values(**values)
+                )
         return service
 
     def delete_service(self, service_id: str) -> bool:

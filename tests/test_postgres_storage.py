@@ -252,6 +252,86 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reloaded.steps[-1].name, "Push image")
         self.assertEqual(reloaded.steps[-1].stdout, "pushed\n")
 
+    def test_updating_service_preserves_deployment_and_image_build_history(self) -> None:
+        from sqlalchemy import create_engine, event
+        from sqlalchemy.orm import sessionmaker
+
+        from app.db.schema import metadata
+        from app.deployments.repositories import (
+            PostgresDeploymentRepository,
+            PostgresImageBuildRepository,
+            PostgresProjectRepository,
+            PostgresServiceRepository,
+        )
+        from app.deployments.services import ProjectService, ServiceService
+        from app.image_registries import ImageRegistryService
+        from app.image_registries.repositories import PostgresImageRegistryRepository
+
+        engine = create_engine("sqlite:///:memory:", future=True)
+
+        @event.listens_for(engine, "connect")
+        def enable_foreign_keys(dbapi_connection, _connection_record) -> None:
+            dbapi_connection.execute("PRAGMA foreign_keys=ON")
+
+        metadata.create_all(engine)
+        session_factory = sessionmaker(bind=engine, future=True)
+        project_repo = PostgresProjectRepository(session_factory)
+        service_repo = PostgresServiceRepository(session_factory)
+        deployment_repo = PostgresDeploymentRepository(session_factory)
+        build_repo = PostgresImageBuildRepository(session_factory)
+        image_registry_service = ImageRegistryService(
+            PostgresImageRegistryRepository(session_factory),
+            client_factory=lambda registry: None,
+        )
+        registry = image_registry_service.create_registry(
+            "Example",
+            "generic",
+            "registry.example.com",
+        )
+        image_repository = image_registry_service.create_repository(registry.id, "billing", "api")
+        project_service = ProjectService(project_repo)
+        service_service = ServiceService(
+            service_repo,
+            project_repo,
+            agent_exists=lambda agent_id: agent_id == "agent-1",
+            image_registry_service=image_registry_service,
+        )
+        project = project_service.create_project("Billing")
+        service = service_service.create_service(
+            project_id=project.id,
+            name="api",
+            default_agent_id="agent-1",
+            container_name="billing-api",
+            image_repository_id=image_repository.id,
+        )
+        deployment = deployment_repo.create_deployment(
+            project_id=project.id,
+            service_id=service.id,
+            target_agent_id="agent-1",
+            container_name=service.container_name,
+            image_tag="20260624",
+            resolved_image=f"{image_repository.full_name}:20260624",
+            status="Succeeded",
+        )
+        build = build_repo.create_build(
+            project_id=project.id,
+            service_id=service.id,
+            agent_id="agent-1",
+            git_repository="git@example.com:billing/api.git",
+            git_branch="main",
+            build_context_dir=".",
+            image_tag="20260624",
+            resolved_image=f"{image_repository.full_name}:20260624",
+            status="Succeeded",
+        )
+
+        original_created_at = service.created_at
+        updated = service_service.update_service(project.id, service.id, name="billing-api")
+
+        self.assertEqual(updated.created_at.replace(tzinfo=timezone.utc), original_created_at)
+        self.assertIsNotNone(deployment_repo.get_deployment(deployment.id))
+        self.assertIsNotNone(build_repo.get_build(build.id))
+
 
 class FakeCommandExecutor:
     def __init__(self, results):
