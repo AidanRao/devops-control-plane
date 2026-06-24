@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional
 
 import yaml
 
-from .domain import Deployment, DockerService, ImageBuild, Project, utcnow
+from .domain import Deployment, DockerService, ImageBuild, ImageBuildPage, Project, utcnow
 from .repositories import (
     DeploymentRepository,
     ImageBuildRepository,
@@ -17,7 +17,10 @@ if TYPE_CHECKING:
     from ..image_registries.services import ImageRegistryService
 
 
-def parse_compose_service_config(content: str) -> Dict[str, object]:
+def parse_compose_service_config(
+    content: str,
+    image_registry_service: ImageRegistryService,
+) -> Dict[str, object]:
     try:
         document = yaml.safe_load(content) or {}
     except yaml.YAMLError as exc:
@@ -42,7 +45,7 @@ def parse_compose_service_config(content: str) -> Dict[str, object]:
         "name": str(service_name).strip(),
         "default_agent_id": "",
         "container_name": container_name,
-        "image_repository": _strip_image_tag(image),
+        "image_repository_id": image_registry_service.find_repository_for_image(image).id,
         "ports": _parse_compose_ports(service_config.get("ports")),
         "env": _parse_compose_environment(service_config.get("environment")),
         "volumes": _parse_compose_volumes(service_config.get("volumes")),
@@ -54,16 +57,6 @@ def parse_compose_service_config(content: str) -> Dict[str, object]:
         "health_check_interval_seconds": 2,
         "health_check_retries": 5,
     }
-
-
-def _strip_image_tag(image: str) -> str:
-    without_digest = image.split("@", 1)[0]
-    slash_index = without_digest.rfind("/")
-    tag_index = without_digest.rfind(":")
-    if tag_index > slash_index:
-        return without_digest[:tag_index]
-    return without_digest
-
 
 def _parse_compose_ports(value: object) -> List[str]:
     if value is None:
@@ -423,8 +416,27 @@ class ImageBuildService:
         self.agent_online = agent_online
         self.image_registry_service = image_registry_service
 
-    def list_builds(self, project_id: str, service_id: str) -> List[ImageBuild]:
-        return self.repository.list_builds(project_id, service_id)
+    def list_builds(
+        self,
+        project_id: str,
+        service_id: str,
+        page: int = 1,
+        page_size: int = 10,
+    ) -> ImageBuildPage:
+        normalized_page = max(1, page)
+        normalized_page_size = min(100, max(1, page_size))
+        offset = (normalized_page - 1) * normalized_page_size
+        return ImageBuildPage(
+            items=self.repository.list_builds(
+                project_id,
+                service_id,
+                offset=offset,
+                limit=normalized_page_size,
+            ),
+            total=self.repository.count_builds(project_id, service_id),
+            page=normalized_page,
+            page_size=normalized_page_size,
+        )
 
     def get_build(self, build_id: str) -> Optional[ImageBuild]:
         return self.repository.get_build(build_id)

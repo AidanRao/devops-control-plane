@@ -1,4 +1,4 @@
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 
 from ..schemas.rest import (
     AgentCommandHistoryResponse,
@@ -26,6 +26,14 @@ from ..schemas.rest import (
     ImageBuildBranchesResponse,
     ImageBuildView,
     ImageBuildsResponse,
+    ImageRegistriesResponse,
+    ImageRegistryPayload,
+    ImageRegistryView,
+    ImageRepositoriesResponse,
+    ImageRepositoryPayload,
+    ImageRepositoryView,
+    ImageTagsResponse,
+    ImageTagView,
     ListTerminalSessionsResponse,
     ProjectPayload,
     ProjectsResponse,
@@ -48,10 +56,16 @@ from ..deployments import (
     container_runtime_service,
     deployment_service,
     image_build_service,
+    image_registry_service,
     project_service,
     service_service,
 )
 from ..deployments.services import parse_compose_service_config
+from ..image_registries import (
+    RegistryAuthenticationError,
+    RegistryClientError,
+    RegistryConnectionError,
+)
 from ..services.terminal_sessions import terminal_sessions
 from ..ws.manager import manager
 from ..schemas.ws import CommandPushPayload, TerminalSessionClosePayload, TerminalSessionOpenPayload
@@ -79,6 +93,7 @@ def _service_view(service) -> ServiceView:
         name=service.name,
         default_agent_id=service.default_agent_id,
         container_name=service.container_name,
+        image_repository_id=service.image_repository_id,
         image_repository=service.image_repository,
         build_enabled=service.build_enabled,
         build_agent_id=service.build_agent_id,
@@ -97,6 +112,56 @@ def _service_view(service) -> ServiceView:
         created_at=service.created_at,
         updated_at=service.updated_at,
     )
+
+
+def _image_registry_view(registry) -> ImageRegistryView:
+    return ImageRegistryView(
+        id=registry.id,
+        name=registry.name,
+        registry_type=registry.registry_type,
+        registry_url=registry.registry_url,
+        username=registry.username,
+        has_password=bool(registry.password),
+        auth_config=registry.auth_config,
+        created_at=registry.created_at,
+        updated_at=registry.updated_at,
+    )
+
+
+def _image_repository_view(repository) -> ImageRepositoryView:
+    return ImageRepositoryView(
+        id=repository.id,
+        registry_id=repository.registry_id,
+        namespace_id=repository.namespace_id,
+        namespace=repository.namespace,
+        name=repository.name,
+        registry_url=repository.registry_url,
+        full_name=repository.full_name,
+        last_synced_at=repository.last_synced_at,
+        created_at=repository.created_at,
+        updated_at=repository.updated_at,
+    )
+
+
+def _image_tag_view(tag) -> ImageTagView:
+    return ImageTagView(
+        id=tag.id,
+        repository_id=tag.repository_id,
+        tag=tag.tag,
+        digest=tag.digest,
+        size_bytes=tag.size_bytes,
+        image_created_at=tag.created_at,
+        platform=tag.platform,
+        synced_at=tag.synced_at,
+    )
+
+
+def _map_registry_client_error(exc: RegistryClientError) -> HTTPException:
+    if isinstance(exc, RegistryAuthenticationError):
+        return HTTPException(status_code=401, detail=str(exc))
+    if isinstance(exc, RegistryConnectionError):
+        return HTTPException(status_code=502, detail=str(exc))
+    return HTTPException(status_code=502, detail=str(exc))
 
 
 def _deployment_view(deployment) -> DeploymentView:
@@ -287,6 +352,124 @@ async def delete_project_endpoint(project_id: str) -> dict:
     return {"ok": True}
 
 
+@router.get("/image-registries", response_model=ImageRegistriesResponse)
+async def list_image_registries_endpoint() -> ImageRegistriesResponse:
+    return ImageRegistriesResponse(
+        items=[_image_registry_view(item) for item in image_registry_service.list_registries()]
+    )
+
+
+@router.post("/image-registries", response_model=ImageRegistryView)
+async def create_image_registry_endpoint(body: ImageRegistryPayload) -> ImageRegistryView:
+    try:
+        return _image_registry_view(image_registry_service.create_registry(**body.model_dump()))
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.put("/image-registries/{registry_id}", response_model=ImageRegistryView)
+async def update_image_registry_endpoint(
+    registry_id: str,
+    body: ImageRegistryPayload,
+) -> ImageRegistryView:
+    try:
+        return _image_registry_view(
+            image_registry_service.update_registry(registry_id, **body.model_dump())
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.delete("/image-registries/{registry_id}")
+async def delete_image_registry_endpoint(registry_id: str) -> dict:
+    if not image_registry_service.delete_registry(registry_id):
+        raise HTTPException(status_code=404, detail="image registry not found")
+    return {"ok": True}
+
+
+@router.get("/image-repositories", response_model=ImageRepositoriesResponse)
+async def list_image_repositories_endpoint(
+    registry_id: str | None = None,
+) -> ImageRepositoriesResponse:
+    try:
+        return ImageRepositoriesResponse(
+            items=[
+                _image_repository_view(item)
+                for item in image_registry_service.list_repositories(registry_id)
+            ]
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.post("/image-repositories", response_model=ImageRepositoryView)
+async def create_image_repository_endpoint(
+    body: ImageRepositoryPayload,
+) -> ImageRepositoryView:
+    try:
+        return _image_repository_view(
+            image_registry_service.create_repository(**body.model_dump())
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.put("/image-repositories/{repository_id}", response_model=ImageRepositoryView)
+async def update_image_repository_endpoint(
+    repository_id: str,
+    body: ImageRepositoryPayload,
+) -> ImageRepositoryView:
+    try:
+        return _image_repository_view(
+            image_registry_service.update_repository(repository_id, **body.model_dump())
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.delete("/image-repositories/{repository_id}")
+async def delete_image_repository_endpoint(repository_id: str) -> dict:
+    try:
+        image_registry_service.delete_repository(repository_id)
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+    return {"ok": True}
+
+
+@router.get(
+    "/image-repositories/{repository_id}/tags",
+    response_model=ImageTagsResponse,
+)
+async def list_image_tags_endpoint(repository_id: str) -> ImageTagsResponse:
+    try:
+        return ImageTagsResponse(
+            items=[
+                _image_tag_view(item)
+                for item in image_registry_service.list_tags(repository_id)
+            ]
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.post(
+    "/image-repositories/{repository_id}/sync-tags",
+    response_model=ImageTagsResponse,
+)
+async def sync_image_tags_endpoint(repository_id: str) -> ImageTagsResponse:
+    try:
+        return ImageTagsResponse(
+            items=[
+                _image_tag_view(item)
+                for item in image_registry_service.sync_tags(repository_id)
+            ]
+        )
+    except RegistryClientError as exc:
+        raise _map_registry_client_error(exc)
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
 @router.get("/projects/{project_id}/services", response_model=ServicesResponse)
 async def list_services_endpoint(project_id: str) -> ServicesResponse:
     try:
@@ -317,7 +500,9 @@ async def parse_compose_service_config_endpoint(
     if project_service.get_project(project_id) is None:
         raise HTTPException(status_code=404, detail="project not found")
     try:
-        return ServicePayload(**parse_compose_service_config(body.content))
+        return ServicePayload(
+            **parse_compose_service_config(body.content, image_registry_service)
+        )
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
 
@@ -515,12 +700,23 @@ async def create_image_build_endpoint(
     "/projects/{project_id}/services/{service_id}/image-builds",
     response_model=ImageBuildsResponse,
 )
-async def list_image_builds_endpoint(project_id: str, service_id: str) -> ImageBuildsResponse:
+async def list_image_builds_endpoint(
+    project_id: str,
+    service_id: str,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=100),
+) -> ImageBuildsResponse:
+    result = image_build_service.list_builds(
+        project_id,
+        service_id,
+        page=page,
+        page_size=page_size,
+    )
     return ImageBuildsResponse(
-        items=[
-            _image_build_view(item)
-            for item in image_build_service.list_builds(project_id, service_id)
-        ]
+        items=[_image_build_view(item) for item in result.items],
+        total=result.total,
+        page=result.page,
+        page_size=result.page_size,
     )
 
 

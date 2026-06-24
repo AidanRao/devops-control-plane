@@ -428,6 +428,51 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         executor.release.set()
         await job
 
+    def test_image_build_history_defaults_to_first_ten_newest_records(self) -> None:
+        project, service = self.create_buildable_service()
+        base = datetime(2026, 6, 23, 12, 0, tzinfo=timezone.utc)
+
+        for index in range(12):
+            build = self.image_build_repo.create_build(
+                project_id=project.id,
+                service_id=service.id,
+                agent_id="agent-1",
+                git_repository=service.git_repository,
+                git_branch="main",
+                build_context_dir=service.build_context_dir,
+                image_tag=f"20260623-{index:02d}",
+                resolved_image=f"{service.image_repository}:20260623-{index:02d}",
+                status="Succeeded",
+            )
+            build.created_at = base + timedelta(minutes=index)
+            self.image_build_repo.save_build(build)
+
+        first_page = self.image_build_service.list_builds(project.id, service.id)
+        second_page = self.image_build_service.list_builds(project.id, service.id, page=2, page_size=5)
+
+        self.assertEqual(first_page.total, 12)
+        self.assertEqual(first_page.page, 1)
+        self.assertEqual(first_page.page_size, 10)
+        self.assertEqual(
+            [item.image_tag for item in first_page.items],
+            [
+                "20260623-11",
+                "20260623-10",
+                "20260623-09",
+                "20260623-08",
+                "20260623-07",
+                "20260623-06",
+                "20260623-05",
+                "20260623-04",
+                "20260623-03",
+                "20260623-02",
+            ],
+        )
+        self.assertEqual(
+            [item.image_tag for item in second_page.items],
+            ["20260623-06", "20260623-05", "20260623-04", "20260623-03", "20260623-02"],
+        )
+
     def test_parse_single_container_compose_file_into_service_payload(self) -> None:
         from app.deployments.services import parse_compose_service_config
 
@@ -436,7 +481,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
 services:
   test-case-generate:
     build: .
-    image: test-case-generate
+    image: registry.example.com/billing/api:latest
     container_name: test-case-generate
     ports:
       - "8010:80"
@@ -454,12 +499,13 @@ volumes:
   uniportal_storage:
     external: true
     name: ${UNIPORTAL_VOLUME_NAME:-uniportal_storage}
-"""
+""",
+            self.image_registry_service,
         )
 
         self.assertEqual(payload["name"], "test-case-generate")
         self.assertEqual(payload["container_name"], "test-case-generate")
-        self.assertEqual(payload["image_repository"], "test-case-generate")
+        self.assertEqual(payload["image_repository_id"], self.image_repository.id)
         self.assertEqual(payload["ports"], ["8010:80"])
         self.assertEqual(
             payload["volumes"],
@@ -487,10 +533,25 @@ volumes:
                 """
 services:
   api:
-    image: api
+    image: registry.example.com/billing/api
   worker:
-    image: worker
+    image: registry.example.com/billing/api
 """
+                ,
+                self.image_registry_service,
+            )
+
+    def test_parse_compose_file_rejects_unregistered_image_repository(self) -> None:
+        from app.deployments.services import parse_compose_service_config
+
+        with self.assertRaisesRegex(ValueError, "image repository is not registered"):
+            parse_compose_service_config(
+                """
+services:
+  api:
+    image: registry.example.com/billing/missing:latest
+""",
+                self.image_registry_service,
             )
 
     async def test_deployment_resolves_image_and_rejects_full_image_reference(self) -> None:

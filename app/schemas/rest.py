@@ -170,11 +170,74 @@ class ProjectsResponse(BaseModel):
     items: List[ProjectView] = Field(default_factory=list)
 
 
+class ImageRegistryPayload(BaseModel):
+    name: str = Field(..., max_length=120)
+    registry_type: str = Field(default="aliyun_acr", max_length=60)
+    registry_url: str = Field(..., max_length=500)
+    username: str = Field(default="", max_length=300)
+    password: str = Field(default="", max_length=1000)
+    auth_config: dict[str, str] = Field(default_factory=dict)
+
+
+class ImageRegistryView(BaseModel):
+    id: str
+    name: str
+    registry_type: str
+    registry_url: str
+    username: str = ""
+    has_password: bool = False
+    auth_config: dict[str, str] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+
+class ImageRegistriesResponse(BaseModel):
+    items: List[ImageRegistryView] = Field(default_factory=list)
+
+
+class ImageRepositoryPayload(BaseModel):
+    registry_id: str = Field(..., max_length=64)
+    namespace: str = Field(..., max_length=300)
+    name: str = Field(..., max_length=300)
+
+
+class ImageRepositoryView(BaseModel):
+    id: str
+    registry_id: str
+    namespace_id: str
+    namespace: str
+    name: str
+    registry_url: str
+    full_name: str
+    last_synced_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ImageRepositoriesResponse(BaseModel):
+    items: List[ImageRepositoryView] = Field(default_factory=list)
+
+
+class ImageTagView(BaseModel):
+    id: str
+    repository_id: str
+    tag: str
+    digest: str = ""
+    size_bytes: int = 0
+    image_created_at: Optional[datetime] = None
+    platform: str = "-"
+    synced_at: datetime
+
+
+class ImageTagsResponse(BaseModel):
+    items: List[ImageTagView] = Field(default_factory=list)
+
+
 class ServicePayload(BaseModel):
     name: str = Field(..., max_length=100)
     default_agent_id: str = Field(..., max_length=200)
     container_name: str = Field(..., max_length=200)
-    image_repository: str = Field(..., max_length=500)
+    image_repository_id: str = Field(..., max_length=64)
     build_enabled: bool = False
     build_agent_id: str = Field(default="", max_length=200)
     git_repository: str = Field(default="", max_length=1000)
@@ -198,6 +261,7 @@ class ComposeServiceConfigRequest(BaseModel):
 class ServiceView(ServicePayload):
     id: str
     project_id: str
+    image_repository: str = ""
     created_at: datetime
     updated_at: datetime
 
@@ -342,6 +406,9 @@ class ImageBuildView(BaseModel):
 
 class ImageBuildsResponse(BaseModel):
     items: List[ImageBuildView] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    page_size: int = 10
 
 
 class ImageBuildBranchesResponse(BaseModel):

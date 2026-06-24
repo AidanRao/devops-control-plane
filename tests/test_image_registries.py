@@ -1,4 +1,5 @@
 import unittest
+import asyncio
 from base64 import b64encode
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
@@ -27,11 +28,52 @@ from app.image_registries.domain import (
 )
 from app.image_registries.repositories import PostgresImageRegistryRepository
 from app.image_registries.services import ImageRegistryService
+from unittest.mock import patch
+from app.api import routes
 
 
 class RegistryClientErrorTests(unittest.TestCase):
     def test_registry_client_failures_are_not_validation_errors(self) -> None:
         self.assertFalse(issubclass(RegistryClientError, ValueError))
+
+
+class ImageRegistryApiTests(unittest.TestCase):
+    def test_registry_and_repository_api_hide_password(self) -> None:
+        engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+        metadata.create_all(engine)
+        service = ImageRegistryService(
+            PostgresImageRegistryRepository(sessionmaker(bind=engine, future=True)),
+            client_factory=lambda registry: object(),
+        )
+        with patch.object(routes, "image_registry_service", service):
+            registry = asyncio.run(
+                routes.create_image_registry_endpoint(
+                    routes.ImageRegistryPayload(
+                        name="Aliyun API Test",
+                        registry_type="aliyun_acr",
+                        registry_url="api-test.registry.example.com",
+                        username="user",
+                        password="secret",
+                        auth_config={},
+                    )
+                )
+            )
+            repository = asyncio.run(
+                routes.create_image_repository_endpoint(
+                    routes.ImageRepositoryPayload(
+                        registry_id=registry.id,
+                        namespace="personal_demos",
+                        name="api",
+                    )
+                )
+            )
+
+        self.assertTrue(registry.has_password)
+        self.assertNotIn("secret", str(registry))
+        self.assertEqual(
+            repository.full_name,
+            "api-test.registry.example.com/personal_demos/api",
+        )
 
 
 class DockerManifestInspectorTests(unittest.TestCase):
