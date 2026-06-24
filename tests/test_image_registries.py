@@ -25,6 +25,7 @@ from app.image_registries.domain import (
     ImagePlatformMetadata,
     ImageRegistry,
     ImageRepository,
+    ImageTag,
     ImageTagMetadata,
     parse_image_reference,
 )
@@ -76,6 +77,32 @@ class ImageRegistryApiTests(unittest.TestCase):
             repository.full_name,
             "api-test.registry.example.com/personal_demos/api",
         )
+
+    def test_image_tag_view_keeps_platform_specific_metadata(self) -> None:
+        tag = ImageTag(
+            id="tag-1",
+            repository_id="repo-1",
+            tag="v1.0.0",
+            platforms=[
+                ImagePlatformMetadata(
+                    digest="sha256:amd",
+                    platform="linux/amd64",
+                    size_bytes=100,
+                    created_at=datetime(2026, 6, 23, 10, 0, tzinfo=timezone.utc),
+                ),
+                ImagePlatformMetadata(
+                    digest="sha256:arm",
+                    platform="linux/arm64",
+                    size_bytes=80,
+                    created_at=datetime(2026, 6, 23, 10, 1, tzinfo=timezone.utc),
+                ),
+            ],
+        )
+
+        view = routes._image_tag_view(tag)
+
+        self.assertEqual(len(view.platforms), 2)
+        self.assertEqual(view.platforms[1].size_bytes, 80)
 
 
 class DockerManifestInspectorTests(unittest.TestCase):

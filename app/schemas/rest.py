@@ -218,14 +218,18 @@ class ImageRepositoriesResponse(BaseModel):
     items: List[ImageRepositoryView] = Field(default_factory=list)
 
 
+class ImagePlatformView(BaseModel):
+    digest: str = ""
+    platform: str = "-"
+    size_bytes: int = 0
+    created_at: Optional[datetime] = None
+
+
 class ImageTagView(BaseModel):
     id: str
     repository_id: str
     tag: str
-    digest: str = ""
-    size_bytes: int = 0
-    image_created_at: Optional[datetime] = None
-    platform: str = "-"
+    platforms: List[ImagePlatformView] = Field(default_factory=list)
     synced_at: datetime
 
 

@@ -32,6 +32,7 @@ from ..schemas.rest import (
     ImageRepositoriesResponse,
     ImageRepositoryPayload,
     ImageRepositoryView,
+    ImagePlatformView,
     ImageTagsResponse,
     ImageTagView,
     ListTerminalSessionsResponse,
@@ -148,10 +149,15 @@ def _image_tag_view(tag) -> ImageTagView:
         id=tag.id,
         repository_id=tag.repository_id,
         tag=tag.tag,
-        digest=tag.digest,
-        size_bytes=tag.size_bytes,
-        image_created_at=tag.created_at,
-        platform=tag.platform,
+        platforms=[
+            ImagePlatformView(
+                digest=item.digest,
+                platform=item.platform,
+                size_bytes=item.size_bytes,
+                created_at=item.created_at,
+            )
+            for item in tag.platforms
+        ],
         synced_at=tag.synced_at,
     )
 

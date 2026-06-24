@@ -30,6 +30,19 @@ const repositoryForm = reactive({ registry_id: '', namespace: '', name: '' })
 const selectedRepository = computed(
   () => repositories.value.find(item => item.id === selectedRepositoryId.value) ?? null,
 )
+const tagRows = computed(() =>
+  tags.value.flatMap(tag => {
+    const platforms = tag.platforms.length
+      ? tag.platforms
+      : [{ digest: '', platform: '-', size_bytes: 0, created_at: null }]
+    return platforms.map(platform => ({
+      key: `${tag.id}:${platform.platform}:${platform.digest}`,
+      tag: tag.tag,
+      synced_at: tag.synced_at,
+      ...platform,
+    }))
+  }),
+)
 
 function errorMessage(error: any, fallback: string) {
   return error?.response?.data?.detail || error?.message || fallback
@@ -180,14 +193,14 @@ onMounted(loadAll)
           </div>
           <el-button type="primary" :icon="Refresh" :loading="syncing" :disabled="!selectedRepository" @click="syncTags">同步</el-button>
         </div>
-        <el-table :data="tags" v-loading="loading" stripe border height="100%">
+        <el-table :data="tagRows" row-key="key" v-loading="loading" stripe border height="100%">
           <el-table-column prop="tag" label="Tag" min-width="160" />
           <el-table-column label="大小" width="120">
             <template #default="{ row }">{{ formatSize(row.size_bytes) }}</template>
           </el-table-column>
           <el-table-column prop="platform" label="平台" width="150" />
           <el-table-column label="构建时间" min-width="190">
-            <template #default="{ row }">{{ formatTime(row.image_created_at) }}</template>
+            <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
           </el-table-column>
           <el-table-column label="同步时间" min-width="190">
             <template #default="{ row }">{{ formatTime(row.synced_at) }}</template>

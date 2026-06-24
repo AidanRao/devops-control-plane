@@ -40,14 +40,18 @@ export interface ImageRepositoryPayload {
   name: string
 }
 
+export interface ImagePlatform {
+  digest: string
+  platform: string
+  size_bytes: number
+  created_at?: string | null
+}
+
 export interface ImageTag {
   id: string
   repository_id: string
   tag: string
-  digest: string
-  size_bytes: number
-  image_created_at?: string | null
-  platform: string
+  platforms: ImagePlatform[]
   synced_at: string
 }
 
