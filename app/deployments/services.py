@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional
 
 import yaml
 
@@ -12,6 +12,9 @@ from .repositories import (
     ProjectRepository,
     ServiceRepository,
 )
+
+if TYPE_CHECKING:
+    from ..image_registries.services import ImageRegistryService
 
 
 def parse_compose_service_config(content: str) -> Dict[str, object]:
@@ -186,20 +189,22 @@ class ServiceService:
         repository: ServiceRepository,
         project_repository: ProjectRepository,
         agent_exists: Callable[[str], bool],
+        image_registry_service: ImageRegistryService,
     ) -> None:
         self.repository = repository
         self.project_repository = project_repository
         self.agent_exists = agent_exists
+        self.image_registry_service = image_registry_service
 
     def list_services(self, project_id: str) -> List[DockerService]:
         self._require_project(project_id)
-        return self.repository.list_services(project_id)
+        return [self._attach_image_repository(service) for service in self.repository.list_services(project_id)]
 
     def get_service(self, project_id: str, service_id: str) -> Optional[DockerService]:
         service = self.repository.get_service(service_id)
         if service is None or service.project_id != project_id:
             return None
-        return service
+        return self._attach_image_repository(service)
 
     def create_service(self, project_id: str, **values: object) -> DockerService:
         self._require_project(project_id)
@@ -209,7 +214,7 @@ class ServiceService:
             name=str(values.get("name") or "").strip(),
             default_agent_id=str(values.get("default_agent_id") or "").strip(),
             container_name=str(values.get("container_name") or "").strip(),
-            image_repository=str(values.get("image_repository") or "").strip().rstrip(":"),
+            image_repository_id=str(values.get("image_repository_id") or "").strip(),
             build_enabled=bool(values.get("build_enabled") or False),
             build_agent_id=str(values.get("build_agent_id") or "").strip(),
             git_repository=str(values.get("git_repository") or "").strip(),
@@ -226,7 +231,7 @@ class ServiceService:
             health_check_retries=int(values.get("health_check_retries") or 5),
         )
         self._validate_service(service)
-        return self.repository.save_service(service)
+        return self._attach_image_repository(self.repository.save_service(service))
 
     def update_service(
         self,
@@ -249,7 +254,7 @@ class ServiceService:
         service.name = service.name.strip()
         service.default_agent_id = service.default_agent_id.strip()
         service.container_name = service.container_name.strip()
-        service.image_repository = service.image_repository.strip().rstrip(":")
+        service.image_repository_id = service.image_repository_id.strip()
         service.build_enabled = bool(service.build_enabled)
         service.build_agent_id = service.build_agent_id.strip()
         service.git_repository = service.git_repository.strip()
@@ -258,7 +263,7 @@ class ServiceService:
         service.restart_policy = service.restart_policy.strip() or "unless-stopped"
         service.health_check_path = self._normalize_health_check_path(service.health_check_path)
         self._validate_service(service)
-        return self.repository.save_service(service)
+        return self._attach_image_repository(self.repository.save_service(service))
 
     def delete_service(self, project_id: str, service_id: str) -> bool:
         service = self.get_service(project_id, service_id)
@@ -279,8 +284,9 @@ class ServiceService:
             raise ValueError("unknown default agent")
         if not service.container_name:
             raise ValueError("container name is required")
-        if not service.image_repository:
+        if not service.image_repository_id:
             raise ValueError("image repository is required")
+        self.image_registry_service.get_repository(service.image_repository_id)
         if service.build_enabled:
             if not service.build_agent_id:
                 raise ValueError("build agent is required")
@@ -304,6 +310,12 @@ class ServiceService:
         cleaned = str(path or "/").strip() or "/"
         return cleaned if cleaned.startswith("/") else f"/{cleaned}"
 
+    def _attach_image_repository(self, service: DockerService) -> DockerService:
+        service.image_repository = self.image_registry_service.resolve_repository_full_name(
+            service.image_repository_id
+        )
+        return service
+
 
 class DeploymentService:
     def __init__(
@@ -313,12 +325,14 @@ class DeploymentService:
         project_repository: ProjectRepository,
         runner,
         agent_online: Callable[[str], bool],
+        image_registry_service: ImageRegistryService,
     ) -> None:
         self.repository = repository
         self.service_repository = service_repository
         self.project_repository = project_repository
         self.runner = runner
         self.agent_online = agent_online
+        self.image_registry_service = image_registry_service
 
     def list_deployments(self, project_id: str, service_id: str) -> List[Deployment]:
         return self.repository.list_deployments(project_id, service_id)
@@ -349,7 +363,10 @@ class DeploymentService:
         if not self.agent_online(service.default_agent_id):
             raise ValueError("agent is offline")
 
-        resolved_image = f"{service.image_repository}:{clean_tag}"
+        image_repository = self.image_registry_service.resolve_repository_full_name(
+            service.image_repository_id
+        )
+        resolved_image = f"{image_repository}:{clean_tag}"
         deployment = self.repository.create_deployment(
             project_id=project_id,
             service_id=service_id,
@@ -397,12 +414,14 @@ class ImageBuildService:
         project_repository: ProjectRepository,
         runner,
         agent_online: Callable[[str], bool],
+        image_registry_service: ImageRegistryService,
     ) -> None:
         self.repository = repository
         self.service_repository = service_repository
         self.project_repository = project_repository
         self.runner = runner
         self.agent_online = agent_online
+        self.image_registry_service = image_registry_service
 
     def list_builds(self, project_id: str, service_id: str) -> List[ImageBuild]:
         return self.repository.list_builds(project_id, service_id)
@@ -441,7 +460,10 @@ class ImageBuildService:
         if not self.agent_online(service.build_agent_id):
             raise ValueError("agent is offline")
 
-        resolved_image = f"{service.image_repository}:{clean_tag}"
+        image_repository = self.image_registry_service.resolve_repository_full_name(
+            service.image_repository_id
+        )
+        resolved_image = f"{image_repository}:{clean_tag}"
         build = self.repository.create_build(
             project_id=project_id,
             service_id=service_id,

@@ -117,15 +117,28 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         )
         from app.deployments.runner import DockerDeploymentRunner
         from app.deployments.services import DeploymentService, ProjectService, ServiceService
+        from app.image_registries import ImageRegistryService
+        from app.image_registries.repositories import PostgresImageRegistryRepository
 
         project_repo = PostgresProjectRepository(self.session_factory)
         service_repo = PostgresServiceRepository(self.session_factory)
         deployment_repo = PostgresDeploymentRepository(self.session_factory)
+        image_registry_service = ImageRegistryService(
+            PostgresImageRegistryRepository(self.session_factory),
+            client_factory=lambda registry: None,
+        )
+        registry = image_registry_service.create_registry(
+            "Example",
+            "generic",
+            "registry.example.com",
+        )
+        image_repository = image_registry_service.create_repository(registry.id, "billing", "api")
         project_service = ProjectService(project_repo)
         service_service = ServiceService(
             service_repo,
             project_repo,
             agent_exists=lambda agent_id: agent_id == "agent-1",
+            image_registry_service=image_registry_service,
         )
         runner = DockerDeploymentRunner(
             FakeCommandExecutor(
@@ -144,6 +157,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
             project_repo,
             runner,
             agent_online=lambda agent_id: agent_id == "agent-1",
+            image_registry_service=image_registry_service,
         )
 
         project = project_service.create_project("Billing")
@@ -152,7 +166,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
             name="api",
             default_agent_id="agent-1",
             container_name="billing-api",
-            image_repository="registry.example.com/billing/api",
+            image_repository_id=image_repository.id,
             ports=["8080:80"],
         )
 
@@ -173,15 +187,28 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         )
         from app.deployments.runner import DockerImageBuildRunner
         from app.deployments.services import ImageBuildService, ProjectService, ServiceService
+        from app.image_registries import ImageRegistryService
+        from app.image_registries.repositories import PostgresImageRegistryRepository
 
         project_repo = PostgresProjectRepository(self.session_factory)
         service_repo = PostgresServiceRepository(self.session_factory)
         build_repo = PostgresImageBuildRepository(self.session_factory)
+        image_registry_service = ImageRegistryService(
+            PostgresImageRegistryRepository(self.session_factory),
+            client_factory=lambda registry: None,
+        )
+        registry = image_registry_service.create_registry(
+            "Example",
+            "generic",
+            "registry.example.com",
+        )
+        image_repository = image_registry_service.create_repository(registry.id, "billing", "api")
         project_service = ProjectService(project_repo)
         service_service = ServiceService(
             service_repo,
             project_repo,
             agent_exists=lambda agent_id: agent_id == "agent-1",
+            image_registry_service=image_registry_service,
         )
         build_service = ImageBuildService(
             build_repo,
@@ -200,6 +227,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
                 )
             ),
             agent_online=lambda agent_id: agent_id == "agent-1",
+            image_registry_service=image_registry_service,
         )
 
         project = project_service.create_project("Billing")
@@ -208,7 +236,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
             name="api",
             default_agent_id="agent-1",
             container_name="billing-api",
-            image_repository="registry.example.com/billing/api",
+            image_repository_id=image_repository.id,
             build_enabled=True,
             build_agent_id="agent-1",
             git_repository="git@example.com:billing/api.git",

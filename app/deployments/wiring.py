@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from ..db.session import SessionLocal
+from ..image_registries import ImageRegistryService, create_registry_client
+from ..image_registries.repositories import PostgresImageRegistryRepository
 from .repositories import (
     PostgresDeploymentRepository,
     PostgresImageBuildRepository,
@@ -35,12 +37,18 @@ project_repository = PostgresProjectRepository(SessionLocal)
 service_repository = PostgresServiceRepository(SessionLocal)
 deployment_repository = PostgresDeploymentRepository(SessionLocal)
 image_build_repository = PostgresImageBuildRepository(SessionLocal)
+image_registry_repository = PostgresImageRegistryRepository(SessionLocal)
 
 project_service = ProjectService(project_repository)
+image_registry_service = ImageRegistryService(
+    image_registry_repository,
+    client_factory=create_registry_client,
+)
 service_service = ServiceService(
     service_repository,
     project_repository,
     agent_exists=_agent_exists,
+    image_registry_service=image_registry_service,
 )
 deployment_runner = DockerDeploymentRunner(AgentCommandExecutor())
 image_build_runner = DockerImageBuildRunner(AgentCommandExecutor())
@@ -58,6 +66,7 @@ deployment_service = DeploymentService(
     project_repository,
     deployment_runner,
     agent_online=_agent_online,
+    image_registry_service=image_registry_service,
 )
 image_build_service = ImageBuildService(
     image_build_repository,
@@ -65,4 +74,5 @@ image_build_service = ImageBuildService(
     project_repository,
     image_build_runner,
     agent_online=_agent_online,
+    image_registry_service=image_registry_service,
 )

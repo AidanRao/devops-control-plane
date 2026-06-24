@@ -25,7 +25,8 @@ class DockerService:
     name: str
     default_agent_id: str
     container_name: str
-    image_repository: str
+    image_repository_id: str
+    image_repository: str = ""
     build_enabled: bool = False
     build_agent_id: str = ""
     git_repository: str = ""

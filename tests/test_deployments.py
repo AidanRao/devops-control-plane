@@ -119,6 +119,8 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             ProjectService,
             ServiceService,
         )
+        from app.image_registries import ImageRegistryService
+        from app.image_registries.repositories import PostgresImageRegistryRepository
 
         self.engine = create_engine("sqlite:///:memory:", future=True)
         metadata.create_all(self.engine)
@@ -127,11 +129,27 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.service_repo = PostgresServiceRepository(self.session_factory)
         self.deployment_repo = PostgresDeploymentRepository(self.session_factory)
         self.image_build_repo = PostgresImageBuildRepository(self.session_factory)
+        self.image_registry_repo = PostgresImageRegistryRepository(self.session_factory)
+        self.image_registry_service = ImageRegistryService(
+            self.image_registry_repo,
+            client_factory=lambda registry: None,
+        )
+        self.image_registry = self.image_registry_service.create_registry(
+            "Example",
+            "generic",
+            "registry.example.com",
+        )
+        self.image_repository = self.image_registry_service.create_repository(
+            self.image_registry.id,
+            "billing",
+            "api",
+        )
         self.project_service = ProjectService(self.project_repo)
         self.service_service = ServiceService(
             self.service_repo,
             self.project_repo,
             agent_exists=lambda agent_id: agent_id == "agent-1",
+            image_registry_service=self.image_registry_service,
         )
         self.executor = FakeCommandExecutor()
         self.runner = DockerDeploymentRunner(self.executor, sleep=_no_sleep)
@@ -142,6 +160,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             self.project_repo,
             self.runner,
             agent_online=lambda agent_id: agent_id == "agent-1",
+            image_registry_service=self.image_registry_service,
         )
         self.image_build_service = ImageBuildService(
             self.image_build_repo,
@@ -149,6 +168,14 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             self.project_repo,
             self.image_build_runner,
             agent_online=lambda agent_id: agent_id == "agent-1",
+            image_registry_service=self.image_registry_service,
+        )
+
+    def register_image_repository(self, name: str):
+        return self.image_registry_service.create_repository(
+            self.image_registry.id,
+            "billing",
+            name,
         )
 
     def create_service(self):
@@ -158,7 +185,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             name="api",
             default_agent_id="agent-1",
             container_name="billing-api",
-            image_repository="registry.example.com/billing/api",
+            image_repository_id=self.image_repository.id,
             ports=["8080:80"],
             env={"APP_ENV": "prod"},
             volumes=["/data/billing:/app/data"],
@@ -174,7 +201,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             name="api",
             default_agent_id="agent-1",
             container_name="billing-api",
-            image_repository="registry.example.com/billing/api",
+            image_repository_id=self.image_repository.id,
             build_enabled=True,
             build_agent_id="agent-1",
             git_repository="git@example.com:billing/api.git",
@@ -203,7 +230,19 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 name="api",
                 default_agent_id="missing-agent",
                 container_name="billing-api",
-                image_repository="registry.example.com/billing/api",
+                image_repository_id=self.image_repository.id,
+            )
+
+    def test_service_rejects_missing_image_repository_id(self) -> None:
+        project = self.project_service.create_project("Billing")
+
+        with self.assertRaisesRegex(KeyError, "image repository not found"):
+            self.service_service.create_service(
+                project_id=project.id,
+                name="api",
+                default_agent_id="agent-1",
+                container_name="billing-api",
+                image_repository_id="missing",
             )
 
     def test_service_persists_manual_build_config(self) -> None:
@@ -214,7 +253,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             name="api",
             default_agent_id="agent-1",
             container_name="billing-api",
-            image_repository="registry.example.com/billing/api",
+            image_repository_id=self.image_repository.id,
             build_enabled=True,
             build_agent_id="agent-1",
             git_repository="git@example.com:billing/api.git",
@@ -222,10 +261,41 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         )
         reloaded = self.service_repo.get_service(service.id)
 
+        self.assertEqual(service.image_repository_id, self.image_repository.id)
+        self.assertEqual(service.image_repository, "registry.example.com/billing/api")
+        self.assertEqual(reloaded.image_repository_id, self.image_repository.id)
+        self.assertEqual(reloaded.image_repository, "")
         self.assertTrue(reloaded.build_enabled)
         self.assertEqual(reloaded.build_agent_id, "agent-1")
         self.assertEqual(reloaded.git_repository, "git@example.com:billing/api.git")
         self.assertEqual(reloaded.build_context_dir, "services/api")
+
+    def test_service_reads_lists_and_updates_registered_image_repository(self) -> None:
+        project, service = self.create_service()
+        replacement = self.register_image_repository("worker")
+
+        updated = self.service_service.update_service(
+            project.id,
+            service.id,
+            image_repository_id=replacement.id,
+        )
+        fetched = self.service_service.get_service(project.id, service.id)
+        listed = self.service_service.list_services(project.id)
+
+        self.assertEqual(updated.image_repository, "registry.example.com/billing/worker")
+        self.assertEqual(fetched.image_repository, "registry.example.com/billing/worker")
+        self.assertEqual(listed[0].image_repository, "registry.example.com/billing/worker")
+        self.assertEqual(self.service_repo.get_service(service.id).image_repository, "")
+
+    def test_service_update_rejects_missing_image_repository_id(self) -> None:
+        project, service = self.create_service()
+
+        with self.assertRaisesRegex(KeyError, "image repository not found"):
+            self.service_service.update_service(
+                project.id,
+                service.id,
+                image_repository_id="missing",
+            )
 
     async def test_image_build_requires_enabled_config_and_rejects_full_tag(self) -> None:
         project, service = self.create_service()
@@ -344,6 +414,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             self.project_repo,
             runner,
             agent_online=lambda agent_id: agent_id == "agent-1",
+            image_registry_service=self.image_registry_service,
         )
         build = image_build_service.start_build(project.id, service.id, "main", "20260621")
 
@@ -518,7 +589,7 @@ services:
             name="api",
             default_agent_id="agent-1",
             container_name="billing-api",
-            image_repository="registry.example.com/billing/api",
+            image_repository_id=self.image_repository.id,
             health_check_port=8080,
             health_check_path="/health",
             health_check_retries=2,
@@ -554,7 +625,7 @@ services:
             name="api",
             default_agent_id="agent-1",
             container_name="billing-api",
-            image_repository="registry.example.com/billing/api",
+            image_repository_id=self.image_repository.id,
             health_check_port=9000,
             health_check_path="ready",
         )
@@ -684,14 +755,14 @@ services:
             name="missing",
             default_agent_id="agent-1",
             container_name="missing-api",
-            image_repository="registry.example.com/billing/missing",
+            image_repository_id=self.register_image_repository("missing").id,
         )
         good = self.service_service.create_service(
             project_id=project.id,
             name="good",
             default_agent_id="agent-1",
             container_name="good-api",
-            image_repository="registry.example.com/billing/good",
+            image_repository_id=self.register_image_repository("good").id,
         )
         self.executor.results = [
             FakeCommandResult(1, "", "No such container\n"),
