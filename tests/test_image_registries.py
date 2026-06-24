@@ -1,11 +1,19 @@
 import unittest
-from datetime import datetime
+from base64 import b64encode
+from datetime import datetime, timezone
+from urllib.parse import parse_qs, urlparse
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from app.db.schema import metadata
+from app.image_registries.clients import (
+    ACCEPT_MANIFESTS,
+    AliyunAcrRegistryClient,
+    DockerManifestInspector,
+    create_registry_client,
+)
 from app.image_registries.domain import (
     ImageRegistry,
     ImageRepository,
@@ -14,6 +22,200 @@ from app.image_registries.domain import (
 )
 from app.image_registries.repositories import PostgresImageRegistryRepository
 from app.image_registries.services import ImageRegistryService
+
+
+class DockerManifestInspectorTests(unittest.TestCase):
+    def test_extracts_single_arch_size_created_and_platform(self) -> None:
+        inspector = DockerManifestInspector(
+            fetch_manifest=lambda ref: {
+                "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
+                "config": {"digest": "sha256:config"},
+                "layers": [{"size": 100}, {"size": 200}],
+            },
+            fetch_blob=lambda digest: {"created": "2026-06-23T10:00:00Z"},
+        )
+
+        metadata = inspector.inspect("latest")
+
+        self.assertEqual(metadata.tag, "latest")
+        self.assertEqual(metadata.digest, "sha256:config")
+        self.assertEqual(metadata.size_bytes, 300)
+        self.assertEqual(metadata.created_at, datetime(2026, 6, 23, 10, 0, tzinfo=timezone.utc))
+        self.assertEqual(metadata.platform, "-")
+
+    def test_prefers_linux_amd64_and_filters_unknown_platforms(self) -> None:
+        manifests = {
+            "latest": {
+                "mediaType": "application/vnd.docker.distribution.manifest.list.v2+json",
+                "manifests": [
+                    {"digest": "sha256:unknown", "platform": {"os": "unknown", "architecture": "unknown"}},
+                    {"digest": "sha256:arm", "platform": {"os": "linux", "architecture": "arm64"}},
+                    {"digest": "sha256:amd", "platform": {"os": "linux", "architecture": "amd64"}},
+                ],
+            },
+            "sha256:amd": {
+                "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
+                "config": {"digest": "sha256:config"},
+                "layers": [{"size": 4096}],
+            },
+        }
+        inspector = DockerManifestInspector(
+            fetch_manifest=lambda ref: manifests[ref],
+            fetch_blob=lambda digest: {"created": "2026-06-23T10:00:00Z"},
+        )
+
+        metadata = inspector.inspect("latest")
+
+        self.assertEqual(metadata.platform, "linux/amd64")
+        self.assertEqual(metadata.size_bytes, 4096)
+
+    def test_rejects_manifest_index_without_valid_platform(self) -> None:
+        inspector = DockerManifestInspector(
+            fetch_manifest=lambda ref: {
+                "mediaType": "application/vnd.oci.image.index.v1+json",
+                "manifests": [
+                    {"digest": "sha256:unknown", "platform": {"os": "unknown", "architecture": "unknown"}},
+                ],
+            },
+            fetch_blob=lambda digest: {},
+        )
+
+        with self.assertRaisesRegex(ValueError, "manifest index has no valid platform"):
+            inspector.inspect("latest")
+
+    def test_rejects_invalid_image_creation_time_with_tag_context(self) -> None:
+        inspector = DockerManifestInspector(
+            fetch_manifest=lambda ref: {
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "config": {"digest": "sha256:config"},
+                "layers": [],
+            },
+            fetch_blob=lambda digest: {"created": "not-a-time"},
+        )
+
+        with self.assertRaisesRegex(ValueError, "invalid created time for image tag latest"):
+            inspector.inspect("latest")
+
+
+class FakeHttpResponse:
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self._body
+
+
+class AliyunAcrRegistryClientTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.registry = ImageRegistry(
+            id="registry-1",
+            name="Aliyun",
+            registry_type="aliyun_acr",
+            registry_url="crpi-example.cn-beijing.personal.cr.aliyuncs.com",
+            username="acr-user",
+            password="acr-password",
+        )
+        self.repository = ImageRepository(
+            id="repository-1",
+            registry_id=self.registry.id,
+            namespace_id="namespace-1",
+            namespace="personal_demos",
+            name="api",
+            registry_url=self.registry.registry_url,
+        )
+
+    def test_fetches_token_tags_manifest_and_blob_metadata(self) -> None:
+        requests = []
+
+        def fake_urlopen(request, timeout):
+            requests.append((request, timeout))
+            path = urlparse(request.full_url).path
+            if path == "/auth":
+                return FakeHttpResponse(b'{"token":"registry-token"}')
+            if path.endswith("/tags/list"):
+                return FakeHttpResponse(b'{"tags":["latest"]}')
+            if path.endswith("/manifests/latest"):
+                return FakeHttpResponse(
+                    b'{"mediaType":"application/vnd.docker.distribution.manifest.v2+json",'
+                    b'"config":{"digest":"sha256:config"},"layers":[{"size":128},{"size":256}]}'
+                )
+            if path.endswith("/blobs/sha256:config"):
+                return FakeHttpResponse(b'{"created":"2026-06-23T10:00:00Z"}')
+            raise AssertionError(f"unexpected request: {request.full_url}")
+
+        tags = AliyunAcrRegistryClient(urlopen_func=fake_urlopen).list_tag_metadata(
+            self.registry,
+            self.repository,
+        )
+
+        self.assertEqual(len(tags), 1)
+        self.assertEqual(tags[0].tag, "latest")
+        self.assertEqual(tags[0].size_bytes, 384)
+        self.assertEqual(tags[0].created_at, datetime(2026, 6, 23, 10, 0, tzinfo=timezone.utc))
+
+        token_request = requests[0][0]
+        token_query = parse_qs(urlparse(token_request.full_url).query)
+        self.assertEqual(token_query["service"], ["registry.aliyuncs.com:cn-beijing:26842"])
+        self.assertEqual(token_query["scope"], ["repository:personal_demos/api:pull"])
+        expected_basic = b64encode(b"acr-user:acr-password").decode("ascii")
+        self.assertEqual(token_request.get_header("Authorization"), f"Basic {expected_basic}")
+
+        manifest_request = requests[2][0]
+        self.assertEqual(manifest_request.get_header("Authorization"), "Bearer registry-token")
+        self.assertEqual(manifest_request.get_header("Accept"), ACCEPT_MANIFESTS)
+        self.assertTrue(all(timeout == 30 for _, timeout in requests))
+
+    def test_auth_config_overrides_realm_and_service(self) -> None:
+        requests = []
+        self.registry.auth_config = {
+            "realm": "https://auth.example.com/custom-token",
+            "service": "custom-registry-service",
+        }
+
+        def fake_urlopen(request, timeout):
+            requests.append(request)
+            if urlparse(request.full_url).path == "/custom-token":
+                return FakeHttpResponse(b'{"access_token":"registry-token"}')
+            return FakeHttpResponse(b'{"tags":[]}')
+
+        tags = AliyunAcrRegistryClient(urlopen_func=fake_urlopen).list_tag_metadata(
+            self.registry,
+            self.repository,
+        )
+
+        self.assertEqual(tags, [])
+        token_url = urlparse(requests[0].full_url)
+        self.assertEqual(f"{token_url.scheme}://{token_url.netloc}{token_url.path}", "https://auth.example.com/custom-token")
+        self.assertEqual(parse_qs(token_url.query)["service"], ["custom-registry-service"])
+
+    def test_rejects_token_response_without_token(self) -> None:
+        client = AliyunAcrRegistryClient(
+            urlopen_func=lambda request, timeout: FakeHttpResponse(b"{}"),
+        )
+
+        with self.assertRaisesRegex(ValueError, "token response did not include a token"):
+            client.list_tag_metadata(self.registry, self.repository)
+
+    def test_rejects_invalid_json_response(self) -> None:
+        client = AliyunAcrRegistryClient(
+            urlopen_func=lambda request, timeout: FakeHttpResponse(b"not-json"),
+        )
+
+        with self.assertRaisesRegex(ValueError, "invalid JSON response"):
+            client.list_tag_metadata(self.registry, self.repository)
+
+    def test_create_registry_client_supports_only_aliyun_acr(self) -> None:
+        self.assertIsInstance(create_registry_client(self.registry), AliyunAcrRegistryClient)
+
+        self.registry.registry_type = "unknown"
+        with self.assertRaisesRegex(ValueError, "unsupported registry type: unknown"):
+            create_registry_client(self.registry)
 
 
 class ImageRegistryDomainTests(unittest.TestCase):

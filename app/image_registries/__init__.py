@@ -1,3 +1,9 @@
+from .clients import (
+    AliyunAcrRegistryClient,
+    DockerManifestInspector,
+    RegistryClient,
+    create_registry_client,
+)
 from .domain import (
     ImageNamespace,
     ImageReference,
@@ -11,6 +17,8 @@ from .domain import (
 from .services import ImageRegistryService
 
 __all__ = [
+    "AliyunAcrRegistryClient",
+    "DockerManifestInspector",
     "ImageNamespace",
     "ImageReference",
     "ImageRegistry",
@@ -18,6 +26,8 @@ __all__ = [
     "ImageTag",
     "ImageTagMetadata",
     "ImageRegistryService",
+    "RegistryClient",
+    "create_registry_client",
     "parse_image_reference",
     "utcnow",
 ]
