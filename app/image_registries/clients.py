@@ -9,7 +9,12 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
-from .domain import ImageRegistry, ImageRepository, ImageTagMetadata
+from .domain import (
+    ImagePlatformMetadata,
+    ImageRegistry,
+    ImageRepository,
+    ImageTagMetadata,
+)
 
 
 ACCEPT_MANIFESTS = ", ".join(
@@ -58,16 +63,33 @@ class DockerManifestInspector:
 
     def inspect(self, tag: str) -> ImageTagMetadata:
         manifest = self._fetch_manifest(tag)
-        platform = "-"
+        if not self._is_index(manifest):
+            return ImageTagMetadata(
+                tag=tag,
+                platforms=[self._inspect_manifest(manifest, tag, "-")],
+            )
 
-        if self._is_index(manifest):
-            selected = self._select_manifest(manifest)
-            if selected is None:
-                raise RegistryResponseError("manifest index has no valid platform")
-            platform_data = selected["platform"]
-            platform = f"{platform_data['os']}/{platform_data['architecture']}"
-            manifest = self._fetch_manifest(selected["digest"])
+        candidates = self._valid_manifests(manifest)
+        if not candidates:
+            raise RegistryResponseError("manifest index has no valid platform")
+        return ImageTagMetadata(
+            tag=tag,
+            platforms=[
+                self._inspect_manifest(
+                    self._fetch_manifest(item["digest"]),
+                    tag,
+                    self._platform_name(item["platform"]),
+                )
+                for item in candidates
+            ],
+        )
 
+    def _inspect_manifest(
+        self,
+        manifest: dict,
+        tag: str,
+        platform: str,
+    ) -> ImagePlatformMetadata:
         config_digest = (manifest.get("config") or {}).get("digest") or ""
         size_bytes = sum(int(layer.get("size") or 0) for layer in manifest.get("layers") or [])
         created_at = None
@@ -83,12 +105,11 @@ class DockerManifestInspector:
                 if created_at.tzinfo is None:
                     created_at = created_at.replace(tzinfo=timezone.utc)
 
-        return ImageTagMetadata(
-            tag=tag,
+        return ImagePlatformMetadata(
             digest=config_digest,
+            platform=platform,
             size_bytes=size_bytes,
             created_at=created_at,
-            platform=platform,
         )
 
     @staticmethod
@@ -97,20 +118,21 @@ class DockerManifestInspector:
         return "manifest.list" in media_type or "image.index" in media_type
 
     @staticmethod
-    def _select_manifest(manifest: dict) -> dict | None:
-        candidates = [
+    def _valid_manifests(manifest: dict) -> list[dict]:
+        return [
             item
             for item in manifest.get("manifests") or []
             if (item.get("platform") or {}).get("os") not in (None, "unknown")
             and (item.get("platform") or {}).get("architecture") not in (None, "unknown")
             and item.get("digest")
         ]
-        for os_name, architecture in (("linux", "amd64"), ("linux", "arm64")):
-            for item in candidates:
-                platform = item["platform"]
-                if platform["os"] == os_name and platform["architecture"] == architecture:
-                    return item
-        return candidates[0] if candidates else None
+
+    @staticmethod
+    def _platform_name(platform: dict) -> str:
+        parts = [str(platform["os"]), str(platform["architecture"])]
+        if platform.get("variant"):
+            parts.append(str(platform["variant"]))
+        return "/".join(parts)
 
 
 class AliyunAcrRegistryClient:

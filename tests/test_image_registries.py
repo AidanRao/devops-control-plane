@@ -91,36 +91,69 @@ class DockerManifestInspectorTests(unittest.TestCase):
         metadata = inspector.inspect("latest")
 
         self.assertEqual(metadata.tag, "latest")
-        self.assertEqual(metadata.digest, "sha256:config")
-        self.assertEqual(metadata.size_bytes, 300)
-        self.assertEqual(metadata.created_at, datetime(2026, 6, 23, 10, 0, tzinfo=timezone.utc))
-        self.assertEqual(metadata.platform, "-")
+        self.assertEqual(len(metadata.platforms), 1)
+        self.assertEqual(metadata.platforms[0].digest, "sha256:config")
+        self.assertEqual(metadata.platforms[0].size_bytes, 300)
+        self.assertEqual(
+            metadata.platforms[0].created_at,
+            datetime(2026, 6, 23, 10, 0, tzinfo=timezone.utc),
+        )
+        self.assertEqual(metadata.platforms[0].platform, "-")
 
-    def test_prefers_linux_amd64_and_filters_unknown_platforms(self) -> None:
+    def test_extracts_every_valid_platform_with_variant(self) -> None:
         manifests = {
-            "latest": {
+            "v1.0.0": {
                 "mediaType": "application/vnd.docker.distribution.manifest.list.v2+json",
                 "manifests": [
-                    {"digest": "sha256:unknown", "platform": {"os": "unknown", "architecture": "unknown"}},
-                    {"digest": "sha256:arm", "platform": {"os": "linux", "architecture": "arm64"}},
                     {"digest": "sha256:amd", "platform": {"os": "linux", "architecture": "amd64"}},
+                    {"digest": "sha256:arm", "platform": {"os": "linux", "architecture": "arm64"}},
+                    {
+                        "digest": "sha256:armv7",
+                        "platform": {
+                            "os": "linux",
+                            "architecture": "arm",
+                            "variant": "v7",
+                        },
+                    },
+                    {"digest": "sha256:unknown", "platform": {"os": "unknown", "architecture": "unknown"}},
                 ],
             },
             "sha256:amd": {
                 "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
-                "config": {"digest": "sha256:config"},
-                "layers": [{"size": 4096}],
+                "config": {"digest": "sha256:config-amd"},
+                "layers": [{"size": 100}],
             },
+            "sha256:arm": {
+                "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
+                "config": {"digest": "sha256:config-arm"},
+                "layers": [{"size": 80}],
+            },
+            "sha256:armv7": {
+                "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
+                "config": {"digest": "sha256:config-armv7"},
+                "layers": [{"size": 70}],
+            },
+        }
+        configs = {
+            "sha256:config-amd": {"created": "2026-06-23T10:00:00Z"},
+            "sha256:config-arm": {"created": "2026-06-23T10:01:00Z"},
+            "sha256:config-armv7": {"created": "2026-06-23T10:02:00Z"},
         }
         inspector = DockerManifestInspector(
             fetch_manifest=lambda ref: manifests[ref],
-            fetch_blob=lambda digest: {"created": "2026-06-23T10:00:00Z"},
+            fetch_blob=lambda digest: configs[digest],
         )
 
-        metadata = inspector.inspect("latest")
+        metadata = inspector.inspect("v1.0.0")
 
-        self.assertEqual(metadata.platform, "linux/amd64")
-        self.assertEqual(metadata.size_bytes, 4096)
+        self.assertEqual(
+            [(item.platform, item.size_bytes) for item in metadata.platforms],
+            [
+                ("linux/amd64", 100),
+                ("linux/arm64", 80),
+                ("linux/arm/v7", 70),
+            ],
+        )
 
     def test_rejects_manifest_index_without_valid_platform(self) -> None:
         inspector = DockerManifestInspector(
@@ -162,7 +195,7 @@ class DockerManifestInspectorTests(unittest.TestCase):
         metadata = inspector.inspect("latest")
 
         self.assertEqual(
-            metadata.created_at,
+            metadata.platforms[0].created_at,
             datetime(2026, 6, 23, 10, 0, tzinfo=timezone.utc),
         )
 
@@ -226,8 +259,11 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
 
         self.assertEqual(len(tags), 1)
         self.assertEqual(tags[0].tag, "latest")
-        self.assertEqual(tags[0].size_bytes, 384)
-        self.assertEqual(tags[0].created_at, datetime(2026, 6, 23, 10, 0, tzinfo=timezone.utc))
+        self.assertEqual(tags[0].platforms[0].size_bytes, 384)
+        self.assertEqual(
+            tags[0].platforms[0].created_at,
+            datetime(2026, 6, 23, 10, 0, tzinfo=timezone.utc),
+        )
 
         token_request = requests[0][0]
         token_query = parse_qs(urlparse(token_request.full_url).query)
