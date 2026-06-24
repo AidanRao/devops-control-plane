@@ -14,6 +14,7 @@ from app.image_registries.clients import (
     AliyunAcrRegistryClient,
     DockerManifestInspector,
     RegistryAuthenticationError,
+    RegistryClientError,
     RegistryConnectionError,
     RegistryResponseError,
     create_registry_client,
@@ -26,6 +27,11 @@ from app.image_registries.domain import (
 )
 from app.image_registries.repositories import PostgresImageRegistryRepository
 from app.image_registries.services import ImageRegistryService
+
+
+class RegistryClientErrorTests(unittest.TestCase):
+    def test_registry_client_failures_are_not_validation_errors(self) -> None:
+        self.assertFalse(issubclass(RegistryClientError, ValueError))
 
 
 class DockerManifestInspectorTests(unittest.TestCase):

@@ -23,7 +23,7 @@ ACCEPT_MANIFESTS = ", ".join(
 DEFAULT_ALIYUN_REALM = "https://dockerauth.cn-hangzhou.aliyuncs.com/auth"
 
 
-class RegistryClientError(ValueError):
+class RegistryClientError(Exception):
     pass
 
 
