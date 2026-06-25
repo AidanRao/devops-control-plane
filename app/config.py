@@ -14,6 +14,9 @@ class Settings:
     PORT: int = int(os.getenv("PORT", "8000"))
     STATIC_GATEWAY_TOKEN: str = os.getenv("STATIC_GATEWAY_TOKEN", "change_me")
     TICK_INTERVAL_MS: int = int(os.getenv("TICK_INTERVAL_MS", "15000"))
+    IMAGE_REGISTRY_SYNC_INTERVAL_SECONDS: int = int(
+        os.getenv("IMAGE_REGISTRY_SYNC_INTERVAL_SECONDS", "600")
+    )
 
     # 设备令牌有效期（分钟），用于内存中的 deviceToken 过期控制。
     DEVICE_TOKEN_TTL_MINUTES: int = int(os.getenv("DEVICE_TOKEN_TTL_MINUTES", "1440"))

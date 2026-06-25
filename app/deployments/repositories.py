@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import List, Optional, Protocol
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from ..db.schema import (
     deployment_steps,
@@ -87,7 +87,16 @@ class ImageBuildRepository(Protocol):
         self,
         project_id: Optional[str] = None,
         service_id: Optional[str] = None,
+        offset: int = 0,
+        limit: Optional[int] = None,
     ) -> List[ImageBuild]:
+        ...
+
+    def count_builds(
+        self,
+        project_id: Optional[str] = None,
+        service_id: Optional[str] = None,
+    ) -> int:
         ...
 
     def get_build(self, build_id: str) -> Optional[ImageBuild]:
@@ -406,15 +415,34 @@ class PostgresImageBuildRepository:
         self,
         project_id: Optional[str] = None,
         service_id: Optional[str] = None,
+        offset: int = 0,
+        limit: Optional[int] = None,
     ) -> List[ImageBuild]:
         stmt = select(image_builds).order_by(image_builds.c.created_at.desc())
         if project_id is not None:
             stmt = stmt.where(image_builds.c.project_id == project_id)
         if service_id is not None:
             stmt = stmt.where(image_builds.c.service_id == service_id)
+        if offset:
+            stmt = stmt.offset(offset)
+        if limit is not None:
+            stmt = stmt.limit(limit)
         with self.session_factory() as session:
             rows = session.execute(stmt).mappings().all()
             return [self._build_with_steps(session, row) for row in rows]
+
+    def count_builds(
+        self,
+        project_id: Optional[str] = None,
+        service_id: Optional[str] = None,
+    ) -> int:
+        stmt = select(func.count()).select_from(image_builds)
+        if project_id is not None:
+            stmt = stmt.where(image_builds.c.project_id == project_id)
+        if service_id is not None:
+            stmt = stmt.where(image_builds.c.service_id == service_id)
+        with self.session_factory() as session:
+            return int(session.execute(stmt).scalar_one())
 
     def get_build(self, build_id: str) -> Optional[ImageBuild]:
         with self.session_factory() as session:

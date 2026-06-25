@@ -4,6 +4,14 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 
+class HealthyRegistryClient:
+    def check_namespace(self, registry, namespace) -> None:
+        return None
+
+    def check_repository(self, registry, namespace, repository) -> None:
+        return None
+
+
 class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         from sqlalchemy import create_engine
@@ -125,14 +133,15 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         deployment_repo = PostgresDeploymentRepository(self.session_factory)
         image_registry_service = ImageRegistryService(
             PostgresImageRegistryRepository(self.session_factory),
-            client_factory=lambda registry: None,
+            client_factory=lambda registry: HealthyRegistryClient(),
         )
         registry = image_registry_service.create_registry(
             "Example",
             "generic",
             "registry.example.com",
         )
-        image_repository = image_registry_service.create_repository(registry.id, "billing", "api")
+        namespace = image_registry_service.create_namespace(registry.id, "billing")
+        image_repository = image_registry_service.create_repository(namespace.id, "api")
         project_service = ProjectService(project_repo)
         service_service = ServiceService(
             service_repo,
@@ -195,14 +204,15 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         build_repo = PostgresImageBuildRepository(self.session_factory)
         image_registry_service = ImageRegistryService(
             PostgresImageRegistryRepository(self.session_factory),
-            client_factory=lambda registry: None,
+            client_factory=lambda registry: HealthyRegistryClient(),
         )
         registry = image_registry_service.create_registry(
             "Example",
             "generic",
             "registry.example.com",
         )
-        image_repository = image_registry_service.create_repository(registry.id, "billing", "api")
+        namespace = image_registry_service.create_namespace(registry.id, "billing")
+        image_repository = image_registry_service.create_repository(namespace.id, "api")
         project_service = ProjectService(project_repo)
         service_service = ServiceService(
             service_repo,
@@ -281,14 +291,15 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         build_repo = PostgresImageBuildRepository(session_factory)
         image_registry_service = ImageRegistryService(
             PostgresImageRegistryRepository(session_factory),
-            client_factory=lambda registry: None,
+            client_factory=lambda registry: HealthyRegistryClient(),
         )
         registry = image_registry_service.create_registry(
             "Example",
             "generic",
             "registry.example.com",
         )
-        image_repository = image_registry_service.create_repository(registry.id, "billing", "api")
+        namespace = image_registry_service.create_namespace(registry.id, "billing")
+        image_repository = image_registry_service.create_repository(namespace.id, "api")
         project_service = ProjectService(project_repo)
         service_service = ServiceService(
             service_repo,

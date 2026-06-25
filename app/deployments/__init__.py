@@ -6,6 +6,7 @@ from .wiring import (
     deployment_service,
     image_build_service,
     image_registry_service,
+    image_registry_sync_scheduler,
     project_service,
     service_service,
 )
@@ -23,6 +24,7 @@ __all__ = [
     "deployment_service",
     "image_build_service",
     "image_registry_service",
+    "image_registry_sync_scheduler",
     "project_service",
     "service_service",
 ]

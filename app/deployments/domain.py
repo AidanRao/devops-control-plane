@@ -110,6 +110,14 @@ class ImageBuild:
 
 
 @dataclass
+class ImageBuildPage:
+    items: List[ImageBuild]
+    total: int
+    page: int
+    page_size: int
+
+
+@dataclass
 class CommandExecutionResult:
     exit_code: int
     stdout: str = ""

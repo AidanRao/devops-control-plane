@@ -22,6 +22,7 @@ from app.image_registries.clients import (
     create_registry_client,
 )
 from app.image_registries.domain import (
+    ImageNamespace,
     ImagePlatformMetadata,
     ImageRegistry,
     ImageRepository,
@@ -41,12 +42,12 @@ class RegistryClientErrorTests(unittest.TestCase):
 
 
 class ImageRegistryApiTests(unittest.TestCase):
-    def test_registry_and_repository_api_hide_password(self) -> None:
+    def test_catalog_and_repository_detail_hide_namespace_password(self) -> None:
         engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
         metadata.create_all(engine)
         service = ImageRegistryService(
             PostgresImageRegistryRepository(sessionmaker(bind=engine, future=True)),
-            client_factory=lambda registry: object(),
+            client_factory=lambda registry: FakeRegistryClient([]),
         )
         with patch.object(routes, "image_registry_service", service):
             registry = asyncio.run(
@@ -55,27 +56,52 @@ class ImageRegistryApiTests(unittest.TestCase):
                         name="Aliyun API Test",
                         registry_type="aliyun_acr",
                         registry_url="api-test.registry.example.com",
+                        auth_config={},
+                    )
+                )
+            )
+            namespace = asyncio.run(
+                routes.create_image_namespace_endpoint(
+                    routes.ImageNamespacePayload(
+                        registry_id=registry.id,
+                        name="personal_demos",
                         username="user",
                         password="secret",
-                        auth_config={},
                     )
                 )
             )
             repository = asyncio.run(
                 routes.create_image_repository_endpoint(
                     routes.ImageRepositoryPayload(
-                        registry_id=registry.id,
-                        namespace="personal_demos",
+                        namespace_id=namespace.id,
                         name="api",
                     )
                 )
             )
+            catalog = asyncio.run(routes.get_image_registry_catalog_endpoint())
+            detail = asyncio.run(routes.get_image_repository_endpoint(repository.id))
 
-        self.assertTrue(registry.has_password)
-        self.assertNotIn("secret", str(registry))
+        self.assertTrue(catalog.items[0].namespaces[0].has_password)
+        self.assertTrue(catalog.items[0].namespaces[0].is_healthy)
+        self.assertTrue(
+            catalog.items[0].namespaces[0].repositories[0].is_healthy
+        )
+        self.assertNotIn("secret", str(catalog))
         self.assertEqual(
-            repository.full_name,
+            detail.repository.full_name,
             "api-test.registry.example.com/personal_demos/api",
+        )
+
+    def test_registry_delete_route_is_not_registered(self) -> None:
+        registered = {
+            (route.path, method)
+            for route in routes.router.routes
+            for method in route.methods
+            if "image-registries" in route.path
+        }
+        self.assertNotIn(
+            ("/image-registries/{registry_id}", "DELETE"),
+            registered,
         )
 
     def test_image_tag_view_keeps_platform_specific_metadata(self) -> None:
@@ -249,6 +275,11 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
             name="Aliyun",
             registry_type="aliyun_acr",
             registry_url="crpi-example.cn-beijing.personal.cr.aliyuncs.com",
+        )
+        self.namespace = ImageNamespace(
+            id="namespace-1",
+            registry_id=self.registry.id,
+            name="personal_demos",
             username="acr-user",
             password="acr-password",
         )
@@ -282,6 +313,7 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
 
         tags = AliyunAcrRegistryClient(urlopen_func=fake_urlopen).list_tag_metadata(
             self.registry,
+            self.namespace,
             self.repository,
         )
 
@@ -305,6 +337,46 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
         self.assertEqual(manifest_request.get_header("Accept"), ACCEPT_MANIFESTS)
         self.assertTrue(all(timeout == 30 for _, timeout in requests))
 
+    def test_checks_namespace_credentials_without_repository(self) -> None:
+        requests = []
+
+        def fake_urlopen(request, timeout):
+            requests.append(request)
+            return FakeHttpResponse(b'{"token":"registry-token"}')
+
+        AliyunAcrRegistryClient(urlopen_func=fake_urlopen).check_namespace(
+            self.registry,
+            self.namespace,
+        )
+
+        self.assertEqual(len(requests), 1)
+        token_query = parse_qs(urlparse(requests[0].full_url).query)
+        self.assertEqual(
+            token_query["scope"],
+            ["repository:personal_demos/*:pull"],
+        )
+
+    def test_checks_empty_repository_as_existing(self) -> None:
+        responses = [
+            b'{"token":"registry-token"}',
+            b'{"name":"personal_demos/api","tags":[]}',
+        ]
+        request_count = 0
+
+        def fake_urlopen(request, timeout):
+            nonlocal request_count
+            response = FakeHttpResponse(responses[request_count])
+            request_count += 1
+            return response
+
+        AliyunAcrRegistryClient(urlopen_func=fake_urlopen).check_repository(
+            self.registry,
+            self.namespace,
+            self.repository,
+        )
+
+        self.assertEqual(request_count, 2)
+
     def test_auth_config_overrides_realm_and_service(self) -> None:
         requests = []
         self.registry.auth_config = {
@@ -320,6 +392,7 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
 
         tags = AliyunAcrRegistryClient(urlopen_func=fake_urlopen).list_tag_metadata(
             self.registry,
+            self.namespace,
             self.repository,
         )
 
@@ -365,6 +438,7 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
 
         AliyunAcrRegistryClient(urlopen_func=fake_urlopen).list_tag_metadata(
             self.registry,
+            self.namespace,
             self.repository,
         )
 
@@ -395,6 +469,7 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
 
         AliyunAcrRegistryClient(urlopen_func=fake_urlopen).list_tag_metadata(
             self.registry,
+            self.namespace,
             self.repository,
         )
 
@@ -433,6 +508,7 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
 
         AliyunAcrRegistryClient(urlopen_func=fake_urlopen).list_tag_metadata(
             self.registry,
+            self.namespace,
             self.repository,
         )
 
@@ -447,7 +523,7 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(RegistryResponseError, "token response did not include a token"):
-            client.list_tag_metadata(self.registry, self.repository)
+            client.list_tag_metadata(self.registry, self.namespace, self.repository)
 
     def test_rejects_non_list_tags_as_response_error(self) -> None:
         responses = [
@@ -465,7 +541,7 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
         client = AliyunAcrRegistryClient(urlopen_func=fake_urlopen)
 
         with self.assertRaisesRegex(RegistryResponseError, "must contain a list"):
-            client.list_tag_metadata(self.registry, self.repository)
+            client.list_tag_metadata(self.registry, self.namespace, self.repository)
 
     def test_rejects_invalid_json_response(self) -> None:
         client = AliyunAcrRegistryClient(
@@ -473,7 +549,7 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(RegistryResponseError, "invalid JSON response"):
-            client.list_tag_metadata(self.registry, self.repository)
+            client.list_tag_metadata(self.registry, self.namespace, self.repository)
 
     def test_maps_unauthorized_http_responses_to_authentication_error(self) -> None:
         for status in (401, 403):
@@ -484,7 +560,7 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
                 client = AliyunAcrRegistryClient(urlopen_func=reject)
 
                 with self.assertRaisesRegex(RegistryAuthenticationError, f"HTTP {status}"):
-                    client.list_tag_metadata(self.registry, self.repository)
+                    client.list_tag_metadata(self.registry, self.namespace, self.repository)
 
     def test_maps_url_errors_to_connection_error(self) -> None:
         def reject(request, timeout):
@@ -493,7 +569,7 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
         client = AliyunAcrRegistryClient(urlopen_func=reject)
 
         with self.assertRaisesRegex(RegistryConnectionError, "registry connection failed"):
-            client.list_tag_metadata(self.registry, self.repository)
+            client.list_tag_metadata(self.registry, self.namespace, self.repository)
 
     def test_maps_timeouts_to_connection_error(self) -> None:
         def reject(request, timeout):
@@ -502,7 +578,7 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
         client = AliyunAcrRegistryClient(urlopen_func=reject)
 
         with self.assertRaisesRegex(RegistryConnectionError, "registry connection failed"):
-            client.list_tag_metadata(self.registry, self.repository)
+            client.list_tag_metadata(self.registry, self.namespace, self.repository)
 
     def test_maps_other_http_errors_to_response_error(self) -> None:
         def reject(request, timeout):
@@ -511,7 +587,7 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
         client = AliyunAcrRegistryClient(urlopen_func=reject)
 
         with self.assertRaisesRegex(RegistryResponseError, "HTTP 500"):
-            client.list_tag_metadata(self.registry, self.repository)
+            client.list_tag_metadata(self.registry, self.namespace, self.repository)
 
     def test_error_messages_omit_query_and_fragment(self) -> None:
         self.registry.auth_config["realm"] = (
@@ -524,7 +600,7 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
         client = AliyunAcrRegistryClient(urlopen_func=reject)
 
         with self.assertRaises(RegistryResponseError) as context:
-            client.list_tag_metadata(self.registry, self.repository)
+            client.list_tag_metadata(self.registry, self.namespace, self.repository)
 
         message = str(context.exception)
         self.assertIn("https://auth.example.com/token", message)
@@ -582,8 +658,6 @@ class ImageRegistryDomainTests(unittest.TestCase):
             name="Aliyun Personal",
             registry_type="aliyun_acr",
             registry_url="crpi.example.com",
-            username="user",
-            password="secret",
         )
         repository = ImageRepository(
             id="repo-1",
@@ -609,25 +683,101 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
         self.session_factory = sessionmaker(bind=self.engine, future=True)
         self.repository = PostgresImageRegistryRepository(self.session_factory)
 
-    def test_saves_repository_and_reuses_namespace(self) -> None:
+    def save_namespace(
+        self,
+        registry: ImageRegistry,
+        name: str = "personal_demos",
+    ) -> ImageNamespace:
+        return self.repository.save_namespace(
+            ImageNamespace(
+                id=f"{registry.id}-{name}",
+                registry_id=registry.id,
+                name=name,
+            )
+        )
+
+    def test_persists_namespace_credentials_and_repository_uses_namespace(self) -> None:
         registry = self.repository.save_registry(
             ImageRegistry(
                 id="registry-1",
                 name="Aliyun",
                 registry_type="aliyun_acr",
                 registry_url="crpi.example.com",
+            )
+        )
+        namespace = self.repository.save_namespace(
+            ImageNamespace(
+                id="namespace-1",
+                registry_id=registry.id,
+                name="personal_demos",
                 username="user",
                 password="secret",
+                is_healthy=True,
+                last_checked_at=datetime(2026, 6, 24, 10, 0, tzinfo=timezone.utc),
             )
         )
 
-        first = self.repository.save_repository(registry.id, "personal_demos", "api")
-        second = self.repository.save_repository(registry.id, "personal_demos", "worker")
-        namespaces = self.repository.list_namespaces(registry.id)
+        image_repository = self.repository.save_repository(namespace.id, "api")
+        reloaded_namespace = self.repository.get_namespace(namespace.id)
 
-        self.assertEqual(first.full_name, "crpi.example.com/personal_demos/api")
-        self.assertEqual(second.namespace_id, first.namespace_id)
-        self.assertEqual([item.name for item in namespaces], ["personal_demos"])
+        self.assertEqual(reloaded_namespace.username, "user")
+        self.assertEqual(reloaded_namespace.password, "secret")
+        self.assertTrue(reloaded_namespace.is_healthy)
+        self.assertEqual(
+            reloaded_namespace.last_checked_at,
+            datetime(2026, 6, 24, 10, 0, tzinfo=timezone.utc),
+        )
+        self.assertEqual(image_repository.namespace_id, namespace.id)
+        self.assertEqual(image_repository.registry_id, registry.id)
+        self.assertEqual(
+            image_repository.full_name,
+            "crpi.example.com/personal_demos/api",
+        )
+
+    def test_updates_namespace_and_repository_health(self) -> None:
+        registry = self.repository.save_registry(
+            ImageRegistry(
+                id="registry-health",
+                name="Aliyun",
+                registry_type="aliyun_acr",
+                registry_url="health.example.com",
+            )
+        )
+        checked_at = datetime(2026, 6, 24, 10, 0, tzinfo=timezone.utc)
+        namespace = self.repository.save_namespace(
+            ImageNamespace(
+                id="namespace-health",
+                registry_id=registry.id,
+                name="billing",
+                is_healthy=True,
+                last_checked_at=checked_at,
+            )
+        )
+        image_repository = self.repository.save_repository(
+            namespace.id,
+            "api",
+            is_healthy=True,
+            last_checked_at=checked_at,
+        )
+        failed_at = datetime(2026, 6, 24, 10, 10, tzinfo=timezone.utc)
+
+        self.repository.update_namespace_health(namespace.id, False, failed_at)
+        self.repository.update_repository_health(image_repository.id, False, failed_at)
+
+        self.assertFalse(self.repository.get_namespace(namespace.id).is_healthy)
+        self.assertEqual(
+            self.repository.get_namespace(namespace.id).last_checked_at,
+            failed_at,
+        )
+        self.assertFalse(self.repository.get_repository(image_repository.id).is_healthy)
+        self.assertEqual(
+            self.repository.get_repository(image_repository.id).last_checked_at,
+            failed_at,
+        )
+
+    def test_repository_requires_existing_namespace(self) -> None:
+        with self.assertRaisesRegex(KeyError, "image namespace not found"):
+            self.repository.save_repository("missing", "api")
 
     def test_replaces_and_reloads_tag_platform_metadata(self) -> None:
         registry = self.repository.save_registry(
@@ -638,9 +788,9 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
                 registry_url="crpi.platforms.example.com",
             )
         )
+        namespace = self.save_namespace(registry)
         image_repository = self.repository.save_repository(
-            registry.id,
-            "personal_demos",
+            namespace.id,
             "api",
         )
         platforms = [
@@ -675,7 +825,8 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
                 registry_url="crpi.example.com",
             )
         )
-        image_repository = self.repository.save_repository(registry.id, "personal_demos", "api")
+        namespace = self.save_namespace(registry)
+        image_repository = self.repository.save_repository(namespace.id, "api")
 
         self.repository.replace_tags(
             image_repository.id,
@@ -720,7 +871,8 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
                 created_at=original_created_at,
             )
         )
-        image_repository = self.repository.save_repository(registry.id, "personal_demos", "api")
+        namespace = self.save_namespace(registry)
+        image_repository = self.repository.save_repository(namespace.id, "api")
         self.repository.replace_tags(
             image_repository.id,
             [
@@ -763,7 +915,8 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
                 registry_url="crpi.example.com",
             )
         )
-        image_repository = self.repository.save_repository(registry.id, "personal_demos", "api")
+        namespace = self.save_namespace(registry)
+        image_repository = self.repository.save_repository(namespace.id, "api")
         self.repository.replace_tags(
             image_repository.id,
             [
@@ -782,8 +935,7 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
         original_created_at = synced_repository.created_at
 
         self.repository.save_repository(
-            registry.id,
-            "personal_demos",
+            namespace.id,
             "api-renamed",
             repository_id=image_repository.id,
         )
@@ -808,7 +960,8 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
                 registry_url="crpi.example.com",
             )
         )
-        image_repository = self.repository.save_repository(registry.id, "personal_demos", "api")
+        namespace = self.save_namespace(registry)
+        image_repository = self.repository.save_repository(namespace.id, "api")
 
         with self.assertRaises(IntegrityError):
             self.repository.replace_tags(
@@ -820,13 +973,37 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
 class FakeRegistryClient:
     def __init__(self, tags: list[ImageTagMetadata]) -> None:
         self.tags = tags
+        self.checked_namespaces: list[ImageNamespace] = []
+        self.checked_repositories: list[ImageRepository] = []
 
-    def list_tag_metadata(self, registry: ImageRegistry, repository):
+    def check_namespace(self, registry: ImageRegistry, namespace: ImageNamespace) -> None:
+        self.checked_namespaces.append(namespace)
+
+    def check_repository(
+        self,
+        registry: ImageRegistry,
+        namespace: ImageNamespace,
+        repository: ImageRepository,
+    ) -> None:
+        self.checked_repositories.append(repository)
+
+    def list_tag_metadata(self, registry: ImageRegistry, namespace: ImageNamespace, repository):
         return self.tags
 
 
 class FailingRegistryClient:
-    def list_tag_metadata(self, registry: ImageRegistry, repository):
+    def check_namespace(self, registry: ImageRegistry, namespace: ImageNamespace) -> None:
+        raise RegistryAuthenticationError("invalid namespace credentials")
+
+    def check_repository(
+        self,
+        registry: ImageRegistry,
+        namespace: ImageNamespace,
+        repository: ImageRepository,
+    ) -> None:
+        raise RegistryResponseError("repository not found")
+
+    def list_tag_metadata(self, registry: ImageRegistry, namespace: ImageNamespace, repository):
         raise RegistryResponseError("child failed")
 
 
@@ -854,22 +1031,99 @@ class ImageRegistryServiceTests(unittest.TestCase):
             ),
         )
 
+    def test_namespace_update_preserves_password_when_password_is_empty(self) -> None:
+        registry = self.service.create_registry("Aliyun", "aliyun_acr", "crpi.example.com")
+        namespace = self.service.create_namespace(
+            registry.id,
+            "billing",
+            "user",
+            "secret",
+        )
+
+        updated = self.service.update_namespace(
+            namespace.id,
+            registry.id,
+            "billing-renamed",
+            "new-user",
+            "",
+        )
+
+        self.assertEqual(updated.username, "new-user")
+        self.assertEqual(updated.password, "secret")
+
+    def test_failed_namespace_check_does_not_create_or_update_namespace(self) -> None:
+        registry = self.service.create_registry("Aliyun", "aliyun_acr", "crpi.example.com")
+        self.service.client_factory = lambda registry: FailingRegistryClient()
+
+        with self.assertRaisesRegex(
+            RegistryAuthenticationError,
+            "invalid namespace credentials",
+        ):
+            self.service.create_namespace(registry.id, "billing", "bad", "bad")
+
+        self.assertEqual(self.service.list_namespaces(registry.id), [])
+
+        self.service.client_factory = lambda registry: FakeRegistryClient([])
+        namespace = self.service.create_namespace(
+            registry.id,
+            "billing",
+            "good",
+            "secret",
+        )
+        self.service.client_factory = lambda registry: FailingRegistryClient()
+
+        with self.assertRaises(RegistryAuthenticationError):
+            self.service.update_namespace(
+                namespace.id,
+                registry.id,
+                "billing-renamed",
+                "bad",
+                "bad",
+            )
+
+        unchanged = self.service.get_namespace(namespace.id)
+        self.assertEqual(unchanged.name, "billing")
+        self.assertEqual(unchanged.username, "good")
+
+    def test_failed_repository_check_does_not_create_or_update_repository(self) -> None:
+        registry = self.service.create_registry("Aliyun", "aliyun_acr", "crpi.example.com")
+        namespace = self.service.create_namespace(registry.id, "billing", "good", "secret")
+        self.service.client_factory = lambda registry: FailingRegistryClient()
+
+        with self.assertRaisesRegex(RegistryResponseError, "repository not found"):
+            self.service.create_repository(namespace.id, "missing")
+
+        self.assertEqual(self.service.list_repositories(), [])
+
+    def test_non_empty_namespace_cannot_be_deleted(self) -> None:
+        registry = self.service.create_registry("Aliyun", "aliyun_acr", "crpi.example.com")
+        namespace = self.service.create_namespace(registry.id, "billing", "user", "secret")
+        self.service.create_repository(namespace.id, "api")
+
+        with self.assertRaisesRegex(ValueError, "image namespace contains repositories"):
+            self.service.delete_namespace(namespace.id)
+
     def test_creates_registry_and_repository_then_resolves_image(self) -> None:
         registry = self.service.create_registry(
             name="Aliyun",
             registry_type="aliyun_acr",
             registry_url="crpi.example.com",
-            username="user",
-            password="secret",
         )
-        image_repository = self.service.create_repository(registry.id, "personal_demos", "api")
+        namespace = self.service.create_namespace(
+            registry.id,
+            "personal_demos",
+            "user",
+            "secret",
+        )
+        image_repository = self.service.create_repository(namespace.id, "api")
 
         self.assertEqual(self.service.resolve_repository_full_name(image_repository.id), "crpi.example.com/personal_demos/api")
         self.assertEqual(self.service.find_repository_for_image("crpi.example.com/personal_demos/api:latest").id, image_repository.id)
 
     def test_sync_tags_uses_registry_client_and_persists_metadata(self) -> None:
         registry = self.service.create_registry("Aliyun", "aliyun_acr", "crpi.example.com")
-        image_repository = self.service.create_repository(registry.id, "personal_demos", "api")
+        namespace = self.service.create_namespace(registry.id, "personal_demos")
+        image_repository = self.service.create_repository(namespace.id, "api")
 
         tags = self.service.sync_tags(image_repository.id)
 
@@ -886,9 +1140,9 @@ class ImageRegistryServiceTests(unittest.TestCase):
             "aliyun_acr",
             "crpi.example.com",
         )
+        namespace = self.service.create_namespace(registry.id, "personal_demos")
         image_repository = self.service.create_repository(
-            registry.id,
-            "personal_demos",
+            namespace.id,
             "api",
         )
         self.repository.replace_tags(
@@ -914,15 +1168,35 @@ class ImageRegistryServiceTests(unittest.TestCase):
             self.service.list_tags(image_repository.id)[0].platforms[0].size_bytes,
             10,
         )
+        self.assertFalse(self.service.get_repository(image_repository.id).is_healthy)
+        self.assertTrue(self.service.get_namespace(namespace.id).is_healthy)
+
+    def test_authentication_failure_marks_namespace_and_repository_unhealthy(self) -> None:
+        registry = self.service.create_registry("Aliyun", "aliyun_acr", "crpi.example.com")
+        namespace = self.service.create_namespace(registry.id, "billing", "user", "secret")
+        image_repository = self.service.create_repository(namespace.id, "api")
+
+        class AuthenticationFailingClient(FakeRegistryClient):
+            def list_tag_metadata(self, registry, namespace, repository):
+                raise RegistryAuthenticationError("invalid namespace credentials")
+
+        self.service.client_factory = lambda registry: AuthenticationFailingClient([])
+
+        with self.assertRaises(RegistryAuthenticationError):
+            self.service.sync_tags(image_repository.id)
+
+        self.assertFalse(self.service.get_namespace(namespace.id).is_healthy)
+        self.assertFalse(self.service.get_repository(image_repository.id).is_healthy)
 
     def test_update_repository_changes_namespace_and_name_without_changing_id(self) -> None:
         registry = self.service.create_registry("Aliyun", "aliyun_acr", "crpi.example.com")
-        image_repository = self.service.create_repository(registry.id, "personal_demos", "api")
+        first_namespace = self.service.create_namespace(registry.id, "personal_demos")
+        second_namespace = self.service.create_namespace(registry.id, "personal_tools")
+        image_repository = self.service.create_repository(first_namespace.id, "api")
 
         updated = self.service.update_repository(
             image_repository.id,
-            registry.id,
-            "personal_tools",
+            second_namespace.id,
             "worker",
         )
 
@@ -933,9 +1207,10 @@ class ImageRegistryServiceTests(unittest.TestCase):
 
     def test_update_repository_requires_existing_repository(self) -> None:
         registry = self.service.create_registry("Aliyun", "aliyun_acr", "crpi.example.com")
+        namespace = self.service.create_namespace(registry.id, "personal_demos")
 
         with self.assertRaisesRegex(KeyError, "image repository not found"):
-            self.service.update_repository("missing", registry.id, "personal_demos", "api")
+            self.service.update_repository("missing", namespace.id, "api")
 
     def test_registry_url_normalization_accepts_uppercase_scheme(self) -> None:
         registry = self.service.create_registry("Aliyun", "aliyun_acr", "HTTPS://crpi.example.com/")
@@ -952,13 +1227,12 @@ class ImageRegistryServiceTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "registry url must be a host without path"):
                     self.service.create_registry("Aliyun", "aliyun_acr", registry_url)
 
-    def test_update_registry_preserves_password_when_empty_password_is_passed(self) -> None:
+    def test_update_registry_changes_provider_configuration(self) -> None:
         registry = self.service.create_registry(
             "Aliyun",
             "aliyun_acr",
             "crpi.example.com",
-            username="user",
-            password="secret",
+            auth_config={"realm": "https://old.example.com/token"},
         )
 
         updated = self.service.update_registry(
@@ -966,9 +1240,49 @@ class ImageRegistryServiceTests(unittest.TestCase):
             "Aliyun Updated",
             "aliyun_acr",
             "crpi.example.com",
-            username="updated-user",
-            password="",
+            auth_config={"realm": "https://new.example.com/token"},
         )
 
-        self.assertEqual(updated.password, "secret")
-        self.assertEqual(self.service.get_registry(registry.id).password, "secret")
+        self.assertEqual(
+            updated.auth_config,
+            {"realm": "https://new.example.com/token"},
+        )
+
+
+class ImageRegistrySyncSchedulerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_runs_immediately_isolates_failures_and_starts_once(self) -> None:
+        from app.image_registries.scheduler import ImageRegistrySyncScheduler
+
+        class Repository:
+            def __init__(self, repository_id: str) -> None:
+                self.id = repository_id
+
+        class Service:
+            def __init__(self) -> None:
+                self.synced: list[str] = []
+
+            def list_repositories(self):
+                return [Repository("good"), Repository("bad"), Repository("later")]
+
+            def sync_tags(self, repository_id: str):
+                self.synced.append(repository_id)
+                if repository_id == "bad":
+                    raise RegistryResponseError("failed")
+
+        service = Service()
+        scheduler = ImageRegistrySyncScheduler(
+            service,
+            interval_seconds=3600,
+            max_concurrency=2,
+        )
+
+        scheduler.start()
+        first_task = scheduler._task
+        scheduler.start()
+        await asyncio.sleep(0.05)
+
+        self.assertIs(scheduler._task, first_task)
+        self.assertCountEqual(service.synced, ["good", "bad", "later"])
+
+        await scheduler.stop()
+        self.assertIsNone(scheduler._task)

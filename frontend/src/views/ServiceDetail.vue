@@ -47,6 +47,7 @@ import {
 const props = defineProps<{ projectId: string; serviceId: string }>()
 const router = useRouter()
 const route = useRoute()
+const IMAGE_BUILD_PAGE_SIZE = 10
 
 const validTabs = ['overview', 'deploy', 'logs', 'builds', 'monitor', 'config']
 const activeTab = computed({
@@ -60,6 +61,8 @@ const project = ref<Project | null>(null)
 const service = ref<DockerService | null>(null)
 const deployments = ref<Deployment[]>([])
 const imageBuilds = ref<ImageBuild[]>([])
+const imageBuildPage = ref(1)
+const imageBuildTotal = ref(0)
 const imageBuildBranches = ref<string[]>([])
 const agents = ref<AgentInfo[]>([])
 const loading = ref(false)
@@ -171,13 +174,15 @@ async function load() {
       fetchProject(props.projectId),
       fetchService(props.projectId, props.serviceId),
       fetchDeployments(props.projectId, props.serviceId),
-      fetchImageBuilds(props.projectId, props.serviceId),
+      fetchImageBuilds(props.projectId, props.serviceId, imageBuildPage.value, IMAGE_BUILD_PAGE_SIZE),
       fetchAgents(),
     ])
     project.value = projectData
     service.value = serviceData
     deployments.value = deploymentData
-    imageBuilds.value = imageBuildData
+    imageBuilds.value = imageBuildData.items
+    imageBuildPage.value = imageBuildData.page
+    imageBuildTotal.value = imageBuildData.total
     agents.value = agentData
 
     let branchesTask: Promise<void>
@@ -195,6 +200,13 @@ async function load() {
   } finally {
     loading.value = false
   }
+}
+
+async function loadImageBuilds(page = imageBuildPage.value) {
+  const imageBuildData = await fetchImageBuilds(props.projectId, props.serviceId, page, IMAGE_BUILD_PAGE_SIZE)
+  imageBuilds.value = imageBuildData.items
+  imageBuildPage.value = imageBuildData.page
+  imageBuildTotal.value = imageBuildData.total
 }
 
 async function refreshContainerStatus(showMessage = true) {
@@ -339,6 +351,7 @@ async function submitImageBuild() {
   try {
     const build = await createImageBuild(props.projectId, props.serviceId, branch, tag)
     buildTag.value = ''
+    imageBuildPage.value = 1
     await load()
     await router.push({ name: 'image-build-detail', params: { buildId: build.id } })
   } catch (e: any) {
@@ -378,7 +391,10 @@ function handleDeleteConfirm() {
 }
 
 onMounted(load)
-watch(() => [props.projectId, props.serviceId], load)
+watch(() => [props.projectId, props.serviceId], () => {
+  imageBuildPage.value = 1
+  load()
+})
 </script>
 
 <template>
@@ -440,6 +456,10 @@ watch(() => [props.projectId, props.serviceId], load)
           <ElTabPane label="构建历史" name="builds">
             <BuildsTab
               :image-builds="imageBuilds"
+              :page="imageBuildPage"
+              :page-size="IMAGE_BUILD_PAGE_SIZE"
+              :total="imageBuildTotal"
+              @page-change="loadImageBuilds"
             />
           </ElTabPane>
           <ElTabPane label="资源监控" name="monitor">

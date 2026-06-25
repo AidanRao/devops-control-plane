@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest'
+import type { ImageRegistryCatalogItem } from '@/api/imageRegistries'
+import {
+  filterRepositoryRows,
+  flattenRepositories,
+  namespaceOptions,
+  repositoryCount,
+  resolveSelectedRegistryId,
+} from './registryWorkspace'
+
+function registry(
+  id: string,
+  namespaceRepositories: number[],
+): ImageRegistryCatalogItem {
+  return {
+    id,
+    name: id,
+    registry_type: 'aliyun_acr',
+    registry_url: `${id}.example.com`,
+    auth_config: {},
+    created_at: '2026-06-25T00:00:00Z',
+    updated_at: '2026-06-25T00:00:00Z',
+    namespaces: namespaceRepositories.map((count, namespaceIndex) => ({
+      id: `${id}-namespace-${namespaceIndex}`,
+      registry_id: id,
+      name: `namespace-${namespaceIndex}`,
+      username: 'user',
+      has_password: true,
+      is_healthy: true,
+      last_checked_at: '2026-06-25T00:00:00Z',
+      repository_count: count,
+      created_at: '2026-06-25T00:00:00Z',
+      updated_at: '2026-06-25T00:00:00Z',
+      repositories: Array.from({ length: count }, (_, repositoryIndex) => ({
+        id: `${id}-repository-${namespaceIndex}-${repositoryIndex}`,
+        registry_id: id,
+        namespace_id: `${id}-namespace-${namespaceIndex}`,
+        namespace: `namespace-${namespaceIndex}`,
+        name: `repository-${repositoryIndex}`,
+        registry_url: `${id}.example.com`,
+        full_name: `${id}.example.com/namespace-${namespaceIndex}/repository-${repositoryIndex}`,
+        is_healthy: true,
+        last_checked_at: '2026-06-25T00:00:00Z',
+        created_at: '2026-06-25T00:00:00Z',
+        updated_at: '2026-06-25T00:00:00Z',
+      })),
+    })),
+  }
+}
+
+describe('resolveSelectedRegistryId', () => {
+  it('selects the first registry when no selection exists', () => {
+    expect(resolveSelectedRegistryId([registry('first', []), registry('second', [])], ''))
+      .toBe('first')
+  })
+
+  it('preserves a valid selection and falls back when it disappears', () => {
+    const catalog = [registry('first', []), registry('second', [])]
+
+    expect(resolveSelectedRegistryId(catalog, 'second')).toBe('second')
+    expect(resolveSelectedRegistryId([catalog[0]], 'second')).toBe('first')
+    expect(resolveSelectedRegistryId([], 'second')).toBe('')
+  })
+})
+
+it('counts repositories across namespaces', () => {
+  expect(repositoryCount(registry('first', [2, 3]))).toBe(5)
+})
+
+it('flattens repositories with their namespace names', () => {
+  const rows = flattenRepositories(registry('first', [1, 1]))
+
+  expect(rows.map(row => [row.namespace_name, row.name])).toEqual([
+    ['namespace-0', 'repository-0'],
+    ['namespace-1', 'repository-0'],
+  ])
+})
+
+it('builds namespace filter options from the selected registry', () => {
+  expect(namespaceOptions(registry('first', [1, 1]))).toEqual([
+    { value: 'first-namespace-0', label: 'namespace-0' },
+    { value: 'first-namespace-1', label: 'namespace-1' },
+  ])
+})
+
+it('combines case-insensitive repository-name and namespace filters', () => {
+  const selected = registry('first', [2, 1])
+  selected.namespaces[0].repositories[0].name = 'API-Service'
+  selected.namespaces[0].repositories[1].name = 'worker'
+  selected.namespaces[1].repositories[0].name = 'api-console'
+  const rows = flattenRepositories(selected)
+
+  expect(filterRepositoryRows(rows, 'api', 'first-namespace-0').map(row => row.name))
+    .toEqual(['API-Service'])
+  expect(filterRepositoryRows(rows, 'API', '').map(row => row.name))
+    .toEqual(['API-Service', 'api-console'])
+})

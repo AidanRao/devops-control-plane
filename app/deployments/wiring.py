@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from ..db.session import SessionLocal
 from ..image_registries import ImageRegistryService, create_registry_client
+from ..image_registries.scheduler import ImageRegistrySyncScheduler
+from ..config import settings
 from ..image_registries.repositories import PostgresImageRegistryRepository
 from .repositories import (
     PostgresDeploymentRepository,
@@ -43,6 +45,10 @@ project_service = ProjectService(project_repository)
 image_registry_service = ImageRegistryService(
     image_registry_repository,
     client_factory=create_registry_client,
+)
+image_registry_sync_scheduler = ImageRegistrySyncScheduler(
+    image_registry_service,
+    interval_seconds=settings.IMAGE_REGISTRY_SYNC_INTERVAL_SECONDS,
 )
 service_service = ServiceService(
     service_repository,

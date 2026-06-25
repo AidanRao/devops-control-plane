@@ -4,13 +4,19 @@ import uuid
 from typing import Callable, Optional
 from urllib.parse import urlparse
 
+from .clients import RegistryAuthenticationError, RegistryClientError
 from .domain import (
+    ImageCatalogNamespace,
+    ImageCatalogRegistry,
     ImageNamespace,
     ImageRegistry,
     ImageRepository,
+    ImageRepositoryDetail,
     ImageTag,
-    ImageTagMetadata,
+    NamespaceNotEmptyError,
+    RepositoryInUseError,
     parse_image_reference,
+    utcnow,
 )
 from .repositories import ImageRegistryRepository
 
@@ -35,20 +41,20 @@ class ImageRegistryService:
         name: str,
         registry_type: str,
         registry_url: str,
-        username: str = "",
-        password: str = "",
         auth_config: dict[str, str] | None = None,
     ) -> ImageRegistry:
-        registry = ImageRegistry(
-            id=str(uuid.uuid4()),
-            name=self._require_clean_string(name, "registry name is required"),
-            registry_type=self._require_clean_string(registry_type, "registry type is required"),
-            registry_url=self._normalize_registry_url(registry_url),
-            username=str(username or "").strip(),
-            password=str(password or ""),
-            auth_config=dict(auth_config or {}),
+        return self.repository.save_registry(
+            ImageRegistry(
+                id=str(uuid.uuid4()),
+                name=self._require_clean_string(name, "registry name is required"),
+                registry_type=self._require_clean_string(
+                    registry_type,
+                    "registry type is required",
+                ),
+                registry_url=self._normalize_registry_url(registry_url),
+                auth_config=dict(auth_config or {}),
+            )
         )
-        return self.repository.save_registry(registry)
 
     def update_registry(
         self,
@@ -56,53 +62,146 @@ class ImageRegistryService:
         name: str,
         registry_type: str,
         registry_url: str,
-        username: str = "",
-        password: str = "",
         auth_config: dict[str, str] | None = None,
     ) -> ImageRegistry:
-        registry = self.repository.get_registry(registry_id)
-        if registry is None:
-            raise KeyError("image registry not found")
-
+        registry = self._require_registry(registry_id)
         registry.name = self._require_clean_string(name, "registry name is required")
-        registry.registry_type = self._require_clean_string(registry_type, "registry type is required")
+        registry.registry_type = self._require_clean_string(
+            registry_type,
+            "registry type is required",
+        )
         registry.registry_url = self._normalize_registry_url(registry_url)
-        registry.username = str(username or "").strip()
-        if password:
-            registry.password = str(password)
         if auth_config is not None:
             registry.auth_config = dict(auth_config)
         return self.repository.save_registry(registry)
-
-    def delete_registry(self, registry_id: str) -> bool:
-        return self.repository.delete_registry(registry_id)
 
     def list_namespaces(self, registry_id: str) -> list[ImageNamespace]:
         self._require_registry(registry_id)
         return self.repository.list_namespaces(registry_id)
 
-    def create_repository(self, registry_id: str, namespace: str, name: str) -> ImageRepository:
-        self._require_registry(registry_id)
-        clean_namespace = self._require_clean_string(namespace, "namespace is required")
-        clean_name = self._require_clean_string(name, "repository name is required")
-        return self.repository.save_repository(registry_id, clean_namespace, clean_name)
+    def get_namespace(self, namespace_id: str) -> ImageNamespace:
+        return self._require_namespace(namespace_id)
+
+    def create_namespace(
+        self,
+        registry_id: str,
+        name: str,
+        username: str = "",
+        password: str = "",
+    ) -> ImageNamespace:
+        registry = self._require_registry(registry_id)
+        checked_at = utcnow()
+        candidate = ImageNamespace(
+            id=str(uuid.uuid4()),
+            registry_id=registry_id,
+            name=self._require_clean_string(name, "namespace is required"),
+            username=str(username or "").strip(),
+            password=str(password or ""),
+            is_healthy=True,
+            last_checked_at=checked_at,
+        )
+        self.client_factory(registry).check_namespace(registry, candidate)
+        return self.repository.save_namespace(candidate)
+
+    def update_namespace(
+        self,
+        namespace_id: str,
+        registry_id: str,
+        name: str,
+        username: str = "",
+        password: str = "",
+    ) -> ImageNamespace:
+        namespace = self._require_namespace(namespace_id)
+        registry = self._require_registry(registry_id)
+        candidate = ImageNamespace(
+            id=namespace.id,
+            registry_id=registry_id,
+            name=self._require_clean_string(name, "namespace is required"),
+            username=str(username or "").strip(),
+            password=str(password) if password else namespace.password,
+            is_healthy=True,
+            last_checked_at=utcnow(),
+            created_at=namespace.created_at,
+        )
+        self.client_factory(registry).check_namespace(registry, candidate)
+        namespace.registry_id = candidate.registry_id
+        namespace.name = candidate.name
+        namespace.username = candidate.username
+        namespace.password = candidate.password
+        namespace.is_healthy = candidate.is_healthy
+        namespace.last_checked_at = candidate.last_checked_at
+        return self.repository.save_namespace(namespace)
+
+    def count_repositories(self, namespace_id: str) -> int:
+        self._require_namespace(namespace_id)
+        return self.repository.count_repositories(namespace_id)
+
+    def delete_namespace(self, namespace_id: str) -> bool:
+        self._require_namespace(namespace_id)
+        if self.repository.count_repositories(namespace_id):
+            raise NamespaceNotEmptyError("image namespace contains repositories")
+        return self.repository.delete_namespace(namespace_id)
+
+    def create_repository(self, namespace_id: str, name: str) -> ImageRepository:
+        namespace = self._require_namespace(namespace_id)
+        registry = self._require_registry(namespace.registry_id)
+        checked_at = utcnow()
+        candidate = ImageRepository(
+            id=str(uuid.uuid4()),
+            registry_id=registry.id,
+            namespace_id=namespace.id,
+            namespace=namespace.name,
+            name=self._require_clean_string(name, "repository name is required"),
+            registry_url=registry.registry_url,
+            is_healthy=True,
+            last_checked_at=checked_at,
+        )
+        self.client_factory(registry).check_repository(
+            registry,
+            namespace,
+            candidate,
+        )
+        return self.repository.save_repository(
+            namespace_id,
+            candidate.name,
+            repository_id=candidate.id,
+            is_healthy=True,
+            last_checked_at=checked_at,
+        )
 
     def update_repository(
         self,
         repository_id: str,
-        registry_id: str,
-        namespace: str,
+        namespace_id: str,
         name: str,
     ) -> ImageRepository:
-        self._require_repository(repository_id)
-        self._require_registry(registry_id)
-        clean_namespace = self._require_clean_string(namespace, "namespace is required")
-        clean_name = self._require_clean_string(name, "repository name is required")
+        existing = self._require_repository(repository_id)
+        namespace = self._require_namespace(namespace_id)
+        registry = self._require_registry(namespace.registry_id)
+        checked_at = utcnow()
+        candidate = ImageRepository(
+            id=existing.id,
+            registry_id=registry.id,
+            namespace_id=namespace.id,
+            namespace=namespace.name,
+            name=self._require_clean_string(name, "repository name is required"),
+            registry_url=registry.registry_url,
+            is_healthy=True,
+            last_checked_at=checked_at,
+            last_synced_at=existing.last_synced_at,
+            created_at=existing.created_at,
+        )
+        self.client_factory(registry).check_repository(
+            registry,
+            namespace,
+            candidate,
+        )
         return self.repository.save_repository(
-            registry_id,
-            clean_namespace,
-            clean_name,
+            namespace_id,
+            candidate.name,
             repository_id=repository_id,
+            is_healthy=True,
+            last_checked_at=checked_at,
         )
 
     def list_repositories(self, registry_id: str | None = None) -> list[ImageRepository]:
@@ -115,6 +214,9 @@ class ImageRegistryService:
 
     def delete_repository(self, repository_id: str) -> bool:
         self._require_repository(repository_id)
+        associated = self.repository.list_associated_services(repository_id)
+        if associated:
+            raise RepositoryInUseError(associated)
         return self.repository.delete_repository(repository_id)
 
     def list_tags(self, repository_id: str) -> list[ImageTag]:
@@ -123,10 +225,78 @@ class ImageRegistryService:
 
     def sync_tags(self, repository_id: str) -> list[ImageTag]:
         image_repository = self._require_repository(repository_id)
-        registry = self._require_registry(image_repository.registry_id)
+        namespace = self._require_namespace(image_repository.namespace_id)
+        registry = self._require_registry(namespace.registry_id)
         client = self.client_factory(registry)
-        tag_metadata = client.list_tag_metadata(registry, image_repository)
-        return self.repository.replace_tags(image_repository.id, list(tag_metadata))
+        checked_at = utcnow()
+        try:
+            tag_metadata = client.list_tag_metadata(
+                registry,
+                namespace,
+                image_repository,
+            )
+        except RegistryAuthenticationError:
+            self.repository.update_namespace_health(
+                namespace.id,
+                False,
+                checked_at,
+            )
+            self.repository.update_repository_health(
+                image_repository.id,
+                False,
+                checked_at,
+            )
+            raise
+        except RegistryClientError:
+            self.repository.update_repository_health(
+                image_repository.id,
+                False,
+                checked_at,
+            )
+            raise
+        tags = self.repository.replace_tags(
+            image_repository.id,
+            list(tag_metadata),
+        )
+        self.repository.update_namespace_health(namespace.id, True, checked_at)
+        self.repository.update_repository_health(
+            image_repository.id,
+            True,
+            checked_at,
+        )
+        return tags
+
+    def get_catalog(self) -> list[ImageCatalogRegistry]:
+        repositories = self.repository.list_repositories()
+        repositories_by_namespace: dict[str, list[ImageRepository]] = {}
+        for image_repository in repositories:
+            repositories_by_namespace.setdefault(
+                image_repository.namespace_id,
+                [],
+            ).append(image_repository)
+        return [
+            ImageCatalogRegistry(
+                registry=registry,
+                namespaces=[
+                    ImageCatalogNamespace(
+                        namespace=namespace,
+                        repositories=repositories_by_namespace.get(namespace.id, []),
+                    )
+                    for namespace in self.repository.list_namespaces(registry.id)
+                ],
+            )
+            for registry in self.repository.list_registries()
+        ]
+
+    def get_repository_detail(self, repository_id: str) -> ImageRepositoryDetail:
+        image_repository = self._require_repository(repository_id)
+        namespace = self._require_namespace(image_repository.namespace_id)
+        return ImageRepositoryDetail(
+            repository=image_repository,
+            namespace=namespace,
+            registry=self._require_registry(namespace.registry_id),
+            services=self.repository.list_associated_services(repository_id),
+        )
 
     def resolve_repository_full_name(self, repository_id: str) -> str:
         return self._require_repository(repository_id).full_name
@@ -148,6 +318,12 @@ class ImageRegistryService:
             raise KeyError("image registry not found")
         return registry
 
+    def _require_namespace(self, namespace_id: str) -> ImageNamespace:
+        namespace = self.repository.get_namespace(namespace_id)
+        if namespace is None:
+            raise KeyError("image namespace not found")
+        return namespace
+
     def _require_repository(self, repository_id: str) -> ImageRepository:
         image_repository = self.repository.get_repository(repository_id)
         if image_repository is None:
@@ -165,15 +341,13 @@ class ImageRegistryService:
             if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
                 raise ValueError("registry url must be a host without path")
             return self._normalize_netloc(parsed.netloc)
-
         host = value.rstrip("/")
-        if not host:
-            raise ValueError("registry url is required")
-        if "/" in host or "?" in host or "#" in host:
+        if not host or "/" in host or "?" in host or "#" in host:
             raise ValueError("registry url must be a host without path")
         return self._normalize_netloc(host)
 
-    def _normalize_netloc(self, netloc: str) -> str:
+    @staticmethod
+    def _normalize_netloc(netloc: str) -> str:
         parsed = urlparse(f"//{netloc}")
         try:
             parsed.port
@@ -183,7 +357,8 @@ class ImageRegistryService:
             raise ValueError("registry url must be a host without path")
         return parsed.netloc
 
-    def _require_clean_string(self, value: str, message: str) -> str:
+    @staticmethod
+    def _require_clean_string(value: str, message: str) -> str:
         clean_value = str(value or "").strip()
         if not clean_value:
             raise ValueError(message)

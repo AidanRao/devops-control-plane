@@ -1,9 +1,17 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
+import { ElPagination } from 'element-plus'
 import type { ImageBuild } from '@/api/deployments'
 
 defineProps<{
   imageBuilds: ImageBuild[]
+  page: number
+  pageSize: number
+  total: number
+}>()
+
+const emit = defineEmits<{
+  (e: 'page-change', page: number): void
 }>()
 
 const router = useRouter()
@@ -44,8 +52,26 @@ function viewBuild(buildId: string) {
             </tr>
           </tbody>
         </table>
+        <ElPagination
+          v-if="total > pageSize"
+          class="builds-pagination"
+          :current-page="page"
+          :page-size="pageSize"
+          :total="total"
+          layout="total, prev, pager, next"
+          background
+          @current-change="(nextPage: number) => emit('page-change', nextPage)"
+        />
       </div>
       <div v-else class="empty-state">暂无构建记录</div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.builds-pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+</style>

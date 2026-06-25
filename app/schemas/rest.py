@@ -174,8 +174,6 @@ class ImageRegistryPayload(BaseModel):
     name: str = Field(..., max_length=120)
     registry_type: str = Field(default="aliyun_acr", max_length=60)
     registry_url: str = Field(..., max_length=500)
-    username: str = Field(default="", max_length=300)
-    password: str = Field(default="", max_length=1000)
     auth_config: dict[str, str] = Field(default_factory=dict)
 
 
@@ -184,8 +182,6 @@ class ImageRegistryView(BaseModel):
     name: str
     registry_type: str
     registry_url: str
-    username: str = ""
-    has_password: bool = False
     auth_config: dict[str, str] = Field(default_factory=dict)
     created_at: datetime
     updated_at: datetime
@@ -195,9 +191,28 @@ class ImageRegistriesResponse(BaseModel):
     items: List[ImageRegistryView] = Field(default_factory=list)
 
 
-class ImageRepositoryPayload(BaseModel):
+class ImageNamespacePayload(BaseModel):
     registry_id: str = Field(..., max_length=64)
-    namespace: str = Field(..., max_length=300)
+    name: str = Field(..., max_length=300)
+    username: str = Field(default="", max_length=300)
+    password: str = Field(default="", max_length=1000)
+
+
+class ImageNamespaceView(BaseModel):
+    id: str
+    registry_id: str
+    name: str
+    username: str = ""
+    has_password: bool = False
+    is_healthy: bool
+    last_checked_at: datetime
+    repository_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class ImageRepositoryPayload(BaseModel):
+    namespace_id: str = Field(..., max_length=64)
     name: str = Field(..., max_length=300)
 
 
@@ -209,6 +224,8 @@ class ImageRepositoryView(BaseModel):
     name: str
     registry_url: str
     full_name: str
+    is_healthy: bool
+    last_checked_at: datetime
     last_synced_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
@@ -216,6 +233,32 @@ class ImageRepositoryView(BaseModel):
 
 class ImageRepositoriesResponse(BaseModel):
     items: List[ImageRepositoryView] = Field(default_factory=list)
+
+
+class ImageCatalogNamespaceView(ImageNamespaceView):
+    repositories: List[ImageRepositoryView] = Field(default_factory=list)
+
+
+class ImageCatalogRegistryView(ImageRegistryView):
+    namespaces: List[ImageCatalogNamespaceView] = Field(default_factory=list)
+
+
+class ImageRegistryCatalogResponse(BaseModel):
+    items: List[ImageCatalogRegistryView] = Field(default_factory=list)
+
+
+class AssociatedServiceView(BaseModel):
+    id: str
+    project_id: str
+    project_name: str
+    name: str
+
+
+class ImageRepositoryDetailView(BaseModel):
+    repository: ImageRepositoryView
+    namespace: ImageNamespaceView
+    registry: ImageRegistryView
+    services: List[AssociatedServiceView] = Field(default_factory=list)
 
 
 class ImagePlatformView(BaseModel):

@@ -1,70 +1,109 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
-import { Delete, Plus, Refresh } from '@element-plus/icons-vue'
+import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
+  ArrowDown,
+  Check,
+  MoreFilled,
+  Plus,
+  Search,
+} from '@element-plus/icons-vue'
+import {
+  createImageNamespace,
   createImageRegistry,
   createImageRepository,
-  deleteImageRegistry,
+  deleteImageNamespace,
   deleteImageRepository,
-  fetchImageRegistries,
-  fetchImageRepositories,
-  fetchImageTags,
-  syncImageTags,
+  fetchImageRegistryCatalog,
+  updateImageNamespace,
+  updateImageRegistry,
+  updateImageRepository,
+  type ImageNamespace,
   type ImageRegistry,
+  type ImageRegistryCatalogItem,
   type ImageRepository,
-  type ImageTag,
 } from '@/api/imageRegistries'
+import {
+  filterRepositoryRows,
+  flattenRepositories,
+  namespaceOptions,
+  repositoryCount,
+  resolveSelectedRegistryId,
+} from '@/features/image-registries/model/registryWorkspace'
 
-const registries = ref<ImageRegistry[]>([])
-const repositories = ref<ImageRepository[]>([])
-const selectedRepositoryId = ref('')
-const tags = ref<ImageTag[]>([])
+const router = useRouter()
+const catalog = ref<ImageRegistryCatalogItem[]>([])
 const loading = ref(false)
-const syncing = ref(false)
-const registryDialogVisible = ref(false)
-const repositoryDialogVisible = ref(false)
-const registryForm = reactive({ name: '', registry_url: '', username: '', password: '' })
-const repositoryForm = reactive({ registry_id: '', namespace: '', name: '' })
+const saving = ref(false)
+const selectedRegistryId = ref('')
+const activeTab = ref<'repositories' | 'namespaces'>('repositories')
+const repositoryQuery = ref('')
+const namespaceFilterId = ref('')
 
-const selectedRepository = computed(
-  () => repositories.value.find(item => item.id === selectedRepositoryId.value) ?? null,
+const registryDialogVisible = ref(false)
+const namespaceDialogVisible = ref(false)
+const repositoryDialogVisible = ref(false)
+const editingRegistryId = ref('')
+const editingNamespaceId = ref('')
+const editingRepositoryId = ref('')
+
+const registryForm = reactive({
+  name: '',
+  registry_type: 'aliyun_acr',
+  registry_url: '',
+})
+const namespaceForm = reactive({
+  registry_id: '',
+  name: '',
+  username: '',
+  password: '',
+})
+const repositoryForm = reactive({
+  namespace_id: '',
+  name: '',
+})
+
+const selectedRegistry = computed(() =>
+  catalog.value.find(item => item.id === selectedRegistryId.value),
 )
-const tagRows = computed(() =>
-  tags.value.flatMap(tag => {
-    const platforms = tag.platforms.length
-      ? tag.platforms
-      : [{ digest: '', platform: '-', size_bytes: 0, created_at: null }]
-    return platforms.map(platform => ({
-      key: `${tag.id}:${platform.platform}:${platform.digest}`,
-      tag: tag.tag,
-      synced_at: tag.synced_at,
-      ...platform,
-    }))
-  }),
+const selectedRepositoryCount = computed(() =>
+  selectedRegistry.value ? repositoryCount(selectedRegistry.value) : 0,
 )
+const selectedRepositories = computed(() =>
+  selectedRegistry.value ? flattenRepositories(selectedRegistry.value) : [],
+)
+const selectedNamespaceOptions = computed(() =>
+  selectedRegistry.value ? namespaceOptions(selectedRegistry.value) : [],
+)
+const filteredRepositories = computed(() =>
+  filterRepositoryRows(
+    selectedRepositories.value,
+    repositoryQuery.value,
+    namespaceFilterId.value,
+  ),
+)
+
+watch(selectedRegistryId, () => {
+  repositoryQuery.value = ''
+  namespaceFilterId.value = ''
+})
 
 function errorMessage(error: any, fallback: string) {
-  return error?.response?.data?.detail || error?.message || fallback
+  const detail = error?.response?.data?.detail
+  if (typeof detail === 'string') return detail
+  if (detail?.message) return detail.message
+  return error?.message || fallback
 }
 
-async function loadTags() {
-  tags.value = selectedRepositoryId.value
-    ? await fetchImageTags(selectedRepositoryId.value)
-    : []
-}
-
-async function loadAll() {
+async function loadCatalog(preferredRegistryId = selectedRegistryId.value) {
   loading.value = true
   try {
-    ;[registries.value, repositories.value] = await Promise.all([
-      fetchImageRegistries(),
-      fetchImageRepositories(),
-    ])
-    if (!repositories.value.some(item => item.id === selectedRepositoryId.value)) {
-      selectedRepositoryId.value = repositories.value[0]?.id ?? ''
-    }
-    await loadTags()
+    catalog.value = await fetchImageRegistryCatalog()
+    selectedRegistryId.value = resolveSelectedRegistryId(
+      catalog.value,
+      preferredRegistryId,
+    )
   } catch (error) {
     ElMessage.error(errorMessage(error, '加载镜像仓库失败'))
   } finally {
@@ -72,189 +111,837 @@ async function loadAll() {
   }
 }
 
+function registryTypeLabel(type: string) {
+  return type === 'aliyun_acr' ? '阿里云 ACR' : type
+}
+
+function handleRegistryCommand(command: string) {
+  if (command === 'create') {
+    openRegistryDialog()
+    return
+  }
+  selectedRegistryId.value = command.replace('select:', '')
+}
+
+function openRepositoryDetail(repositoryId: string) {
+  router.push({
+    name: 'image-repository-detail',
+    params: { repositoryId },
+  })
+}
+
+function openRegistryDialog(registry?: ImageRegistry) {
+  editingRegistryId.value = registry?.id ?? ''
+  Object.assign(registryForm, {
+    name: registry?.name ?? '',
+    registry_type: registry?.registry_type ?? 'aliyun_acr',
+    registry_url: registry?.registry_url ?? '',
+  })
+  registryDialogVisible.value = true
+}
+
+function openNamespaceDialog(namespace?: ImageNamespace) {
+  const registryId = namespace?.registry_id ?? selectedRegistryId.value
+  if (!registryId) return
+
+  editingNamespaceId.value = namespace?.id ?? ''
+  Object.assign(namespaceForm, {
+    registry_id: registryId,
+    name: namespace?.name ?? '',
+    username: namespace?.username ?? '',
+    password: '',
+  })
+  namespaceDialogVisible.value = true
+}
+
+function openRepositoryDialog(repository?: ImageRepository) {
+  if (!selectedRegistry.value?.namespaces.length) {
+    activeTab.value = 'namespaces'
+    ElMessage.warning('请先创建命名空间')
+    return
+  }
+
+  editingRepositoryId.value = repository?.id ?? ''
+  Object.assign(repositoryForm, {
+    namespace_id: repository?.namespace_id
+      || namespaceFilterId.value
+      || selectedRegistry.value.namespaces[0].id,
+    name: repository?.name ?? '',
+  })
+  repositoryDialogVisible.value = true
+}
+
 async function submitRegistry() {
+  saving.value = true
   try {
-    await createImageRegistry({
-      ...registryForm,
-      registry_type: 'aliyun_acr',
-      auth_config: {},
-    })
+    const payload = { ...registryForm, auth_config: {} }
+    let preferredRegistryId = selectedRegistryId.value
+    if (editingRegistryId.value) {
+      await updateImageRegistry(editingRegistryId.value, payload)
+    } else {
+      const created = await createImageRegistry(payload)
+      preferredRegistryId = created.id
+    }
     registryDialogVisible.value = false
-    Object.assign(registryForm, { name: '', registry_url: '', username: '', password: '' })
-    await loadAll()
-    ElMessage.success('镜像源已创建')
+    await loadCatalog(preferredRegistryId)
+    ElMessage.success(editingRegistryId.value ? '镜像源已更新' : '镜像源已创建')
   } catch (error) {
-    ElMessage.error(errorMessage(error, '创建镜像源失败'))
+    ElMessage.error(errorMessage(error, '保存镜像源失败'))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function submitNamespace() {
+  saving.value = true
+  try {
+    if (editingNamespaceId.value) {
+      await updateImageNamespace(editingNamespaceId.value, namespaceForm)
+    } else {
+      await createImageNamespace(namespaceForm)
+    }
+    namespaceDialogVisible.value = false
+    await loadCatalog()
+    ElMessage.success(editingNamespaceId.value ? '命名空间已更新' : '命名空间已创建')
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '保存命名空间失败'))
+  } finally {
+    saving.value = false
   }
 }
 
 async function submitRepository() {
+  saving.value = true
   try {
-    const created = await createImageRepository(repositoryForm)
+    if (editingRepositoryId.value) {
+      await updateImageRepository(editingRepositoryId.value, repositoryForm)
+    } else {
+      await createImageRepository(repositoryForm)
+    }
     repositoryDialogVisible.value = false
-    Object.assign(repositoryForm, { registry_id: '', namespace: '', name: '' })
-    await loadAll()
-    selectedRepositoryId.value = created.id
-    await loadTags()
-    ElMessage.success('仓库已创建')
+    await loadCatalog()
+    ElMessage.success(editingRepositoryId.value ? '仓库已更新' : '仓库已创建')
   } catch (error) {
-    ElMessage.error(errorMessage(error, '创建仓库失败'))
-  }
-}
-
-async function removeRegistry(id: string) {
-  await deleteImageRegistry(id)
-  await loadAll()
-}
-
-async function removeRepository(id: string) {
-  await deleteImageRepository(id)
-  await loadAll()
-}
-
-async function syncTags() {
-  if (!selectedRepositoryId.value) return
-  syncing.value = true
-  try {
-    tags.value = await syncImageTags(selectedRepositoryId.value)
-    await loadAll()
-    ElMessage.success('Tag 已同步')
-  } catch (error) {
-    ElMessage.error(errorMessage(error, '同步 Tag 失败'))
+    ElMessage.error(errorMessage(error, '保存仓库失败'))
   } finally {
-    syncing.value = false
+    saving.value = false
   }
 }
 
-function formatSize(bytes: number) {
-  if (!bytes) return '-'
-  return `${(bytes / 1024 / 1024).toFixed(2)}MB`
+async function removeNamespace(namespace: ImageNamespace) {
+  try {
+    await ElMessageBox.confirm(
+      `确认删除命名空间「${namespace.name}」？`,
+      '删除命名空间',
+      { type: 'warning' },
+    )
+    await deleteImageNamespace(namespace.id)
+    await loadCatalog()
+    ElMessage.success('命名空间已删除')
+  } catch (error: any) {
+    if (error === 'cancel' || error === 'close') return
+    ElMessage.error(errorMessage(error, '删除命名空间失败'))
+  }
 }
 
-function formatTime(value?: string | null) {
-  return value ? new Date(value).toLocaleString() : '-'
+async function removeRepository(repository: ImageRepository) {
+  try {
+    await ElMessageBox.confirm(
+      `确认删除仓库「${repository.name}」？`,
+      '删除仓库',
+      { type: 'warning' },
+    )
+    await deleteImageRepository(repository.id)
+    await loadCatalog()
+    ElMessage.success('仓库已删除')
+  } catch (error: any) {
+    if (error === 'cancel' || error === 'close') return
+    ElMessage.error(errorMessage(error, '删除仓库失败'))
+  }
 }
 
-watch(selectedRepositoryId, loadTags)
-onMounted(loadAll)
+async function copyRepositoryAddress(repository: ImageRepository) {
+  try {
+    await navigator.clipboard.writeText(repository.full_name)
+    ElMessage.success('镜像地址已复制')
+  } catch {
+    ElMessage.error('复制镜像地址失败')
+  }
+}
+
+onMounted(() => loadCatalog())
 </script>
 
 <template>
   <main class="registry-page">
     <header class="page-header">
       <div>
+        <p class="eyebrow">CONTAINER REGISTRY</p>
         <h1>镜像仓库</h1>
-        <p>按镜像源、命名空间和仓库管理可用于项目的镜像。</p>
       </div>
-      <el-button :icon="Refresh" :loading="loading" @click="loadAll">刷新</el-button>
+
+      <el-dropdown
+        v-if="selectedRegistry"
+        trigger="click"
+        @command="handleRegistryCommand"
+      >
+        <button class="registry-switcher">
+          <span class="registry-dot" />
+          <span class="registry-switcher-name">{{ selectedRegistry.name }}</span>
+          <el-icon><ArrowDown /></el-icon>
+        </button>
+        <template #dropdown>
+          <el-dropdown-menu class="registry-dropdown">
+            <el-dropdown-item
+              v-for="registry in catalog"
+              :key="registry.id"
+              :command="`select:${registry.id}`"
+              :class="{ 'is-selected-registry': registry.id === selectedRegistryId }"
+            >
+              <el-icon class="selection-icon">
+                <Check v-if="registry.id === selectedRegistryId" />
+              </el-icon>
+              <span>{{ registry.name }}</span>
+            </el-dropdown-item>
+            <el-dropdown-item divided command="create">
+              <el-icon><Plus /></el-icon>
+              新增镜像源
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
     </header>
 
-    <div class="workspace">
-      <section class="catalog">
-        <div class="section-head">
-          <h2>仓库目录</h2>
+    <template v-if="selectedRegistry">
+      <section class="registry-overview">
+        <div class="registry-identity">
           <div>
-            <el-button size="small" :icon="Plus" @click="registryDialogVisible = true">镜像源</el-button>
-            <el-button type="primary" size="small" :icon="Plus" :disabled="!registries.length" @click="repositoryDialogVisible = true">仓库</el-button>
+            <strong>{{ selectedRegistry.name }}</strong>
+            <span>{{ registryTypeLabel(selectedRegistry.registry_type) }}</span>
           </div>
+          <code>{{ selectedRegistry.registry_url }}</code>
         </div>
-        <div v-loading="loading" class="catalog-list">
-          <div v-for="registry in registries" :key="registry.id" class="registry-group">
-            <div class="registry-row">
-              <div>
-                <strong>{{ registry.name }}</strong>
-                <span>{{ registry.registry_url }}</span>
-              </div>
-              <el-popconfirm title="删除该镜像源及全部仓库？" @confirm="removeRegistry(registry.id)">
-                <template #reference><el-button text :icon="Delete" /></template>
-              </el-popconfirm>
+        <div class="overview-metric">
+          <span>命名空间</span>
+          <strong>{{ selectedRegistry.namespaces.length }}</strong>
+        </div>
+        <div class="overview-metric">
+          <span>镜像仓库</span>
+          <strong>{{ selectedRepositoryCount }}</strong>
+        </div>
+        <el-button @click="openRegistryDialog(selectedRegistry)">编辑</el-button>
+      </section>
+
+      <section v-loading="loading" class="workspace-card">
+        <el-tabs v-model="activeTab">
+          <el-tab-pane name="repositories">
+            <template #label>
+              <span class="tab-label">
+                镜像仓库列表
+                <em>{{ selectedRepositoryCount }}</em>
+              </span>
+            </template>
+
+            <div class="tab-toolbar repository-toolbar">
+              <el-input
+                v-model="repositoryQuery"
+                :prefix-icon="Search"
+                clearable
+                placeholder="输入仓库名筛选"
+              />
+              <el-select
+                v-model="namespaceFilterId"
+                clearable
+                placeholder="全部命名空间"
+              >
+                <el-option
+                  v-for="option in selectedNamespaceOptions"
+                  :key="option.value"
+                  :label="option.label"
+                  :value="option.value"
+                />
+              </el-select>
+              <el-button type="primary" :icon="Plus" @click="openRepositoryDialog()">
+                新增镜像仓库
+              </el-button>
             </div>
-            <button
-              v-for="repository in repositories.filter(item => item.registry_id === registry.id)"
-              :key="repository.id"
-              :class="['repository-row', { active: repository.id === selectedRepositoryId }]"
-              @click="selectedRepositoryId = repository.id"
+
+            <el-table
+              v-if="filteredRepositories.length"
+              :data="filteredRepositories"
+              row-key="id"
             >
-              <span>{{ repository.namespace }} / {{ repository.name }}</span>
-              <el-popconfirm title="删除该仓库？" @confirm.stop="removeRepository(repository.id)">
-                <template #reference><el-button text :icon="Delete" @click.stop /></template>
-              </el-popconfirm>
-            </button>
-          </div>
-          <el-empty v-if="!loading && !registries.length" description="暂无镜像源" />
-        </div>
+              <el-table-column prop="name" label="仓库名称" min-width="180">
+                <template #default="{ row }">
+                  <button
+                    class="repository-name"
+                    @click="openRepositoryDetail(row.id)"
+                  >
+                    {{ row.name }}
+                  </button>
+                </template>
+              </el-table-column>
+              <el-table-column
+                prop="namespace_name"
+                label="命名空间"
+                min-width="150"
+              />
+              <el-table-column prop="full_name" label="镜像地址" min-width="360">
+                <template #default="{ row }">
+                  <code class="repository-address">{{ row.full_name }}</code>
+                </template>
+              </el-table-column>
+              <el-table-column label="状态" width="110">
+                <template #default="{ row }">
+                  <span :class="['health-status', { unhealthy: !row.is_healthy }]">
+                    {{ row.is_healthy ? '正常' : '异常' }}
+                  </span>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" min-width="230" fixed="right">
+                <template #default="{ row }">
+                  <div class="table-actions">
+                    <el-button link type="primary" @click="openRepositoryDetail(row.id)">
+                      查看
+                    </el-button>
+                    <el-button link type="primary" @click="openRepositoryDialog(row)">
+                      编辑
+                    </el-button>
+                    <el-button link type="primary" @click="copyRepositoryAddress(row)">
+                      复制地址
+                    </el-button>
+                    <el-dropdown trigger="click">
+                      <el-button link :icon="MoreFilled" aria-label="更多操作" />
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item @click="removeRepository(row)">
+                            删除
+                          </el-dropdown-item>
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
+                  </div>
+                </template>
+              </el-table-column>
+            </el-table>
+
+            <el-empty
+              v-else
+              :description="selectedRepositories.length
+                ? '没有匹配的镜像仓库'
+                : '暂无镜像仓库'"
+            >
+              <el-button
+                v-if="!selectedRepositories.length"
+                type="primary"
+                @click="openRepositoryDialog()"
+              >
+                新增镜像仓库
+              </el-button>
+            </el-empty>
+          </el-tab-pane>
+
+          <el-tab-pane name="namespaces">
+            <template #label>
+              <span class="tab-label">
+                命名空间列表
+                <em>{{ selectedRegistry.namespaces.length }}</em>
+              </span>
+            </template>
+
+            <div class="tab-toolbar namespace-toolbar">
+              <el-button type="primary" :icon="Plus" @click="openNamespaceDialog()">
+                新增命名空间
+              </el-button>
+            </div>
+
+            <el-table
+              v-if="selectedRegistry.namespaces.length"
+              :data="selectedRegistry.namespaces"
+              row-key="id"
+            >
+              <el-table-column prop="name" label="命名空间" min-width="220" />
+              <el-table-column prop="username" label="用户名" min-width="180">
+                <template #default="{ row }">{{ row.username || '—' }}</template>
+              </el-table-column>
+              <el-table-column prop="repository_count" label="仓库数" width="110" />
+              <el-table-column label="状态" width="110">
+                <template #default="{ row }">
+                  <span :class="['health-status', { unhealthy: !row.is_healthy }]">
+                    {{ row.is_healthy ? '正常' : '异常' }}
+                  </span>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" min-width="160" fixed="right">
+                <template #default="{ row }">
+                  <div class="table-actions">
+                    <el-button link type="primary" @click="openNamespaceDialog(row)">
+                      编辑
+                    </el-button>
+                    <el-dropdown trigger="click">
+                      <el-button link :icon="MoreFilled" aria-label="更多操作" />
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item
+                            v-if="row.repository_count === 0"
+                            @click="removeNamespace(row)"
+                          >
+                            删除
+                          </el-dropdown-item>
+                          <el-dropdown-item v-else disabled>
+                            <el-tooltip
+                              content="命名空间下存在仓库，无法删除"
+                              placement="left"
+                            >
+                              <span class="disabled-menu-label">删除</span>
+                            </el-tooltip>
+                          </el-dropdown-item>
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
+                  </div>
+                </template>
+              </el-table-column>
+            </el-table>
+
+            <el-empty v-else description="暂无命名空间">
+              <el-button type="primary" @click="openNamespaceDialog()">
+                新增命名空间
+              </el-button>
+            </el-empty>
+          </el-tab-pane>
+        </el-tabs>
       </section>
+    </template>
 
-      <section class="tags-panel">
-        <div class="section-head">
-          <div>
-            <h2>镜像 Tag</h2>
-            <span class="repository-name">{{ selectedRepository?.full_name || '请选择仓库' }}</span>
-          </div>
-          <el-button type="primary" :icon="Refresh" :loading="syncing" :disabled="!selectedRepository" @click="syncTags">同步</el-button>
-        </div>
-        <el-table :data="tagRows" row-key="key" v-loading="loading" stripe border height="100%">
-          <el-table-column prop="tag" label="Tag" min-width="160" />
-          <el-table-column label="大小" width="120">
-            <template #default="{ row }">{{ formatSize(row.size_bytes) }}</template>
-          </el-table-column>
-          <el-table-column prop="platform" label="平台" width="150" />
-          <el-table-column label="构建时间" min-width="190">
-            <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
-          </el-table-column>
-          <el-table-column label="同步时间" min-width="190">
-            <template #default="{ row }">{{ formatTime(row.synced_at) }}</template>
-          </el-table-column>
-        </el-table>
-      </section>
-    </div>
+    <section v-else v-loading="loading" class="empty-catalog-card">
+      <el-empty v-if="!loading" description="暂无镜像源">
+        <el-button type="primary" @click="openRegistryDialog()">
+          新增镜像源
+        </el-button>
+      </el-empty>
+    </section>
 
-    <el-dialog v-model="registryDialogVisible" title="新增镜像源" width="480px">
+    <el-dialog
+      v-model="registryDialogVisible"
+      :title="editingRegistryId ? '编辑镜像源' : '新增镜像源'"
+      width="500px"
+    >
       <el-form label-position="top">
-        <el-form-item label="名称"><el-input v-model="registryForm.name" /></el-form-item>
-        <el-form-item label="Registry 地址"><el-input v-model="registryForm.registry_url" placeholder="crpi.example.com" /></el-form-item>
-        <el-form-item label="用户名"><el-input v-model="registryForm.username" /></el-form-item>
-        <el-form-item label="密码"><el-input v-model="registryForm.password" type="password" show-password /></el-form-item>
-      </el-form>
-      <template #footer><el-button @click="registryDialogVisible = false">取消</el-button><el-button type="primary" @click="submitRegistry">创建</el-button></template>
-    </el-dialog>
-
-    <el-dialog v-model="repositoryDialogVisible" title="新增仓库" width="480px">
-      <el-form label-position="top">
-        <el-form-item label="镜像源">
-          <el-select v-model="repositoryForm.registry_id" style="width: 100%">
-            <el-option v-for="item in registries" :key="item.id" :label="item.name" :value="item.id" />
+        <el-form-item label="名称">
+          <el-input v-model="registryForm.name" />
+        </el-form-item>
+        <el-form-item label="类型">
+          <el-select v-model="registryForm.registry_type" style="width: 100%">
+            <el-option label="阿里云 ACR" value="aliyun_acr" />
           </el-select>
         </el-form-item>
-        <el-form-item label="命名空间"><el-input v-model="repositoryForm.namespace" /></el-form-item>
-        <el-form-item label="仓库"><el-input v-model="repositoryForm.name" /></el-form-item>
+        <el-form-item label="Registry 地址">
+          <el-input
+            v-model="registryForm.registry_url"
+            placeholder="crpi.example.com"
+          />
+        </el-form-item>
       </el-form>
-      <template #footer><el-button @click="repositoryDialogVisible = false">取消</el-button><el-button type="primary" @click="submitRepository">创建</el-button></template>
+      <template #footer>
+        <el-button @click="registryDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="submitRegistry">
+          保存
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="namespaceDialogVisible"
+      :title="editingNamespaceId ? '编辑命名空间' : '新增命名空间'"
+      width="500px"
+    >
+      <el-form label-position="top">
+        <el-form-item label="镜像源">
+          <el-input :model-value="selectedRegistry?.name" disabled />
+        </el-form-item>
+        <el-form-item label="命名空间">
+          <el-input v-model="namespaceForm.name" />
+        </el-form-item>
+        <el-form-item label="用户名">
+          <el-input v-model="namespaceForm.username" />
+        </el-form-item>
+        <el-form-item :label="editingNamespaceId ? '密码（留空则不修改）' : '密码'">
+          <el-input
+            v-model="namespaceForm.password"
+            type="password"
+            show-password
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="namespaceDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="submitNamespace">
+          保存
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="repositoryDialogVisible"
+      :title="editingRepositoryId ? '编辑仓库' : '新增仓库'"
+      width="500px"
+    >
+      <el-form label-position="top">
+        <el-form-item label="命名空间">
+          <el-select
+            v-model="repositoryForm.namespace_id"
+            filterable
+            style="width: 100%"
+          >
+            <el-option
+              v-for="option in selectedNamespaceOptions"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="仓库名称">
+          <el-input v-model="repositoryForm.name" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="repositoryDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="submitRepository">
+          保存
+        </el-button>
+      </template>
     </el-dialog>
   </main>
 </template>
 
 <style scoped>
-.registry-page { min-height: 100%; padding: 24px; background: #f6f8fb; color: #1f2937; }
-.page-header, .section-head, .registry-row, .repository-row { display: flex; align-items: center; justify-content: space-between; }
-.page-header { margin-bottom: 20px; }
-h1 { margin: 0 0 6px; font-size: 24px; }
-h2 { margin: 0; font-size: 16px; }
-p, .repository-name, .registry-row span { margin: 0; color: #64748b; font-size: 13px; }
-.workspace { display: grid; grid-template-columns: minmax(300px, 34%) minmax(0, 1fr); gap: 16px; height: calc(100vh - 130px); }
-.catalog, .tags-panel { min-height: 0; padding: 16px; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; }
-.catalog-list { margin-top: 14px; height: calc(100% - 48px); overflow: auto; }
-.registry-group { border-top: 1px solid #e5e7eb; padding: 12px 0; }
-.registry-row > div { display: grid; gap: 3px; min-width: 0; }
-.repository-row { width: 100%; min-height: 40px; margin-top: 4px; padding: 5px 8px 5px 18px; border: 0; border-radius: 6px; background: transparent; cursor: pointer; color: #334155; text-align: left; }
-.repository-row:hover, .repository-row.active { background: #eff6ff; color: #1d4ed8; }
-.tags-panel { display: flex; flex-direction: column; }
-.tags-panel .section-head { margin-bottom: 14px; }
-@media (max-width: 900px) { .workspace { grid-template-columns: 1fr; height: auto; } .catalog, .tags-panel { min-height: 420px; } }
-@media (max-width: 640px) {
-  .registry-page { padding: 16px 12px; }
-  .page-header { align-items: flex-start; gap: 12px; }
-  .section-head { align-items: flex-start; gap: 10px; }
-  .section-head > div:last-child { display: flex; flex-wrap: wrap; justify-content: flex-end; }
+.registry-page {
+  min-height: 100%;
+  padding: 28px;
+  background: #f4f7fb;
+  color: #172033;
+}
+
+.page-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 16px;
+}
+
+.eyebrow {
+  margin: 0 0 7px;
+  color: #2563eb;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .14em;
+}
+
+h1 {
+  margin: 0;
+  font-size: 28px;
+  letter-spacing: -.02em;
+}
+
+.subtitle {
+  margin: 7px 0 0;
+  color: #718096;
+  font-size: 14px;
+}
+
+.registry-switcher {
+  min-width: 230px;
+  max-width: 340px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  border: 1px solid #cfd8e6;
+  border-radius: 8px;
+  background: #fff;
+  color: #334155;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.registry-switcher-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.registry-switcher .el-icon {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: #64748b;
+}
+
+.registry-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 0 3px #dcfce7;
+}
+
+.selection-icon {
+  width: 16px;
+}
+
+.registry-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 20px;
+  margin-bottom: 12px;
+  padding: 13px 15px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, .035);
+}
+
+.registry-identity {
+  min-width: 0;
+}
+
+.registry-identity > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.registry-identity strong {
+  color: #1f2937;
+  font-size: 14px;
+}
+
+.registry-identity span {
+  color: #64748b;
+  font-size: 11px;
+}
+
+.registry-identity code {
+  display: block;
+  overflow: hidden;
+  margin-top: 4px;
+  color: #64748b;
+  font-family: "JetBrains Mono Variable", monospace;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overview-metric {
+  min-width: 82px;
+  padding-left: 18px;
+  border-left: 1px solid #e5eaf1;
+}
+
+.overview-metric span {
+  display: block;
+  color: #64748b;
+  font-size: 10px;
+}
+
+.overview-metric strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 18px;
+}
+
+.workspace-card,
+.empty-catalog-card {
+  min-height: 360px;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, .04);
+}
+
+.workspace-card {
+  padding: 0 16px 16px;
+}
+
+.empty-catalog-card {
+  display: grid;
+  place-items: center;
+}
+
+.tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.tab-label em {
+  color: #94a3b8;
+  font-size: 11px;
+  font-style: normal;
+}
+
+.tab-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 0 12px;
+}
+
+.repository-toolbar .el-input {
+  max-width: 360px;
+}
+
+.repository-toolbar .el-select {
+  width: 220px;
+}
+
+.repository-toolbar .el-button {
+  margin-left: auto;
+}
+
+.namespace-toolbar {
+  justify-content: space-between;
+  color: #718096;
+  font-size: 13px;
+}
+
+.repository-name {
+  overflow: hidden;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #263247;
+  font: inherit;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.repository-name:hover {
+  color: #2563eb;
+}
+
+.repository-address {
+  color: #536174;
+  font-family: "JetBrains Mono Variable", monospace;
+  font-size: 12px;
+}
+
+.health-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #059669;
+}
+
+.health-status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+}
+
+.health-status.unhealthy {
+  color: #dc2626;
+}
+
+.health-status.unhealthy::before {
+  background: #ef4444;
+}
+
+.table-actions {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.disabled-menu-label {
+  display: block;
+  width: 100%;
+}
+
+:deep(.registry-dropdown .is-selected-registry) {
+  color: #2563eb;
+  background: #eff6ff;
+}
+
+:deep(.workspace-card .el-tabs__header) {
+  margin-bottom: 12px;
+}
+
+:deep(.workspace-card .el-table) {
+  --el-table-header-bg-color: #f8fafc;
+  --el-table-border-color: #e8edf4;
+}
+
+:deep(.workspace-card .el-empty) {
+  padding: 54px 0;
+}
+
+:deep(.table-actions .el-button + .el-button) {
+  margin-left: 8px;
+}
+
+@media (max-width: 560px) {
+  .registry-page {
+    padding: 18px 12px;
+  }
+
+  .page-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .registry-switcher {
+    width: 100%;
+    max-width: none;
+  }
+
+  .registry-overview {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .registry-identity {
+    grid-column: 1 / -1;
+  }
+
+  .overview-metric {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .repository-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .repository-toolbar .el-input,
+  .repository-toolbar .el-select {
+    width: 100%;
+    max-width: none;
+  }
+
+  .repository-toolbar .el-button {
+    margin-left: 0;
+  }
+
+  .namespace-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .workspace-card {
+    overflow-x: auto;
+  }
 }
 </style>

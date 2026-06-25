@@ -26,8 +26,6 @@ class ImageRegistry:
     name: str
     registry_type: str
     registry_url: str
-    username: str = ""
-    password: str = ""
     auth_config: dict[str, str] = field(default_factory=dict)
     created_at: datetime = field(default_factory=utcnow)
     updated_at: datetime = field(default_factory=utcnow)
@@ -38,6 +36,10 @@ class ImageNamespace:
     id: str
     registry_id: str
     name: str
+    username: str = ""
+    password: str = ""
+    is_healthy: bool = True
+    last_checked_at: datetime = field(default_factory=utcnow)
     created_at: datetime = field(default_factory=utcnow)
     updated_at: datetime = field(default_factory=utcnow)
 
@@ -50,6 +52,8 @@ class ImageRepository:
     namespace: str
     name: str
     registry_url: str
+    is_healthy: bool = True
+    last_checked_at: datetime = field(default_factory=utcnow)
     last_synced_at: Optional[datetime] = None
     created_at: datetime = field(default_factory=utcnow)
     updated_at: datetime = field(default_factory=utcnow)
@@ -80,6 +84,49 @@ class ImageTag:
 class ImageTagMetadata:
     tag: str
     platforms: list[ImagePlatformMetadata] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class AssociatedService:
+    id: str
+    project_id: str
+    project_name: str
+    name: str
+
+
+@dataclass
+class ImageCatalogNamespace:
+    namespace: ImageNamespace
+    repositories: list[ImageRepository] = field(default_factory=list)
+
+
+@dataclass
+class ImageCatalogRegistry:
+    registry: ImageRegistry
+    namespaces: list[ImageCatalogNamespace] = field(default_factory=list)
+
+
+@dataclass
+class ImageRepositoryDetail:
+    repository: ImageRepository
+    namespace: ImageNamespace
+    registry: ImageRegistry
+    services: list[AssociatedService] = field(default_factory=list)
+
+
+class ImageRegistryConflictError(ValueError):
+    pass
+
+
+class NamespaceNotEmptyError(ImageRegistryConflictError):
+    pass
+
+
+class RepositoryInUseError(ImageRegistryConflictError):
+    def __init__(self, services: list[AssociatedService]) -> None:
+        self.services = services
+        names = ", ".join(item.name for item in services)
+        super().__init__(f"image repository is used by service: {names}")
 
 
 def parse_image_reference(value: str) -> ImageReference:

@@ -27,11 +27,18 @@ from ..schemas.rest import (
     ImageBuildView,
     ImageBuildsResponse,
     ImageRegistriesResponse,
+    ImageRegistryCatalogResponse,
+    ImageCatalogRegistryView,
+    ImageCatalogNamespaceView,
     ImageRegistryPayload,
     ImageRegistryView,
+    ImageNamespacePayload,
+    ImageNamespaceView,
     ImageRepositoriesResponse,
+    ImageRepositoryDetailView,
     ImageRepositoryPayload,
     ImageRepositoryView,
+    AssociatedServiceView,
     ImagePlatformView,
     ImageTagsResponse,
     ImageTagView,
@@ -63,9 +70,12 @@ from ..deployments import (
 )
 from ..deployments.services import parse_compose_service_config
 from ..image_registries import (
+    NamespaceNotEmptyError,
+    RepositoryInUseError,
     RegistryAuthenticationError,
     RegistryClientError,
     RegistryConnectionError,
+    RegistryRepositoryNotFoundError,
 )
 from ..services.terminal_sessions import terminal_sessions
 from ..ws.manager import manager
@@ -121,11 +131,24 @@ def _image_registry_view(registry) -> ImageRegistryView:
         name=registry.name,
         registry_type=registry.registry_type,
         registry_url=registry.registry_url,
-        username=registry.username,
-        has_password=bool(registry.password),
         auth_config=registry.auth_config,
         created_at=registry.created_at,
         updated_at=registry.updated_at,
+    )
+
+
+def _image_namespace_view(namespace, repository_count: int = 0) -> ImageNamespaceView:
+    return ImageNamespaceView(
+        id=namespace.id,
+        registry_id=namespace.registry_id,
+        name=namespace.name,
+        username=namespace.username,
+        has_password=bool(namespace.password),
+        is_healthy=namespace.is_healthy,
+        last_checked_at=namespace.last_checked_at,
+        repository_count=repository_count,
+        created_at=namespace.created_at,
+        updated_at=namespace.updated_at,
     )
 
 
@@ -138,9 +161,57 @@ def _image_repository_view(repository) -> ImageRepositoryView:
         name=repository.name,
         registry_url=repository.registry_url,
         full_name=repository.full_name,
+        is_healthy=repository.is_healthy,
+        last_checked_at=repository.last_checked_at,
         last_synced_at=repository.last_synced_at,
         created_at=repository.created_at,
         updated_at=repository.updated_at,
+    )
+
+
+def _image_registry_catalog_response(catalog) -> ImageRegistryCatalogResponse:
+    return ImageRegistryCatalogResponse(
+        items=[
+            ImageCatalogRegistryView(
+                **_image_registry_view(item.registry).model_dump(),
+                namespaces=[
+                    ImageCatalogNamespaceView(
+                        **_image_namespace_view(
+                            namespace.namespace,
+                            len(namespace.repositories),
+                        ).model_dump(),
+                        repositories=[
+                            _image_repository_view(repository)
+                            for repository in namespace.repositories
+                        ],
+                    )
+                    for namespace in item.namespaces
+                ],
+            )
+            for item in catalog
+        ]
+    )
+
+
+def _image_repository_detail_view(detail) -> ImageRepositoryDetailView:
+    return ImageRepositoryDetailView(
+        repository=_image_repository_view(detail.repository),
+        namespace=_image_namespace_view(
+            detail.namespace,
+            repository_count=image_registry_service.count_repositories(
+                detail.namespace.id
+            ),
+        ),
+        registry=_image_registry_view(detail.registry),
+        services=[
+            AssociatedServiceView(
+                id=item.id,
+                project_id=item.project_id,
+                project_name=item.project_name,
+                name=item.name,
+            )
+            for item in detail.services
+        ],
     )
 
 
@@ -167,6 +238,8 @@ def _map_registry_client_error(exc: RegistryClientError) -> HTTPException:
         return HTTPException(status_code=401, detail=str(exc))
     if isinstance(exc, RegistryConnectionError):
         return HTTPException(status_code=502, detail=str(exc))
+    if isinstance(exc, RegistryRepositoryNotFoundError):
+        return HTTPException(status_code=422, detail=str(exc))
     return HTTPException(status_code=502, detail=str(exc))
 
 
@@ -309,6 +382,24 @@ def _map_domain_error(exc: Exception) -> HTTPException:
     message = str(exc)
     if isinstance(exc, KeyError):
         return HTTPException(status_code=404, detail=message.strip("'"))
+    if isinstance(exc, RepositoryInUseError):
+        return HTTPException(
+            status_code=409,
+            detail={
+                "message": message,
+                "services": [
+                    {
+                        "id": item.id,
+                        "project_id": item.project_id,
+                        "project_name": item.project_name,
+                        "name": item.name,
+                    }
+                    for item in exc.services
+                ],
+            },
+        )
+    if isinstance(exc, NamespaceNotEmptyError):
+        return HTTPException(status_code=409, detail=message)
     if "already running" in message:
         return HTTPException(status_code=409, detail=message)
     if "offline" in message:
@@ -386,10 +477,51 @@ async def update_image_registry_endpoint(
         raise _map_domain_error(exc)
 
 
-@router.delete("/image-registries/{registry_id}")
-async def delete_image_registry_endpoint(registry_id: str) -> dict:
-    if not image_registry_service.delete_registry(registry_id):
-        raise HTTPException(status_code=404, detail="image registry not found")
+@router.get("/image-registry-catalog", response_model=ImageRegistryCatalogResponse)
+async def get_image_registry_catalog_endpoint() -> ImageRegistryCatalogResponse:
+    return _image_registry_catalog_response(image_registry_service.get_catalog())
+
+
+@router.post("/image-namespaces", response_model=ImageNamespaceView)
+async def create_image_namespace_endpoint(
+    body: ImageNamespacePayload,
+) -> ImageNamespaceView:
+    try:
+        return _image_namespace_view(
+            image_registry_service.create_namespace(**body.model_dump()),
+        )
+    except RegistryClientError as exc:
+        raise _map_registry_client_error(exc)
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.put("/image-namespaces/{namespace_id}", response_model=ImageNamespaceView)
+async def update_image_namespace_endpoint(
+    namespace_id: str,
+    body: ImageNamespacePayload,
+) -> ImageNamespaceView:
+    try:
+        namespace = image_registry_service.update_namespace(
+            namespace_id,
+            **body.model_dump(),
+        )
+        return _image_namespace_view(
+            namespace,
+            image_registry_service.count_repositories(namespace.id),
+        )
+    except RegistryClientError as exc:
+        raise _map_registry_client_error(exc)
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.delete("/image-namespaces/{namespace_id}")
+async def delete_image_namespace_endpoint(namespace_id: str) -> dict:
+    try:
+        image_registry_service.delete_namespace(namespace_id)
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
     return {"ok": True}
 
 
@@ -416,6 +548,23 @@ async def create_image_repository_endpoint(
         return _image_repository_view(
             image_registry_service.create_repository(**body.model_dump())
         )
+    except RegistryClientError as exc:
+        raise _map_registry_client_error(exc)
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.get(
+    "/image-repositories/{repository_id}",
+    response_model=ImageRepositoryDetailView,
+)
+async def get_image_repository_endpoint(
+    repository_id: str,
+) -> ImageRepositoryDetailView:
+    try:
+        return _image_repository_detail_view(
+            image_registry_service.get_repository_detail(repository_id)
+        )
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
 
@@ -429,6 +578,8 @@ async def update_image_repository_endpoint(
         return _image_repository_view(
             image_registry_service.update_repository(repository_id, **body.model_dump())
         )
+    except RegistryClientError as exc:
+        raise _map_registry_client_error(exc)
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
 

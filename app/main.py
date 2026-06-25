@@ -8,7 +8,7 @@ from .config import settings
 from .api import routes as api_routes
 from .api import auth_routes
 from .db import init_database
-from .deployments import container_runtime_service
+from .deployments import container_runtime_service, image_registry_sync_scheduler
 from .services.sso_auth import auth_login_url, get_current_user, require_sso_config, require_sso_user
 from .ws import routes as ws_routes
 
@@ -20,11 +20,13 @@ app = FastAPI(title="DevOps Server")
 async def startup() -> None:
     init_database()
     container_runtime_service.start_resource_history_sampler()
+    image_registry_sync_scheduler.start()
 
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
     await container_runtime_service.stop_resource_history_sampler()
+    await image_registry_sync_scheduler.stop()
 
 
 @app.get("/health")

@@ -5,6 +5,14 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 
+class HealthyRegistryClient:
+    def check_namespace(self, registry, namespace) -> None:
+        return None
+
+    def check_repository(self, registry, namespace, repository) -> None:
+        return None
+
+
 class ContainerResourceHistoryStoreTests(unittest.IsolatedAsyncioTestCase):
     async def test_store_prunes_samples_older_than_six_hours(self) -> None:
         from app.deployments.containers import (
@@ -132,16 +140,19 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.image_registry_repo = PostgresImageRegistryRepository(self.session_factory)
         self.image_registry_service = ImageRegistryService(
             self.image_registry_repo,
-            client_factory=lambda registry: None,
+            client_factory=lambda registry: HealthyRegistryClient(),
         )
         self.image_registry = self.image_registry_service.create_registry(
             "Example",
             "generic",
             "registry.example.com",
         )
-        self.image_repository = self.image_registry_service.create_repository(
+        self.image_namespace = self.image_registry_service.create_namespace(
             self.image_registry.id,
             "billing",
+        )
+        self.image_repository = self.image_registry_service.create_repository(
+            self.image_namespace.id,
             "api",
         )
         self.project_service = ProjectService(self.project_repo)
@@ -173,10 +184,18 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
 
     def register_image_repository(self, name: str):
         return self.image_registry_service.create_repository(
-            self.image_registry.id,
-            "billing",
+            self.image_namespace.id,
             name,
         )
+
+    def test_repository_used_by_service_cannot_be_deleted(self) -> None:
+        _, service = self.create_service()
+
+        with self.assertRaisesRegex(
+            ValueError,
+            f"image repository is used by service: {service.name}",
+        ):
+            self.image_registry_service.delete_repository(self.image_repository.id)
 
     def create_service(self):
         project = self.project_service.create_project("Billing", "core billing")

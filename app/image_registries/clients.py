@@ -11,6 +11,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 from .domain import (
+    ImageNamespace,
     ImagePlatformMetadata,
     ImageRegistry,
     ImageRepository,
@@ -45,10 +46,28 @@ class RegistryResponseError(RegistryClientError):
     pass
 
 
+class RegistryRepositoryNotFoundError(RegistryResponseError):
+    pass
+
+
 class RegistryClient(Protocol):
+    def check_namespace(
+        self,
+        registry: ImageRegistry,
+        namespace: ImageNamespace,
+    ) -> None: ...
+
+    def check_repository(
+        self,
+        registry: ImageRegistry,
+        namespace: ImageNamespace,
+        repository: ImageRepository,
+    ) -> None: ...
+
     def list_tag_metadata(
         self,
         registry: ImageRegistry,
+        namespace: ImageNamespace,
         repository: ImageRepository,
     ) -> list[ImageTagMetadata]: ...
 
@@ -171,9 +190,10 @@ class AliyunAcrRegistryClient:
     def list_tag_metadata(
         self,
         registry: ImageRegistry,
+        namespace: ImageNamespace,
         repository: ImageRepository,
     ) -> list[ImageTagMetadata]:
-        token = self._fetch_token(registry, repository)
+        token = self._fetch_token(registry, namespace, repository)
         namespace = quote(repository.namespace, safe="")
         repository_name = quote(repository.name, safe="")
         repository_path = f"{namespace}/{repository_name}"
@@ -200,6 +220,34 @@ class AliyunAcrRegistryClient:
             inspector,
         )
 
+    def check_namespace(
+        self,
+        registry: ImageRegistry,
+        namespace: ImageNamespace,
+    ) -> None:
+        self._fetch_token_for_scope(
+            registry,
+            namespace,
+            f"repository:{namespace.name}/*:pull",
+        )
+
+    def check_repository(
+        self,
+        registry: ImageRegistry,
+        namespace: ImageNamespace,
+        repository: ImageRepository,
+    ) -> None:
+        token = self._fetch_token(registry, namespace, repository)
+        namespace_name = quote(repository.namespace, safe="")
+        repository_name = quote(repository.name, safe="")
+        payload = self._get_json(
+            f"https://{registry.registry_url}/v2/{namespace_name}/{repository_name}/tags/list",
+            token,
+        )
+        tags = payload.get("tags")
+        if tags is not None and not isinstance(tags, list):
+            raise RegistryResponseError("registry tags response must contain a list")
+
     def _inspect_tags(
         self,
         tags: list[str],
@@ -215,16 +263,25 @@ class AliyunAcrRegistryClient:
     def _fetch_token(
         self,
         registry: ImageRegistry,
+        namespace: ImageNamespace,
         repository: ImageRepository,
+    ) -> str:
+        return self._fetch_token_for_scope(
+            registry,
+            namespace,
+            f"repository:{repository.namespace}/{repository.name}:pull",
+        )
+
+    def _fetch_token_for_scope(
+        self,
+        registry: ImageRegistry,
+        namespace: ImageNamespace,
+        scope: str,
     ) -> str:
         realm = registry.auth_config.get("realm") or DEFAULT_ALIYUN_REALM
         service = registry.auth_config.get("service") or self._default_service(registry.registry_url)
-        token_url = self._token_url(
-            realm,
-            service,
-            f"repository:{repository.namespace}/{repository.name}:pull",
-        )
-        credentials = f"{registry.username}:{registry.password}".encode("utf-8")
+        token_url = self._token_url(realm, service, scope)
+        credentials = f"{namespace.username}:{namespace.password}".encode("utf-8")
         basic_token = base64.b64encode(credentials).decode("ascii")
         payload = self._request_json(
             Request(
@@ -261,7 +318,12 @@ class AliyunAcrRegistryClient:
             with self._urlopen(request, timeout=self._timeout_seconds) as response:
                 body = response.read()
         except HTTPError as exc:
-            error_type = RegistryAuthenticationError if exc.code in (401, 403) else RegistryResponseError
+            if exc.code in (401, 403):
+                error_type = RegistryAuthenticationError
+            elif exc.code == 404:
+                error_type = RegistryRepositoryNotFoundError
+            else:
+                error_type = RegistryResponseError
             raise error_type(f"registry request failed for {display_url}: HTTP {exc.code}") from exc
         except (URLError, TimeoutError, OSError) as exc:
             raise RegistryConnectionError(f"registry connection failed for {display_url}") from exc
