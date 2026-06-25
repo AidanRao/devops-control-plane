@@ -164,6 +164,8 @@ services = Table(
     Column("build_enabled", Boolean, nullable=False, default=False),
     Column("build_agent_id", String(200), nullable=False, default=""),
     Column("git_repository", Text, nullable=False, default=""),
+    Column("default_git_branch", String(300), nullable=False, default="main"),
+    Column("dockerfile_path", Text, nullable=False, default="Dockerfile"),
     Column("build_context_dir", Text, nullable=False, default="."),
     Column("ports", JSON, nullable=False, default=list),
     Column("env", JSON, nullable=False, default=dict),

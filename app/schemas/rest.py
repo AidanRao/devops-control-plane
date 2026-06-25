@@ -288,6 +288,8 @@ class ServicePayload(BaseModel):
     build_enabled: bool = False
     build_agent_id: str = Field(default="", max_length=200)
     git_repository: str = Field(default="", max_length=1000)
+    default_git_branch: str = Field(default="main", max_length=300)
+    dockerfile_path: str = Field(default="Dockerfile", max_length=1000)
     build_context_dir: str = Field(default=".", max_length=1000)
     ports: List[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)

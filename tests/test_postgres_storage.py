@@ -176,6 +176,8 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
             default_agent_id="agent-1",
             container_name="billing-api",
             image_repository_id=image_repository.id,
+            default_git_branch="release/2026.06",
+            dockerfile_path="docker/api.Dockerfile",
             ports=["8080:80"],
         )
 
@@ -185,7 +187,32 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(reloaded.status, "Succeeded")
         self.assertEqual(reloaded.steps[0].name, "Pull image")
-        self.assertEqual(service_repo.get_service(service.id).ports, ["8080:80"])
+        reloaded_service = service_repo.get_service(service.id)
+        self.assertEqual(reloaded_service.ports, ["8080:80"])
+        self.assertEqual(reloaded_service.default_git_branch, "release/2026.06")
+        self.assertEqual(reloaded_service.dockerfile_path, "docker/api.Dockerfile")
+
+    def test_database_init_adds_service_build_default_columns(self) -> None:
+        from sqlalchemy import create_engine, inspect, text
+
+        from app.db.session import ensure_service_build_columns
+
+        engine = create_engine("sqlite:///:memory:", future=True)
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "CREATE TABLE services ("
+                    "id VARCHAR(64) PRIMARY KEY, "
+                    "name VARCHAR(100) NOT NULL"
+                    ")"
+                )
+            )
+
+        ensure_service_build_columns(engine)
+
+        columns = {item["name"] for item in inspect(engine).get_columns("services")}
+        self.assertIn("default_git_branch", columns)
+        self.assertIn("dockerfile_path", columns)
 
     async def test_image_build_repository_persists_build_and_steps(self) -> None:
         from app.deployments.domain import CommandExecutionResult

@@ -4,69 +4,38 @@ import { useRouter } from 'vue-router'
 import {
   ElButton,
   ElEmpty,
-  ElMessage,
   ElTag,
 } from 'element-plus'
 import { ArrowLeft, Plus, Refresh } from '@element-plus/icons-vue'
-import { fetchAgents, type AgentInfo } from '@/api/agents'
-import ServiceConfigDialog from '@/components/ServiceConfigDialog.vue'
 import {
-  createService,
   fetchProject,
   fetchServices,
-  parseComposeServiceConfig,
   type DockerService,
   type Project,
-  type ServicePayload,
 } from '@/api/deployments'
 
 const props = defineProps<{ projectId: string }>()
 const router = useRouter()
 const project = ref<Project | null>(null)
 const services = ref<DockerService[]>([])
-const agents = ref<AgentInfo[]>([])
 const loading = ref(false)
-const dialogVisible = ref(false)
-const saving = ref(false)
 
 async function load() {
   loading.value = true
   try {
-    const [projectData, serviceData, agentData] = await Promise.all([
+    const [projectData, serviceData] = await Promise.all([
       fetchProject(props.projectId),
       fetchServices(props.projectId),
-      fetchAgents(),
     ])
     project.value = projectData
     services.value = serviceData
-    agents.value = agentData
   } finally {
     loading.value = false
   }
 }
 
-function openCreateDialog() {
-  dialogVisible.value = true
-}
-
-async function submitService(payload: ServicePayload) {
-  saving.value = true
-  try {
-    const service = await createService(props.projectId, payload)
-    dialogVisible.value = false
-    await router.push({
-      name: 'service-detail',
-      params: { projectId: props.projectId, serviceId: service.id },
-    })
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '创建服务失败')
-  } finally {
-    saving.value = false
-  }
-}
-
-async function parseComposeFile(content: string) {
-  return await parseComposeServiceConfig(props.projectId, content)
+function openCreatePage() {
+  router.push({ name: 'service-create', params: { projectId: props.projectId } })
 }
 
 function goBack() {
@@ -101,7 +70,7 @@ watch(() => props.projectId, load)
       </div>
       <div class="actions">
         <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-        <el-button type="primary" :icon="Plus" @click="openCreateDialog">新建服务</el-button>
+        <el-button type="primary" :icon="Plus" @click="openCreatePage">新建服务</el-button>
       </div>
     </header>
 
@@ -137,17 +106,6 @@ watch(() => props.projectId, load)
       </div>
       <el-empty v-else description="暂无服务" :image-size="72" />
     </section>
-
-    <ServiceConfigDialog
-      v-model:visible="dialogVisible"
-      title="新建服务"
-      submit-text="创建"
-      :saving="saving"
-      :agents="agents"
-      allow-compose-import
-      :parse-compose="parseComposeFile"
-      @submit="submitService"
-    />
   </div>
 </template>
 

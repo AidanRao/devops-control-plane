@@ -4,6 +4,7 @@ import AgentDetail from '@/views/AgentDetail.vue'
 import ErrorPage from '@/views/ErrorPage.vue'
 import ProjectList from '@/views/ProjectList.vue'
 import ProjectDetail from '@/views/ProjectDetail.vue'
+import ServiceCreate from '@/views/ServiceCreate.vue'
 import ServiceDetail from '@/views/ServiceDetail.vue'
 import DeploymentDetail from '@/views/DeploymentDetail.vue'
 import ImageBuildDetail from '@/views/ImageBuildDetail.vue'
@@ -38,6 +39,12 @@ const router = createRouter({
       path: '/projects/:projectId',
       name: 'project-detail',
       component: ProjectDetail,
+      props: true,
+    },
+    {
+      path: '/projects/:projectId/services/new',
+      name: 'service-create',
+      component: ServiceCreate,
       props: true,
     },
     {

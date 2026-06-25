@@ -43,6 +43,7 @@ import {
   createVolumeRow,
   serviceConfigFormToPayload,
 } from '@/features/services/config/model/serviceConfigForm'
+import { resolveBuildBranch } from '@/features/services/create/model/serviceCreateWizard'
 
 const props = defineProps<{ projectId: string; serviceId: string }>()
 const router = useRouter()
@@ -179,6 +180,7 @@ async function load() {
     ])
     project.value = projectData
     service.value = serviceData
+    buildBranch.value = serviceData.default_git_branch || 'main'
     deployments.value = deploymentData
     imageBuilds.value = imageBuildData.items
     imageBuildPage.value = imageBuildData.page
@@ -319,10 +321,10 @@ async function loadImageBuildBranches(showMessage = true) {
   branchesLoading.value = true
   try {
     imageBuildBranches.value = await fetchImageBuildBranches(props.projectId, props.serviceId)
-    if (imageBuildBranches.value.length && !imageBuildBranches.value.includes(buildBranch.value)) {
-      buildBranch.value = imageBuildBranches.value[0]
-    }
-    if (!imageBuildBranches.value.length) buildBranch.value = ''
+    buildBranch.value = resolveBuildBranch(
+      imageBuildBranches.value,
+      service.value?.default_git_branch || buildBranch.value,
+    )
     if (showMessage) ElMessage.success('分支列表已刷新')
   } catch (e: any) {
     imageBuildBranches.value = []

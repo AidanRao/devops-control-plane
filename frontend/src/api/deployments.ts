@@ -24,6 +24,8 @@ export interface DockerService {
   build_enabled: boolean
   build_agent_id: string
   git_repository: string
+  default_git_branch: string
+  dockerfile_path: string
   build_context_dir: string
   ports: string[]
   env: Record<string, string>
@@ -47,6 +49,8 @@ export interface ServicePayload {
   build_enabled: boolean
   build_agent_id: string
   git_repository: string
+  default_git_branch: string
+  dockerfile_path: string
   build_context_dir: string
   ports: string[]
   env: Record<string, string>

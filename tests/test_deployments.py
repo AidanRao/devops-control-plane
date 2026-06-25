@@ -224,6 +224,8 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             build_enabled=True,
             build_agent_id="agent-1",
             git_repository="git@example.com:billing/api.git",
+            default_git_branch="release/2026.06",
+            dockerfile_path="docker/api.Dockerfile",
             build_context_dir="services/api",
         )
         return project, service
@@ -276,6 +278,8 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             build_enabled=True,
             build_agent_id="agent-1",
             git_repository="git@example.com:billing/api.git",
+            default_git_branch="release/2026.06",
+            dockerfile_path="docker/api.Dockerfile",
             build_context_dir="services/api",
         )
         reloaded = self.service_repo.get_service(service.id)
@@ -287,7 +291,15 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(reloaded.build_enabled)
         self.assertEqual(reloaded.build_agent_id, "agent-1")
         self.assertEqual(reloaded.git_repository, "git@example.com:billing/api.git")
+        self.assertEqual(reloaded.default_git_branch, "release/2026.06")
+        self.assertEqual(reloaded.dockerfile_path, "docker/api.Dockerfile")
         self.assertEqual(reloaded.build_context_dir, "services/api")
+
+    def test_service_build_defaults_are_backwards_compatible(self) -> None:
+        _, service = self.create_service()
+
+        self.assertEqual(service.default_git_branch, "main")
+        self.assertEqual(service.dockerfile_path, "Dockerfile")
 
     def test_service_reads_lists_and_updates_registered_image_repository(self) -> None:
         project, service = self.create_service()
@@ -395,12 +407,31 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             self.executor.commands[4],
             "cd $HOME/.devops-control-plane/builds/"
-            f"{service.id}/repo && docker build -t "
+            f"{service.id}/repo && docker build -f docker/api.Dockerfile -t "
             "registry.example.com/billing/api:20260621 services/api",
         )
         self.assertEqual(
             self.executor.commands[5],
             "docker push registry.example.com/billing/api:20260621",
+        )
+
+    async def test_image_build_quotes_dockerfile_path(self) -> None:
+        project, service = self.create_buildable_service()
+        service.dockerfile_path = "docker files/API.Dockerfile"
+        self.service_repo.save_service(service)
+        self.executor.results = [FakeCommandResult(0, "", "")] * 6
+
+        build = self.image_build_service.start_build(
+            project.id,
+            service.id,
+            git_branch="main",
+            image_tag="latest",
+        )
+        await self.image_build_service.run_build_job(build.id)
+
+        self.assertIn(
+            "-f 'docker files/API.Dockerfile'",
+            self.executor.commands[4],
         )
 
     async def test_failed_image_build_stops_later_steps(self) -> None:

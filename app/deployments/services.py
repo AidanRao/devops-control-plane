@@ -211,6 +211,8 @@ class ServiceService:
             build_enabled=bool(values.get("build_enabled") or False),
             build_agent_id=str(values.get("build_agent_id") or "").strip(),
             git_repository=str(values.get("git_repository") or "").strip(),
+            default_git_branch=str(values.get("default_git_branch") or "main").strip() or "main",
+            dockerfile_path=str(values.get("dockerfile_path") or "Dockerfile").strip() or "Dockerfile",
             build_context_dir=str(values.get("build_context_dir") or ".").strip() or ".",
             ports=list(values.get("ports") or []),
             env=dict(values.get("env") or {}),
@@ -251,6 +253,8 @@ class ServiceService:
         service.build_enabled = bool(service.build_enabled)
         service.build_agent_id = service.build_agent_id.strip()
         service.git_repository = service.git_repository.strip()
+        service.default_git_branch = service.default_git_branch.strip() or "main"
+        service.dockerfile_path = service.dockerfile_path.strip() or "Dockerfile"
         service.build_context_dir = service.build_context_dir.strip() or "."
         service.network = service.network.strip()
         service.restart_policy = service.restart_policy.strip() or "unless-stopped"
@@ -287,6 +291,10 @@ class ServiceService:
                 raise ValueError("unknown build agent")
             if not service.git_repository:
                 raise ValueError("git repository is required")
+            if not service.default_git_branch:
+                raise ValueError("default git branch is required")
+            if not service.dockerfile_path:
+                raise ValueError("dockerfile path is required")
             if not service.build_context_dir:
                 raise ValueError("build context directory is required")
         service.health_check_path = self._normalize_health_check_path(service.health_check_path)

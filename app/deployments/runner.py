@@ -263,8 +263,9 @@ class DockerImageBuildRunner:
             ),
             (
                 "Build image",
-                "cd {repo} && docker build -t {image} {context}".format(
+                "cd {repo} && docker build -f {dockerfile} -t {image} {context}".format(
                     repo=repo_dir,
+                    dockerfile=shlex.quote(service.dockerfile_path),
                     image=shlex.quote(build.resolved_image),
                     context=shlex.quote(build.build_context_dir),
                 ),

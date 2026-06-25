@@ -30,6 +30,8 @@ class DockerService:
     build_enabled: bool = False
     build_agent_id: str = ""
     git_repository: str = ""
+    default_git_branch: str = "main"
+    dockerfile_path: str = "Dockerfile"
     build_context_dir: str = "."
     ports: List[str] = field(default_factory=list)
     env: Dict[str, str] = field(default_factory=dict)

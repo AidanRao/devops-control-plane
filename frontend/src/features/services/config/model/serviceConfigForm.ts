@@ -24,9 +24,12 @@ export interface ServiceConfigForm {
   defaultAgentId: string
   containerName: string
   imageRepositoryId: string
+  imageRepositoryName: string
   buildEnabled: boolean
   buildAgentId: string
   gitRepository: string
+  defaultGitBranch: string
+  dockerfilePath: string
   buildContextDir: string
   network: string
   restartPolicy: string
@@ -80,9 +83,12 @@ export function createServiceConfigForm(): ServiceConfigForm {
     defaultAgentId: '',
     containerName: '',
     imageRepositoryId: '',
+    imageRepositoryName: '',
     buildEnabled: false,
     buildAgentId: '',
     gitRepository: '',
+    defaultGitBranch: 'main',
+    dockerfilePath: 'Dockerfile',
     buildContextDir: '.',
     network: '',
     restartPolicy: 'unless-stopped',
@@ -106,9 +112,13 @@ export function serviceConfigToForm(
     defaultAgentId: config?.default_agent_id || fallbackAgentId,
     containerName: config?.container_name ?? '',
     imageRepositoryId: config?.image_repository_id ?? '',
+    imageRepositoryName:
+      config && 'image_repository' in config ? config.image_repository ?? '' : '',
     buildEnabled: config?.build_enabled ?? false,
     buildAgentId: config?.build_agent_id || fallbackAgentId,
     gitRepository: config?.git_repository ?? '',
+    defaultGitBranch: config?.default_git_branch ?? 'main',
+    dockerfilePath: config?.dockerfile_path ?? 'Dockerfile',
     buildContextDir: config?.build_context_dir ?? '.',
     network: config?.network ?? '',
     restartPolicy: config?.restart_policy ?? 'unless-stopped',
@@ -180,6 +190,8 @@ export function serviceConfigFormToPayload(form: ServiceConfigForm): ServicePayl
     build_enabled: form.buildEnabled,
     build_agent_id: form.buildEnabled ? form.buildAgentId.trim() : '',
     git_repository: form.buildEnabled ? form.gitRepository.trim() : '',
+    default_git_branch: form.buildEnabled ? form.defaultGitBranch.trim() || 'main' : 'main',
+    dockerfile_path: form.buildEnabled ? form.dockerfilePath.trim() || 'Dockerfile' : 'Dockerfile',
     build_context_dir: form.buildEnabled ? form.buildContextDir.trim() || '.' : '.',
     ports: compactPorts(form),
     env: compactEnv(form),
@@ -202,7 +214,16 @@ export function validateServicePayload(payload: ServicePayload) {
     throw new Error('服务名称、Agent、容器名和镜像仓库不能为空')
   }
 
-  if (payload.build_enabled && (!payload.build_agent_id || !payload.git_repository || !payload.build_context_dir)) {
-    throw new Error('启用镜像构建时需要填写构建 Agent、Git 仓库和工作目录')
+  if (
+    payload.build_enabled
+    && (
+      !payload.build_agent_id
+      || !payload.git_repository
+      || !payload.default_git_branch
+      || !payload.dockerfile_path
+      || !payload.build_context_dir
+    )
+  ) {
+    throw new Error('启用镜像构建时需要填写构建 Agent、Git 仓库、默认分支、Dockerfile 和工作目录')
   }
 }

@@ -109,6 +109,8 @@ def _service_view(service) -> ServiceView:
         build_enabled=service.build_enabled,
         build_agent_id=service.build_agent_id,
         git_repository=service.git_repository,
+        default_git_branch=service.default_git_branch,
+        dockerfile_path=service.dockerfile_path,
         build_context_dir=service.build_context_dir,
         ports=service.ports,
         env=service.env,
