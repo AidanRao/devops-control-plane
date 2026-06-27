@@ -22,6 +22,17 @@ class Project:
 
 
 @dataclass
+class ProjectNetwork:
+    id: str
+    project_id: str
+    name: str
+    docker_name: str
+    driver: str = "bridge"
+    created_at: datetime = field(default_factory=utcnow)
+    updated_at: datetime = field(default_factory=utcnow)
+
+
+@dataclass
 class DockerService:
     id: str
     project_id: str
@@ -42,7 +53,9 @@ class DockerService:
     ports: List[str] = field(default_factory=list)
     env: Dict[str, str] = field(default_factory=dict)
     volumes: List[str] = field(default_factory=list)
-    network: str = ""
+    network_id: str = ""
+    network_name: str = ""
+    network_docker_name: str = ""
     restart_policy: str = "unless-stopped"
     health_check_port: int = 0
     health_check_path: str = "/"

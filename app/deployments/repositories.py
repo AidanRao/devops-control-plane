@@ -10,6 +10,7 @@ from ..db.schema import (
     deployments,
     image_build_steps,
     image_builds,
+    project_networks,
     projects,
     services,
 )
@@ -20,6 +21,7 @@ from .domain import (
     ImageBuild,
     ImageBuildStep,
     Project,
+    ProjectNetwork,
     utcnow,
 )
 
@@ -35,6 +37,26 @@ class ProjectRepository(Protocol):
         ...
 
     def delete_project(self, project_id: str) -> bool:
+        ...
+
+
+class ProjectNetworkRepository(Protocol):
+    def list_networks(self, project_id: str) -> List[ProjectNetwork]:
+        ...
+
+    def get_network(self, network_id: str) -> Optional[ProjectNetwork]:
+        ...
+
+    def find_by_docker_name(self, docker_name: str) -> Optional[ProjectNetwork]:
+        ...
+
+    def save_network(self, network: ProjectNetwork) -> ProjectNetwork:
+        ...
+
+    def delete_network(self, network_id: str) -> bool:
+        ...
+
+    def count_services(self, network_id: str) -> int:
         ...
 
 
@@ -172,6 +194,94 @@ class PostgresProjectRepository:
             id=row["id"],
             name=row["name"],
             description=row["description"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+
+class PostgresProjectNetworkRepository:
+    def __init__(self, session_factory) -> None:
+        self.session_factory = session_factory
+
+    def list_networks(self, project_id: str) -> List[ProjectNetwork]:
+        stmt = (
+            select(project_networks)
+            .where(project_networks.c.project_id == project_id)
+            .order_by(project_networks.c.created_at)
+        )
+        with self.session_factory() as session:
+            rows = session.execute(stmt).mappings().all()
+            return [self._network(row) for row in rows]
+
+    def get_network(self, network_id: str) -> Optional[ProjectNetwork]:
+        with self.session_factory() as session:
+            row = session.execute(
+                select(project_networks).where(project_networks.c.id == network_id)
+            ).mappings().first()
+            return self._network(row) if row else None
+
+    def find_by_docker_name(self, docker_name: str) -> Optional[ProjectNetwork]:
+        with self.session_factory() as session:
+            row = session.execute(
+                select(project_networks).where(project_networks.c.docker_name == docker_name)
+            ).mappings().first()
+            return self._network(row) if row else None
+
+    def save_network(self, network: ProjectNetwork) -> ProjectNetwork:
+        network.updated_at = utcnow()
+        with self.session_factory.begin() as session:
+            existing_created_at = session.execute(
+                select(project_networks.c.created_at).where(project_networks.c.id == network.id)
+            ).scalar_one_or_none()
+            values = {
+                "project_id": network.project_id,
+                "name": network.name,
+                "docker_name": network.docker_name,
+                "driver": network.driver,
+                "updated_at": network.updated_at,
+            }
+            if existing_created_at is None:
+                session.execute(
+                    project_networks.insert().values(
+                        id=network.id,
+                        created_at=network.created_at,
+                        **values,
+                    )
+                )
+            else:
+                network.created_at = existing_created_at
+                session.execute(
+                    project_networks.update()
+                    .where(project_networks.c.id == network.id)
+                    .values(**values)
+                )
+        return network
+
+    def delete_network(self, network_id: str) -> bool:
+        with self.session_factory.begin() as session:
+            exists = session.execute(
+                select(project_networks.c.id).where(project_networks.c.id == network_id)
+            ).first()
+            if not exists:
+                return False
+            session.execute(delete(project_networks).where(project_networks.c.id == network_id))
+            return True
+
+    def count_services(self, network_id: str) -> int:
+        with self.session_factory() as session:
+            return int(
+                session.execute(
+                    select(func.count()).select_from(services).where(services.c.network_id == network_id)
+                ).scalar_one()
+            )
+
+    def _network(self, row) -> ProjectNetwork:
+        return ProjectNetwork(
+            id=row["id"],
+            project_id=row["project_id"],
+            name=row["name"],
+            docker_name=row["docker_name"],
+            driver=row["driver"] or "bridge",
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )

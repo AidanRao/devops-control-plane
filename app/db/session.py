@@ -15,6 +15,19 @@ def ensure_build_columns(target_engine) -> None:
     inspector = inspect(target_engine)
     table_names = set(inspector.get_table_names())
     statements = []
+    if "project_networks" not in table_names and "projects" in table_names:
+        statements.append(
+            "CREATE TABLE project_networks ("
+            "id VARCHAR(64) PRIMARY KEY, "
+            "project_id VARCHAR(64) NOT NULL, "
+            "name VARCHAR(100) NOT NULL, "
+            "docker_name VARCHAR(200) NOT NULL UNIQUE, "
+            "driver VARCHAR(40) NOT NULL DEFAULT 'bridge', "
+            "created_at DATETIME NOT NULL, "
+            "updated_at DATETIME NOT NULL, "
+            "FOREIGN KEY(project_id) REFERENCES projects (id) ON DELETE CASCADE"
+            ")"
+        )
     if "services" in table_names:
         existing = {column["name"] for column in inspector.get_columns("services")}
         service_additions = {
@@ -37,6 +50,10 @@ def ensure_build_columns(target_engine) -> None:
             "build_timeout_minutes": (
                 "ALTER TABLE services ADD COLUMN "
                 "build_timeout_minutes INTEGER NOT NULL DEFAULT 10"
+            ),
+            "network_id": (
+                "ALTER TABLE services ADD COLUMN "
+                "network_id VARCHAR(64)"
             ),
         }
         statements.extend(

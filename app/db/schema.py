@@ -146,6 +146,18 @@ projects = Table(
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
 
+project_networks = Table(
+    "project_networks",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("project_id", String(64), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("name", String(100), nullable=False),
+    Column("docker_name", String(200), nullable=False, unique=True),
+    Column("driver", String(40), nullable=False, default="bridge"),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
 services = Table(
     "services",
     metadata,
@@ -173,7 +185,7 @@ services = Table(
     Column("ports", JSON, nullable=False, default=list),
     Column("env", JSON, nullable=False, default=dict),
     Column("volumes", JSON, nullable=False, default=list),
-    Column("network", String(200), nullable=False, default=""),
+    Column("network_id", String(64), ForeignKey("project_networks.id", ondelete="SET NULL"), nullable=True, index=True),
     Column("restart_policy", String(80), nullable=False, default="unless-stopped"),
     Column("health_check_port", Integer, nullable=False, default=0),
     Column("health_check_path", Text, nullable=False, default="/"),

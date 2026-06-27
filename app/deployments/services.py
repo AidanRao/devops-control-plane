@@ -12,11 +12,13 @@ from .domain import (
     ImageBuild,
     ImageBuildPage,
     Project,
+    ProjectNetwork,
     utcnow,
 )
 from .repositories import (
     DeploymentRepository,
     ImageBuildRepository,
+    ProjectNetworkRepository,
     ProjectRepository,
     ServiceRepository,
 )
@@ -182,6 +184,85 @@ class ProjectService:
 
     def delete_project(self, project_id: str) -> bool:
         return self.repository.delete_project(project_id)
+
+
+class ProjectNetworkService:
+    def __init__(
+        self,
+        repository: ProjectNetworkRepository,
+        project_repository: ProjectRepository,
+    ) -> None:
+        self.repository = repository
+        self.project_repository = project_repository
+
+    def list_networks(self, project_id: str) -> List[ProjectNetwork]:
+        self._require_project(project_id)
+        return self.repository.list_networks(project_id)
+
+    def get_network(self, project_id: str, network_id: str) -> Optional[ProjectNetwork]:
+        network = self.repository.get_network(network_id)
+        if network is None or network.project_id != project_id:
+            return None
+        return network
+
+    def create_network(self, project_id: str, name: str, docker_name: str) -> ProjectNetwork:
+        self._require_project(project_id)
+        network = ProjectNetwork(
+            id=str(uuid.uuid4()),
+            project_id=project_id,
+            name=self._clean_name(name),
+            docker_name=self._clean_docker_name(docker_name),
+            driver="bridge",
+        )
+        self._ensure_docker_name_available(network.docker_name)
+        return self.repository.save_network(network)
+
+    def update_network(
+        self,
+        project_id: str,
+        network_id: str,
+        name: str,
+        docker_name: str,
+    ) -> ProjectNetwork:
+        network = self.get_network(project_id, network_id)
+        if network is None:
+            raise KeyError("project network not found")
+        next_docker_name = self._clean_docker_name(docker_name)
+        existing = self.repository.find_by_docker_name(next_docker_name)
+        if existing is not None and existing.id != network.id:
+            raise ValueError("docker network name already exists")
+        network.name = self._clean_name(name)
+        network.docker_name = next_docker_name
+        network.driver = "bridge"
+        return self.repository.save_network(network)
+
+    def delete_network(self, project_id: str, network_id: str) -> bool:
+        network = self.get_network(project_id, network_id)
+        if network is None:
+            return False
+        if self.repository.count_services(network.id):
+            raise ValueError("project network is used by service")
+        return self.repository.delete_network(network.id)
+
+    def _require_project(self, project_id: str) -> None:
+        if self.project_repository.get_project(project_id) is None:
+            raise KeyError("project not found")
+
+    def _clean_name(self, value: str) -> str:
+        clean = str(value or "").strip()
+        if not clean:
+            raise ValueError("network name is required")
+        return clean
+
+    def _clean_docker_name(self, value: str) -> str:
+        clean = str(value or "").strip()
+        if not clean:
+            raise ValueError("docker network name is required")
+        return clean
+
+    def _ensure_docker_name_available(self, docker_name: str) -> None:
+        if self.repository.find_by_docker_name(docker_name) is not None:
+            raise ValueError("docker network name already exists")
 
 
 class ServiceService:
