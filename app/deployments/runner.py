@@ -47,6 +47,18 @@ class DockerDeploymentRunner:
             deployment.status = "Failed"
             return
 
+        if service.network_docker_name:
+            result = await self._execute_step(
+                deployment,
+                "Ensure Docker network",
+                self._docker_network_command(service.network_docker_name),
+            )
+            if result.exit_code != 0:
+                deployment.status = "Failed"
+                return
+        else:
+            self._add_skipped_step(deployment, "Ensure Docker network")
+
         result = await self._execute_step(
             deployment,
             "Inspect old container",
@@ -196,6 +208,13 @@ class DockerDeploymentRunner:
                 started_at=now,
                 finished_at=now,
             )
+        )
+
+    def _docker_network_command(self, docker_name: str) -> str:
+        quoted = shlex.quote(docker_name)
+        return (
+            f"docker network inspect {quoted} || "
+            f"docker network create --driver bridge {quoted}"
         )
 
     def _docker_run_command(self, service: DockerService, resolved_image: str) -> str:

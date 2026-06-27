@@ -218,6 +218,21 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         )
         return project, service
 
+    def create_networked_service(self):
+        project = self.project_service.create_project("Joinup", "joinup services")
+        network = self.network_service.create_network(project.id, "Joinup", "joinup")
+        service = self.service_service.create_service(
+            project_id=project.id,
+            name="gateway",
+            default_agent_id="agent-1",
+            container_name="gateway",
+            image_repository_id=self.image_repository.id,
+            ports=["8080:8088"],
+            network_id=network.id,
+            restart_policy="always",
+        )
+        return project, service
+
     def create_buildable_service(self):
         project = self.project_service.create_project("Billing", "core billing")
         service = self.service_service.create_service(
@@ -813,6 +828,7 @@ services:
         self.assertEqual(deployment.status, "Succeeded")
         self.assertEqual([step.name for step in deployment.steps], [
             "Pull image",
+            "Ensure Docker network",
             "Inspect old container",
             "Stop old container",
             "Remove old container",
@@ -820,8 +836,52 @@ services:
             "Verify container running",
             "HTTP health check",
         ])
-        self.assertEqual(deployment.steps[2].status, "Skipped")
+        self.assertEqual(deployment.steps[1].status, "Skipped")
+        self.assertEqual(deployment.steps[3].status, "Skipped")
         self.assertEqual(deployment.steps[-1].status, "Skipped")
+
+    async def test_deployment_creates_missing_project_network_before_replacing_container(self):
+        project, service = self.create_networked_service()
+        self.executor.results = [
+            FakeCommandResult(0, "pulled\n", ""),
+            FakeCommandResult(0, "joinup\n", ""),
+            FakeCommandResult(1, "", "not found\n"),
+            FakeCommandResult(0, "new-id\n", ""),
+            FakeCommandResult(0, "true\n", ""),
+        ]
+
+        deployment = self.deployment_service.start_deployment(project.id, service.id, "latest")
+        deployment = await self.deployment_service.run_deployment_job(deployment.id)
+
+        self.assertEqual(deployment.status, "Succeeded")
+        self.assertEqual([step.name for step in deployment.steps[:3]], [
+            "Pull image",
+            "Ensure Docker network",
+            "Inspect old container",
+        ])
+        self.assertEqual(
+            deployment.steps[1].command,
+            "docker network inspect joinup || docker network create --driver bridge joinup",
+        )
+        self.assertIn("--network joinup", deployment.steps[5].command)
+
+    async def test_network_failure_does_not_remove_old_container(self):
+        project, service = self.create_networked_service()
+        self.executor.results = [
+            FakeCommandResult(0, "pulled\n", ""),
+            FakeCommandResult(1, "", "permission denied\n"),
+        ]
+
+        deployment = self.deployment_service.start_deployment(project.id, service.id, "latest")
+        deployment = await self.deployment_service.run_deployment_job(deployment.id)
+
+        self.assertEqual(deployment.status, "Failed")
+        self.assertEqual([step.name for step in deployment.steps], [
+            "Pull image",
+            "Ensure Docker network",
+        ])
+        self.assertNotIn("docker stop gateway", self.executor.commands)
+        self.assertNotIn("docker rm gateway", self.executor.commands)
 
     async def test_failed_docker_step_marks_deployment_failed(self):
         project, service = self.create_service()
