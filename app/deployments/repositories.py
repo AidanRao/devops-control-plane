@@ -292,7 +292,20 @@ class PostgresServiceRepository:
         self.session_factory = session_factory
 
     def list_services(self, project_id: Optional[str] = None) -> List[DockerService]:
-        stmt = select(services).order_by(services.c.created_at)
+        stmt = (
+            select(
+                services,
+                project_networks.c.name.label("network_name"),
+                project_networks.c.docker_name.label("network_docker_name"),
+            )
+            .select_from(
+                services.outerjoin(
+                    project_networks,
+                    services.c.network_id == project_networks.c.id,
+                )
+            )
+            .order_by(services.c.created_at)
+        )
         if project_id is not None:
             stmt = stmt.where(services.c.project_id == project_id)
         with self.session_factory() as session:
@@ -302,7 +315,18 @@ class PostgresServiceRepository:
     def get_service(self, service_id: str) -> Optional[DockerService]:
         with self.session_factory() as session:
             row = session.execute(
-                select(services).where(services.c.id == service_id)
+                select(
+                    services,
+                    project_networks.c.name.label("network_name"),
+                    project_networks.c.docker_name.label("network_docker_name"),
+                )
+                .select_from(
+                    services.outerjoin(
+                        project_networks,
+                        services.c.network_id == project_networks.c.id,
+                    )
+                )
+                .where(services.c.id == service_id)
             ).mappings().first()
             return self._service(row) if row else None
 
@@ -330,7 +354,7 @@ class PostgresServiceRepository:
                 "ports": service.ports,
                 "env": service.env,
                 "volumes": service.volumes,
-                "network": service.network,
+                "network_id": service.network_id or None,
                 "restart_policy": service.restart_policy,
                 "health_check_port": service.health_check_port,
                 "health_check_path": service.health_check_path,
@@ -386,7 +410,9 @@ class PostgresServiceRepository:
             ports=list(row["ports"] or []),
             env=dict(row["env"] or {}),
             volumes=list(row["volumes"] or []),
-            network=row["network"] or "",
+            network_id=row.get("network_id") or "",
+            network_name=row.get("network_name") or "",
+            network_docker_name=row.get("network_docker_name") or "",
             restart_policy=row["restart_policy"] or "unless-stopped",
             health_check_port=row["health_check_port"] or 0,
             health_check_path=row["health_check_path"] or "/",

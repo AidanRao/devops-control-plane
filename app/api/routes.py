@@ -50,6 +50,9 @@ from ..schemas.rest import (
     ImageTagsResponse,
     ImageTagView,
     ListTerminalSessionsResponse,
+    ProjectNetworkPayload,
+    ProjectNetworkView,
+    ProjectNetworksResponse,
     ProjectPayload,
     ProjectsResponse,
     ProjectView,
@@ -73,6 +76,7 @@ from ..deployments import (
     deployment_service,
     image_build_service,
     image_registry_service,
+    project_network_service,
     project_service,
     service_service,
 )
@@ -106,6 +110,18 @@ def _project_view(project) -> ProjectView:
     )
 
 
+def _project_network_view(network) -> ProjectNetworkView:
+    return ProjectNetworkView(
+        id=network.id,
+        project_id=network.project_id,
+        name=network.name,
+        docker_name=network.docker_name,
+        driver=network.driver,
+        created_at=network.created_at,
+        updated_at=network.updated_at,
+    )
+
+
 def _service_view(service) -> ServiceView:
     return ServiceView(
         id=service.id,
@@ -127,7 +143,9 @@ def _service_view(service) -> ServiceView:
         ports=service.ports,
         env=service.env,
         volumes=service.volumes,
-        network=service.network,
+        network_id=service.network_id,
+        network_name=service.network_name,
+        network_docker_name=service.network_docker_name,
         restart_policy=service.restart_policy,
         health_check_port=service.health_check_port,
         health_check_path=service.health_check_path,
@@ -440,6 +458,8 @@ def _map_domain_error(exc: Exception) -> HTTPException:
         )
     if isinstance(exc, NamespaceNotEmptyError):
         return HTTPException(status_code=409, detail=message)
+    if "already exists" in message or "is used by service" in message:
+        return HTTPException(status_code=409, detail=message)
     if "already running" in message:
         return HTTPException(status_code=409, detail=message)
     if "offline" in message:
@@ -507,6 +527,61 @@ async def update_project_endpoint(project_id: str, body: ProjectPayload) -> Proj
 async def delete_project_endpoint(project_id: str) -> dict:
     if not project_service.delete_project(project_id):
         raise HTTPException(status_code=404, detail="project not found")
+    return {"ok": True}
+
+
+@router.get("/projects/{project_id}/networks", response_model=ProjectNetworksResponse)
+async def list_project_networks_endpoint(project_id: str) -> ProjectNetworksResponse:
+    try:
+        return ProjectNetworksResponse(
+            items=[
+                _project_network_view(item)
+                for item in project_network_service.list_networks(project_id)
+            ]
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.post("/projects/{project_id}/networks", response_model=ProjectNetworkView)
+async def create_project_network_endpoint(
+    project_id: str,
+    body: ProjectNetworkPayload,
+) -> ProjectNetworkView:
+    try:
+        return _project_network_view(
+            project_network_service.create_network(project_id, body.name, body.docker_name)
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.put("/projects/{project_id}/networks/{network_id}", response_model=ProjectNetworkView)
+async def update_project_network_endpoint(
+    project_id: str,
+    network_id: str,
+    body: ProjectNetworkPayload,
+) -> ProjectNetworkView:
+    try:
+        return _project_network_view(
+            project_network_service.update_network(
+                project_id,
+                network_id,
+                body.name,
+                body.docker_name,
+            )
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.delete("/projects/{project_id}/networks/{network_id}")
+async def delete_project_network_endpoint(project_id: str, network_id: str) -> dict:
+    try:
+        if not project_network_service.delete_network(project_id, network_id):
+            raise HTTPException(status_code=404, detail="project network not found")
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
     return {"ok": True}
 
 

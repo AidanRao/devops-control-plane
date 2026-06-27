@@ -117,6 +117,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         from app.deployments.repositories import (
             PostgresDeploymentRepository,
             PostgresImageBuildRepository,
+            PostgresProjectNetworkRepository,
             PostgresProjectRepository,
             PostgresServiceRepository,
         )
@@ -124,6 +125,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         from app.deployments.services import (
             DeploymentService,
             ImageBuildService,
+            ProjectNetworkService,
             ProjectService,
             ServiceService,
         )
@@ -134,6 +136,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         metadata.create_all(self.engine)
         self.session_factory = sessionmaker(bind=self.engine, future=True)
         self.project_repo = PostgresProjectRepository(self.session_factory)
+        self.network_repo = PostgresProjectNetworkRepository(self.session_factory)
         self.service_repo = PostgresServiceRepository(self.session_factory)
         self.deployment_repo = PostgresDeploymentRepository(self.session_factory)
         self.image_build_repo = PostgresImageBuildRepository(self.session_factory)
@@ -156,11 +159,13 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             "api",
         )
         self.project_service = ProjectService(self.project_repo)
+        self.network_service = ProjectNetworkService(self.network_repo, self.project_repo)
         self.service_service = ServiceService(
             self.service_repo,
             self.project_repo,
             agent_exists=lambda agent_id: agent_id == "agent-1",
             image_registry_service=self.image_registry_service,
+            network_repository=self.network_repo,
         )
         self.executor = FakeCommandExecutor()
         self.runner = DockerDeploymentRunner(self.executor, sleep=_no_sleep)
@@ -243,20 +248,45 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.project_service.get_project(project.id))
 
     def test_project_network_rejects_duplicate_docker_name(self) -> None:
-        from app.deployments.repositories import PostgresProjectNetworkRepository
-        from app.deployments.services import ProjectNetworkService
-
-        network_service = ProjectNetworkService(
-            PostgresProjectNetworkRepository(self.session_factory),
-            self.project_repo,
-        )
         first = self.project_service.create_project("Joinup")
         second = self.project_service.create_project("Billing")
 
-        network_service.create_network(first.id, "Joinup", "joinup")
+        self.network_service.create_network(first.id, "Joinup", "joinup")
 
         with self.assertRaisesRegex(ValueError, "docker network name already exists"):
-            network_service.create_network(second.id, "Joinup Copy", "joinup")
+            self.network_service.create_network(second.id, "Joinup Copy", "joinup")
+
+    def test_service_can_select_project_network(self) -> None:
+        project = self.project_service.create_project("Joinup")
+        network = self.network_service.create_network(project.id, "Joinup", "joinup")
+
+        service = self.service_service.create_service(
+            project_id=project.id,
+            name="gateway",
+            default_agent_id="agent-1",
+            container_name="gateway",
+            image_repository_id=self.image_repository.id,
+            network_id=network.id,
+        )
+
+        self.assertEqual(service.network_id, network.id)
+        self.assertEqual(service.network_name, "Joinup")
+        self.assertEqual(service.network_docker_name, "joinup")
+
+    def test_service_rejects_network_from_another_project(self) -> None:
+        first = self.project_service.create_project("Joinup")
+        second = self.project_service.create_project("Billing")
+        network = self.network_service.create_network(first.id, "Joinup", "joinup")
+
+        with self.assertRaisesRegex(ValueError, "project network does not belong to project"):
+            self.service_service.create_service(
+                project_id=second.id,
+                name="api",
+                default_agent_id="agent-1",
+                container_name="billing-api",
+                image_repository_id=self.image_repository.id,
+                network_id=network.id,
+            )
 
     def test_service_requires_known_default_agent(self) -> None:
         project = self.project_service.create_project("Billing")

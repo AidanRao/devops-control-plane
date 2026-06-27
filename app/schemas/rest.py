@@ -170,6 +170,23 @@ class ProjectsResponse(BaseModel):
     items: List[ProjectView] = Field(default_factory=list)
 
 
+class ProjectNetworkPayload(BaseModel):
+    name: str = Field(..., max_length=100)
+    docker_name: str = Field(..., max_length=200)
+
+
+class ProjectNetworkView(ProjectNetworkPayload):
+    id: str
+    project_id: str
+    driver: str = "bridge"
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProjectNetworksResponse(BaseModel):
+    items: List[ProjectNetworkView] = Field(default_factory=list)
+
+
 class ImageRegistryPayload(BaseModel):
     name: str = Field(..., max_length=120)
     registry_type: str = Field(default="aliyun_acr", max_length=60)
@@ -297,7 +314,7 @@ class ServicePayload(BaseModel):
     ports: List[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
     volumes: List[str] = Field(default_factory=list)
-    network: str = Field(default="", max_length=200)
+    network_id: str = Field(default="", max_length=64)
     restart_policy: str = Field(default="unless-stopped", max_length=80)
     health_check_port: int = Field(default=0, ge=0)
     health_check_path: str = Field(default="/", max_length=500)
@@ -323,6 +340,8 @@ class ServiceView(ServicePayload):
     id: str
     project_id: str
     image_repository: str = ""
+    network_name: str = ""
+    network_docker_name: str = ""
     created_at: datetime
     updated_at: datetime
 

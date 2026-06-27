@@ -272,11 +272,13 @@ class ServiceService:
         project_repository: ProjectRepository,
         agent_exists: Callable[[str], bool],
         image_registry_service: ImageRegistryService,
+        network_repository: ProjectNetworkRepository,
     ) -> None:
         self.repository = repository
         self.project_repository = project_repository
         self.agent_exists = agent_exists
         self.image_registry_service = image_registry_service
+        self.network_repository = network_repository
 
     def list_services(self, project_id: str) -> List[DockerService]:
         self._require_project(project_id)
@@ -311,7 +313,7 @@ class ServiceService:
             ports=list(values.get("ports") or []),
             env=dict(values.get("env") or {}),
             volumes=list(values.get("volumes") or []),
-            network=str(values.get("network") or "").strip(),
+            network_id=str(values.get("network_id") or "").strip(),
             restart_policy=str(values.get("restart_policy") or "unless-stopped").strip(),
             health_check_port=int(values.get("health_check_port") or 0),
             health_check_path=str(values.get("health_check_path") or "/").strip(),
@@ -355,7 +357,7 @@ class ServiceService:
         service.build_timeout_minutes = int(service.build_timeout_minutes or 10)
         if not service.multi_platform_build_enabled:
             service.build_platforms = []
-        service.network = service.network.strip()
+        service.network_id = str(service.network_id or "").strip()
         service.restart_policy = service.restart_policy.strip() or "unless-stopped"
         service.health_check_path = self._normalize_health_check_path(service.health_check_path)
         self._validate_service(service)
@@ -420,6 +422,17 @@ class ServiceService:
             raise ValueError("health check interval must not be negative")
         if service.health_check_retries <= 0:
             raise ValueError("health check retries must be positive")
+        if service.network_id:
+            network = self.network_repository.get_network(service.network_id)
+            if network is None:
+                raise KeyError("project network not found")
+            if network.project_id != service.project_id:
+                raise ValueError("project network does not belong to project")
+            service.network_name = network.name
+            service.network_docker_name = network.docker_name
+        else:
+            service.network_name = ""
+            service.network_docker_name = ""
 
     def _normalize_health_check_path(self, path: str) -> str:
         cleaned = str(path or "/").strip() or "/"

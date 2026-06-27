@@ -153,6 +153,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         from app.deployments.domain import CommandExecutionResult
         from app.deployments.repositories import (
             PostgresDeploymentRepository,
+            PostgresProjectNetworkRepository,
             PostgresProjectRepository,
             PostgresServiceRepository,
         )
@@ -162,6 +163,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         from app.image_registries.repositories import PostgresImageRegistryRepository
 
         project_repo = PostgresProjectRepository(self.session_factory)
+        network_repo = PostgresProjectNetworkRepository(self.session_factory)
         service_repo = PostgresServiceRepository(self.session_factory)
         deployment_repo = PostgresDeploymentRepository(self.session_factory)
         image_registry_service = ImageRegistryService(
@@ -181,6 +183,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
             project_repo,
             agent_exists=lambda agent_id: agent_id == "agent-1",
             image_registry_service=image_registry_service,
+            network_repository=network_repo,
         )
         runner = DockerDeploymentRunner(
             FakeCommandExecutor(
@@ -222,6 +225,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reloaded.steps[0].name, "Pull image")
         reloaded_service = service_repo.get_service(service.id)
         self.assertEqual(reloaded_service.ports, ["8080:80"])
+        self.assertEqual(reloaded_service.network_id, service.network_id)
         self.assertEqual(reloaded_service.default_git_branch, "release/2026.06")
         self.assertEqual(reloaded_service.dockerfile_path, "docker/api.Dockerfile")
 
@@ -266,6 +270,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         from app.deployments.domain import CommandExecutionResult
         from app.deployments.repositories import (
             PostgresImageBuildRepository,
+            PostgresProjectNetworkRepository,
             PostgresProjectRepository,
             PostgresServiceRepository,
         )
@@ -275,6 +280,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         from app.image_registries.repositories import PostgresImageRegistryRepository
 
         project_repo = PostgresProjectRepository(self.session_factory)
+        network_repo = PostgresProjectNetworkRepository(self.session_factory)
         service_repo = PostgresServiceRepository(self.session_factory)
         build_repo = PostgresImageBuildRepository(self.session_factory)
         image_registry_service = ImageRegistryService(
@@ -294,6 +300,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
             project_repo,
             agent_exists=lambda agent_id: agent_id == "agent-1",
             image_registry_service=image_registry_service,
+            network_repository=network_repo,
         )
         build_service = ImageBuildService(
             build_repo,
@@ -345,6 +352,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         from app.deployments.repositories import (
             PostgresDeploymentRepository,
             PostgresImageBuildRepository,
+            PostgresProjectNetworkRepository,
             PostgresProjectRepository,
             PostgresServiceRepository,
         )
@@ -361,6 +369,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         metadata.create_all(engine)
         session_factory = sessionmaker(bind=engine, future=True)
         project_repo = PostgresProjectRepository(session_factory)
+        network_repo = PostgresProjectNetworkRepository(session_factory)
         service_repo = PostgresServiceRepository(session_factory)
         deployment_repo = PostgresDeploymentRepository(session_factory)
         build_repo = PostgresImageBuildRepository(session_factory)
@@ -381,6 +390,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
             project_repo,
             agent_exists=lambda agent_id: agent_id == "agent-1",
             image_registry_service=image_registry_service,
+            network_repository=network_repo,
         )
         project = project_service.create_project("Billing")
         service = service_service.create_service(

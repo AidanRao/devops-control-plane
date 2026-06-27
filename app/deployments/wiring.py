@@ -8,11 +8,18 @@ from ..image_registries.repositories import PostgresImageRegistryRepository
 from .repositories import (
     PostgresDeploymentRepository,
     PostgresImageBuildRepository,
+    PostgresProjectNetworkRepository,
     PostgresProjectRepository,
     PostgresServiceRepository,
 )
 from .runner import AgentCommandExecutor, DockerDeploymentRunner, DockerImageBuildRunner
-from .services import DeploymentService, ImageBuildService, ProjectService, ServiceService
+from .services import (
+    DeploymentService,
+    ImageBuildService,
+    ProjectNetworkService,
+    ProjectService,
+    ServiceService,
+)
 from .containers import ContainerRuntimeService, InMemoryContainerResourceHistoryStore
 from .prechecks import BuildPrecheckService, InMemoryBuildPrecheckStore
 
@@ -37,12 +44,17 @@ def _agent_online(agent_id: str) -> bool:
 
 
 project_repository = PostgresProjectRepository(SessionLocal)
+project_network_repository = PostgresProjectNetworkRepository(SessionLocal)
 service_repository = PostgresServiceRepository(SessionLocal)
 deployment_repository = PostgresDeploymentRepository(SessionLocal)
 image_build_repository = PostgresImageBuildRepository(SessionLocal)
 image_registry_repository = PostgresImageRegistryRepository(SessionLocal)
 
 project_service = ProjectService(project_repository)
+project_network_service = ProjectNetworkService(
+    project_network_repository,
+    project_repository,
+)
 image_registry_service = ImageRegistryService(
     image_registry_repository,
     client_factory=create_registry_client,
@@ -56,6 +68,7 @@ service_service = ServiceService(
     project_repository,
     agent_exists=_agent_exists,
     image_registry_service=image_registry_service,
+    network_repository=project_network_repository,
 )
 deployment_runner = DockerDeploymentRunner(AgentCommandExecutor())
 image_build_runner = DockerImageBuildRunner(AgentCommandExecutor())

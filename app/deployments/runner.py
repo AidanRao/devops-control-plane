@@ -208,8 +208,8 @@ class DockerDeploymentRunner:
             parts.extend(["-e", f"{key}={value}"])
         for volume in service.volumes:
             parts.extend(["-v", volume])
-        if service.network:
-            parts.extend(["--network", service.network])
+        if service.network_docker_name:
+            parts.extend(["--network", service.network_docker_name])
         parts.append(resolved_image)
         return " ".join(shlex.quote(part) for part in parts)
 
