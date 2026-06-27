@@ -1,9 +1,16 @@
+from dataclasses import asdict
+
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 
 from ..schemas.rest import (
     AgentCommandHistoryResponse,
     AgentsResponse,
     AgentInfo,
+    BuildPrecheckGroupView,
+    BuildPrecheckInputView,
+    BuildPrecheckItemView,
+    BuildPrecheckRequest,
+    BuildPrecheckView,
     ContainerActionResponse,
     ContainerLogsView,
     ContainerResourceHistoryPointView,
@@ -61,6 +68,7 @@ from ..services.commands import (
 )
 from ..services.agent_registry import agent_registry
 from ..deployments import (
+    build_precheck_service,
     container_runtime_service,
     deployment_service,
     image_build_service,
@@ -68,6 +76,7 @@ from ..deployments import (
     project_service,
     service_service,
 )
+from ..deployments.prechecks import BuildPrecheckInput
 from ..deployments.services import parse_compose_service_config
 from ..image_registries import (
     NamespaceNotEmptyError,
@@ -112,6 +121,9 @@ def _service_view(service) -> ServiceView:
         default_git_branch=service.default_git_branch,
         dockerfile_path=service.dockerfile_path,
         build_context_dir=service.build_context_dir,
+        multi_platform_build_enabled=service.multi_platform_build_enabled,
+        build_platforms=service.build_platforms,
+        build_timeout_minutes=service.build_timeout_minutes,
         ports=service.ports,
         env=service.env,
         volumes=service.volumes,
@@ -288,6 +300,9 @@ def _image_build_view(build) -> ImageBuildView:
         build_context_dir=build.build_context_dir,
         image_tag=build.image_tag,
         resolved_image=build.resolved_image,
+        multi_platform_build_enabled=build.multi_platform_build_enabled,
+        build_platforms=build.build_platforms,
+        build_timeout_minutes=build.build_timeout_minutes,
         status=build.status,
         steps=[
             {
@@ -308,6 +323,29 @@ def _image_build_view(build) -> ImageBuildView:
         updated_at=build.updated_at,
         started_at=build.started_at,
         finished_at=build.finished_at,
+    )
+
+
+def _build_precheck_view(task) -> BuildPrecheckView:
+    return BuildPrecheckView(
+        id=task.id,
+        status=task.status,
+        input=BuildPrecheckInputView(**asdict(task.input)),
+        groups=[
+            BuildPrecheckGroupView(
+                key=group.key,
+                status=group.status,
+                items=[
+                    BuildPrecheckItemView(
+                        key=item.key,
+                        status=item.status,
+                        message=item.message,
+                    )
+                    for item in group.items
+                ],
+            )
+            for group in task.groups
+        ],
     )
 
 
@@ -407,6 +445,27 @@ def _map_domain_error(exc: Exception) -> HTTPException:
     if "offline" in message:
         return HTTPException(status_code=503, detail=message)
     return HTTPException(status_code=422, detail=message)
+
+
+@router.post("/service-build-prechecks", response_model=BuildPrecheckView)
+async def create_service_build_precheck_endpoint(
+    body: BuildPrecheckRequest,
+    background_tasks: BackgroundTasks,
+) -> BuildPrecheckView:
+    try:
+        task = build_precheck_service.start(BuildPrecheckInput(**body.model_dump()))
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+    background_tasks.add_task(build_precheck_service.run, task.id)
+    return _build_precheck_view(task)
+
+
+@router.get("/service-build-prechecks/{precheck_id}", response_model=BuildPrecheckView)
+async def get_service_build_precheck_endpoint(precheck_id: str) -> BuildPrecheckView:
+    task = build_precheck_service.get(precheck_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="build precheck not found")
+    return _build_precheck_view(task)
 
 
 @router.get("/projects", response_model=ProjectsResponse)

@@ -1,7 +1,9 @@
 from .containers import ContainerRuntimeService
 from .runner import AgentCommandExecutor, DockerDeploymentRunner, DockerImageBuildRunner
 from .services import DeploymentService, ImageBuildService, ProjectService, ServiceService
+from .prechecks import BuildPrecheckService, InMemoryBuildPrecheckStore
 from .wiring import (
+    build_precheck_service,
     container_runtime_service,
     deployment_service,
     image_build_service,
@@ -13,13 +15,16 @@ from .wiring import (
 
 __all__ = [
     "AgentCommandExecutor",
+    "BuildPrecheckService",
     "ContainerRuntimeService",
     "DeploymentService",
     "DockerDeploymentRunner",
     "DockerImageBuildRunner",
     "ImageBuildService",
+    "InMemoryBuildPrecheckStore",
     "ProjectService",
     "ServiceService",
+    "build_precheck_service",
     "container_runtime_service",
     "deployment_service",
     "image_build_service",

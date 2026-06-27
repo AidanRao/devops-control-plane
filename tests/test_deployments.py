@@ -242,6 +242,22 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(deleted)
         self.assertIsNone(self.project_service.get_project(project.id))
 
+    def test_project_network_rejects_duplicate_docker_name(self) -> None:
+        from app.deployments.repositories import PostgresProjectNetworkRepository
+        from app.deployments.services import ProjectNetworkService
+
+        network_service = ProjectNetworkService(
+            PostgresProjectNetworkRepository(self.session_factory),
+            self.project_repo,
+        )
+        first = self.project_service.create_project("Joinup")
+        second = self.project_service.create_project("Billing")
+
+        network_service.create_network(first.id, "Joinup", "joinup")
+
+        with self.assertRaisesRegex(ValueError, "docker network name already exists"):
+            network_service.create_network(second.id, "Joinup Copy", "joinup")
+
     def test_service_requires_known_default_agent(self) -> None:
         project = self.project_service.create_project("Billing")
 
@@ -295,11 +311,68 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reloaded.dockerfile_path, "docker/api.Dockerfile")
         self.assertEqual(reloaded.build_context_dir, "services/api")
 
+    def test_service_persists_multi_platform_build_settings(self) -> None:
+        project = self.project_service.create_project("Billing")
+        service = self.service_service.create_service(
+            project_id=project.id,
+            name="api",
+            default_agent_id="agent-1",
+            container_name="billing-api",
+            image_repository_id=self.image_repository.id,
+            build_enabled=True,
+            build_agent_id="agent-1",
+            git_repository="git@example.com:billing/api.git",
+            multi_platform_build_enabled=True,
+            build_platforms=["linux/amd64", "linux/arm64"],
+            build_timeout_minutes=60,
+        )
+
+        reloaded = self.service_repo.get_service(service.id)
+
+        self.assertTrue(reloaded.multi_platform_build_enabled)
+        self.assertEqual(reloaded.build_platforms, ["linux/amd64", "linux/arm64"])
+        self.assertEqual(reloaded.build_timeout_minutes, 60)
+
+    def test_service_rejects_invalid_build_settings(self) -> None:
+        project = self.project_service.create_project("Billing")
+        base = dict(
+            project_id=project.id,
+            name="api",
+            default_agent_id="agent-1",
+            container_name="billing-api",
+            image_repository_id=self.image_repository.id,
+            build_enabled=True,
+            build_agent_id="agent-1",
+            git_repository="git@example.com:billing/api.git",
+        )
+
+        with self.assertRaisesRegex(ValueError, "at least one build platform"):
+            self.service_service.create_service(
+                **base,
+                multi_platform_build_enabled=True,
+                build_platforms=[],
+            )
+        with self.assertRaisesRegex(ValueError, "unsupported build platform"):
+            self.service_service.create_service(
+                **base,
+                multi_platform_build_enabled=True,
+                build_platforms=["linux/riscv64"],
+            )
+        with self.assertRaisesRegex(ValueError, "between 1 and 60"):
+            self.service_service.create_service(**base, build_timeout_minutes=61)
+
     def test_service_build_defaults_are_backwards_compatible(self) -> None:
         _, service = self.create_service()
 
         self.assertEqual(service.default_git_branch, "main")
         self.assertEqual(service.dockerfile_path, "Dockerfile")
+
+    def test_service_build_setting_defaults_are_backwards_compatible(self) -> None:
+        _, service = self.create_service()
+
+        self.assertFalse(service.multi_platform_build_enabled)
+        self.assertEqual(service.build_platforms, [])
+        self.assertEqual(service.build_timeout_minutes, 10)
 
     def test_service_reads_lists_and_updates_registered_image_repository(self) -> None:
         project, service = self.create_service()
@@ -433,6 +506,47 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             "-f 'docker files/API.Dockerfile'",
             self.executor.commands[4],
         )
+
+    async def test_multi_platform_build_uses_buildx_push_and_timeout(self) -> None:
+        project, service = self.create_buildable_service()
+        service.multi_platform_build_enabled = True
+        service.build_platforms = ["linux/amd64", "linux/arm64"]
+        service.build_timeout_minutes = 12
+        self.service_repo.save_service(service)
+        self.executor.results = [FakeCommandResult(0, "", "")] * 5
+
+        build = self.image_build_service.start_build(
+            project.id, service.id, "main", "multi"
+        )
+        self.assertTrue(build.multi_platform_build_enabled)
+        self.assertEqual(build.build_platforms, ["linux/amd64", "linux/arm64"])
+        self.assertEqual(build.build_timeout_minutes, 12)
+
+        build = await self.image_build_service.run_build_job(build.id)
+
+        self.assertEqual(build.status, "Succeeded")
+        self.assertIn(
+            "docker buildx build --platform linux/amd64,linux/arm64",
+            self.executor.commands[4],
+        )
+        self.assertIn("--push", self.executor.commands[4])
+        self.assertEqual(build.steps[-1].name, "Push image")
+        self.assertEqual(build.steps[-1].status, "Skipped")
+        self.assertEqual(self.executor.timeouts[4], 12 * 60)
+
+    async def test_single_platform_build_uses_configured_timeout(self) -> None:
+        project, service = self.create_buildable_service()
+        service.build_timeout_minutes = 7
+        self.service_repo.save_service(service)
+        self.executor.results = [FakeCommandResult(0, "", "")] * 6
+
+        build = self.image_build_service.start_build(
+            project.id, service.id, "main", "single"
+        )
+        await self.image_build_service.run_build_job(build.id)
+
+        self.assertIn("docker build -f", self.executor.commands[4])
+        self.assertEqual(self.executor.timeouts[4], 7 * 60)
 
     async def test_failed_image_build_stops_later_steps(self) -> None:
         project, service = self.create_buildable_service()
@@ -1066,6 +1180,7 @@ class FakeCommandExecutor:
     def __init__(self) -> None:
         self.results: list[FakeCommandResult] = []
         self.commands: list[str] = []
+        self.timeouts: list[int] = []
 
     async def execute(
         self,
@@ -1074,6 +1189,7 @@ class FakeCommandExecutor:
         timeout_seconds: int = 30,
     ) -> FakeCommandResult:
         self.commands.append(command)
+        self.timeouts.append(timeout_seconds)
         if not self.results:
             raise AssertionError(f"unexpected command for {agent_id}: {command}")
         return self.results.pop(0)

@@ -38,6 +38,12 @@ defineProps<{
           <div><dt>默认分支 / Tag</dt><dd>{{ form.defaultGitBranch || '-' }}</dd></div>
           <div><dt>Dockerfile</dt><dd>{{ form.dockerfilePath || '-' }}</dd></div>
           <div><dt>构建上下文</dt><dd>{{ form.buildContextDir || '-' }}</dd></div>
+          <div><dt>多平台构建</dt><dd>{{ form.multiPlatformBuildEnabled ? '是' : '否' }}</dd></div>
+          <div v-if="form.multiPlatformBuildEnabled">
+            <dt>构建平台</dt>
+            <dd>{{ form.buildPlatforms.join(', ') }}</dd>
+          </div>
+          <div><dt>最长构建时间</dt><dd>{{ form.buildTimeoutMinutes }} 分钟</dd></div>
         </template>
       </dl>
     </div>

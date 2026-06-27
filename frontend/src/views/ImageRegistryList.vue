@@ -337,7 +337,7 @@ onMounted(() => loadCatalog())
           <el-tab-pane name="repositories">
             <template #label>
               <span class="tab-label">
-                镜像仓库列表
+                镜像仓库
                 <em>{{ selectedRepositoryCount }}</em>
               </span>
             </template>
@@ -444,7 +444,7 @@ onMounted(() => loadCatalog())
           <el-tab-pane name="namespaces">
             <template #label>
               <span class="tab-label">
-                命名空间列表
+                命名空间
                 <em>{{ selectedRegistry.namespaces.length }}</em>
               </span>
             </template>

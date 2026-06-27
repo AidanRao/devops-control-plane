@@ -14,6 +14,7 @@ from .repositories import (
 from .runner import AgentCommandExecutor, DockerDeploymentRunner, DockerImageBuildRunner
 from .services import DeploymentService, ImageBuildService, ProjectService, ServiceService
 from .containers import ContainerRuntimeService, InMemoryContainerResourceHistoryStore
+from .prechecks import BuildPrecheckService, InMemoryBuildPrecheckStore
 
 
 def _agent_exists(agent_id: str) -> bool:
@@ -58,6 +59,12 @@ service_service = ServiceService(
 )
 deployment_runner = DockerDeploymentRunner(AgentCommandExecutor())
 image_build_runner = DockerImageBuildRunner(AgentCommandExecutor())
+build_precheck_service = BuildPrecheckService(
+    InMemoryBuildPrecheckStore(),
+    AgentCommandExecutor(),
+    agent_exists=_agent_exists,
+    agent_online=_agent_online,
+)
 container_resource_history_store = InMemoryContainerResourceHistoryStore()
 container_runtime_service = ContainerRuntimeService(
     service_repository,

@@ -11,22 +11,60 @@ engine = create_engine(settings.DATABASE_URL, future=True, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, future=True)
 
 
-def ensure_service_build_columns(target_engine) -> None:
+def ensure_build_columns(target_engine) -> None:
     inspector = inspect(target_engine)
-    if "services" not in inspector.get_table_names():
-        return
-
-    existing = {column["name"] for column in inspector.get_columns("services")}
+    table_names = set(inspector.get_table_names())
     statements = []
-    if "default_git_branch" not in existing:
-        statements.append(
-            "ALTER TABLE services ADD COLUMN "
-            "default_git_branch VARCHAR(300) NOT NULL DEFAULT 'main'"
+    if "services" in table_names:
+        existing = {column["name"] for column in inspector.get_columns("services")}
+        service_additions = {
+            "default_git_branch": (
+                "ALTER TABLE services ADD COLUMN "
+                "default_git_branch VARCHAR(300) NOT NULL DEFAULT 'main'"
+            ),
+            "dockerfile_path": (
+                "ALTER TABLE services ADD COLUMN "
+                "dockerfile_path TEXT NOT NULL DEFAULT 'Dockerfile'"
+            ),
+            "multi_platform_build_enabled": (
+                "ALTER TABLE services ADD COLUMN "
+                "multi_platform_build_enabled BOOLEAN NOT NULL DEFAULT FALSE"
+            ),
+            "build_platforms": (
+                "ALTER TABLE services ADD COLUMN "
+                "build_platforms JSON NOT NULL DEFAULT '[]'"
+            ),
+            "build_timeout_minutes": (
+                "ALTER TABLE services ADD COLUMN "
+                "build_timeout_minutes INTEGER NOT NULL DEFAULT 10"
+            ),
+        }
+        statements.extend(
+            statement
+            for column, statement in service_additions.items()
+            if column not in existing
         )
-    if "dockerfile_path" not in existing:
-        statements.append(
-            "ALTER TABLE services ADD COLUMN "
-            "dockerfile_path TEXT NOT NULL DEFAULT 'Dockerfile'"
+
+    if "image_builds" in table_names:
+        existing = {column["name"] for column in inspector.get_columns("image_builds")}
+        build_additions = {
+            "multi_platform_build_enabled": (
+                "ALTER TABLE image_builds ADD COLUMN "
+                "multi_platform_build_enabled BOOLEAN NOT NULL DEFAULT FALSE"
+            ),
+            "build_platforms": (
+                "ALTER TABLE image_builds ADD COLUMN "
+                "build_platforms JSON NOT NULL DEFAULT '[]'"
+            ),
+            "build_timeout_minutes": (
+                "ALTER TABLE image_builds ADD COLUMN "
+                "build_timeout_minutes INTEGER NOT NULL DEFAULT 10"
+            ),
+        }
+        statements.extend(
+            statement
+            for column, statement in build_additions.items()
+            if column not in existing
         )
 
     with target_engine.begin() as connection:
@@ -34,6 +72,10 @@ def ensure_service_build_columns(target_engine) -> None:
             connection.execute(text(statement))
 
 
+def ensure_service_build_columns(target_engine) -> None:
+    ensure_build_columns(target_engine)
+
+
 def init_database() -> None:
     metadata.create_all(engine)
-    ensure_service_build_columns(engine)
+    ensure_build_columns(engine)

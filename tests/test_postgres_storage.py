@@ -116,6 +116,39 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot.seq, 1)
         self.assertEqual(replay[0]["data"], "hello")
 
+    def test_project_network_repository_persists_networks(self) -> None:
+        from app.deployments.repositories import (
+            PostgresProjectNetworkRepository,
+            PostgresProjectRepository,
+        )
+        from app.deployments.services import ProjectNetworkService, ProjectService
+
+        project_repo = PostgresProjectRepository(self.session_factory)
+        network_repo = PostgresProjectNetworkRepository(self.session_factory)
+        project = ProjectService(project_repo).create_project("Joinup")
+        network_service = ProjectNetworkService(network_repo, project_repo)
+
+        network = network_service.create_network(
+            project.id,
+            name="Joinup",
+            docker_name="joinup",
+        )
+        updated = network_service.update_network(
+            project.id,
+            network.id,
+            name="Joinup Internal",
+            docker_name="joinup-internal",
+        )
+        reloaded = network_repo.get_network(network.id)
+
+        self.assertEqual(updated.driver, "bridge")
+        self.assertEqual(reloaded.name, "Joinup Internal")
+        self.assertEqual(reloaded.docker_name, "joinup-internal")
+        self.assertEqual(
+            [item.id for item in network_service.list_networks(project.id)],
+            [network.id],
+        )
+
     async def test_deployment_repositories_persist_project_service_and_steps(self) -> None:
         from app.deployments.domain import CommandExecutionResult
         from app.deployments.repositories import (
@@ -195,7 +228,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
     def test_database_init_adds_service_build_default_columns(self) -> None:
         from sqlalchemy import create_engine, inspect, text
 
-        from app.db.session import ensure_service_build_columns
+        from app.db.session import ensure_build_columns
 
         engine = create_engine("sqlite:///:memory:", future=True)
         with engine.begin() as connection:
@@ -207,12 +240,27 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
                     ")"
                 )
             )
+            connection.execute(
+                text(
+                    "CREATE TABLE image_builds ("
+                    "id VARCHAR(64) PRIMARY KEY"
+                    ")"
+                )
+            )
 
-        ensure_service_build_columns(engine)
+        ensure_build_columns(engine)
 
         columns = {item["name"] for item in inspect(engine).get_columns("services")}
         self.assertIn("default_git_branch", columns)
         self.assertIn("dockerfile_path", columns)
+        self.assertIn("multi_platform_build_enabled", columns)
+        self.assertIn("build_platforms", columns)
+        self.assertIn("build_timeout_minutes", columns)
+
+        build_columns = {item["name"] for item in inspect(engine).get_columns("image_builds")}
+        self.assertIn("multi_platform_build_enabled", build_columns)
+        self.assertIn("build_platforms", build_columns)
+        self.assertIn("build_timeout_minutes", build_columns)
 
     async def test_image_build_repository_persists_build_and_steps(self) -> None:
         from app.deployments.domain import CommandExecutionResult

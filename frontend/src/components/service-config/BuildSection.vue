@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ElButton, ElInput, ElSelect, ElSwitch } from 'element-plus'
+import { ElButton, ElCheckbox, ElCheckboxGroup, ElInput, ElInputNumber, ElSelect, ElSwitch } from 'element-plus'
 import type { DockerService } from '@/api/deployments'
 import type { AgentInfo } from '@/api/agents'
+import type { BuildPlatform } from '@/api/deployments'
 
 defineProps<{
   service: DockerService
@@ -13,6 +14,9 @@ defineProps<{
     buildAgentId: string
     gitRepository: string
     buildContextDir: string
+    multiPlatformBuildEnabled: boolean
+    buildPlatforms: BuildPlatform[]
+    buildTimeoutMinutes: number
   }
 }>()
 
@@ -50,6 +54,18 @@ const emit = defineEmits<{
         <span class="config-label">构建目录</span>
         <span class="config-value mono">{{ service.build_context_dir || '.' }}</span>
       </div>
+      <div v-if="service.build_enabled" class="config-item">
+        <span class="config-label">多平台构建</span>
+        <span class="config-value">{{ service.multi_platform_build_enabled ? '是' : '否' }}</span>
+      </div>
+      <div v-if="service.build_enabled && service.multi_platform_build_enabled" class="config-item">
+        <span class="config-label">构建平台</span>
+        <span class="config-value mono">{{ service.build_platforms.join(', ') }}</span>
+      </div>
+      <div v-if="service.build_enabled" class="config-item">
+        <span class="config-label">最长构建时间</span>
+        <span class="config-value">{{ service.build_timeout_minutes }} 分钟</span>
+      </div>
     </div>
     <div v-else>
       <div class="config-form-row">
@@ -62,6 +78,20 @@ const emit = defineEmits<{
         </ElSelect>
         <ElInput v-model="form.gitRepository" placeholder="Git 仓库，例如 git@example.com:team/app.git" />
         <ElInput v-model="form.buildContextDir" placeholder="构建工作目录，例如 . 或 services/api" />
+        <div class="config-form-row">
+          <span class="config-form-label">多平台构建</span>
+          <ElSwitch v-model="form.multiPlatformBuildEnabled" />
+        </div>
+        <ElCheckboxGroup v-if="form.multiPlatformBuildEnabled" v-model="form.buildPlatforms">
+          <ElCheckbox value="linux/amd64">linux/amd64</ElCheckbox>
+          <ElCheckbox value="linux/arm64">linux/arm64</ElCheckbox>
+        </ElCheckboxGroup>
+        <ElInputNumber
+          v-model="form.buildTimeoutMinutes"
+          :min="1"
+          :max="60"
+          :step="1"
+        />
       </div>
     </div>
   </div>

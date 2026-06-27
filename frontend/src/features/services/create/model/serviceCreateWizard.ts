@@ -1,6 +1,10 @@
 import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
 
 export const SERVICE_CREATE_STEPS = ['基础信息', '镜像构建', '运行配置', '预览并创建'] as const
+export const BUILD_PLATFORM_OPTIONS = [
+  'linux/amd64',
+  'linux/arm64',
+] as const
 
 export function validateWizardStep(form: ServiceConfigForm, step: number): string {
   if (step === 0) {
@@ -16,6 +20,19 @@ export function validateWizardStep(form: ServiceConfigForm, step: number): strin
     if (!form.defaultGitBranch.trim()) return '请填写默认分支 / Tag'
     if (!form.dockerfilePath.trim()) return '请填写 Dockerfile 路径'
     if (!form.buildContextDir.trim()) return '请填写构建上下文'
+    if (
+      !Number.isInteger(Number(form.buildTimeoutMinutes))
+      || Number(form.buildTimeoutMinutes) < 1
+      || Number(form.buildTimeoutMinutes) > 60
+    ) return '最长构建时间必须在 1 到 60 分钟之间'
+    if (form.multiPlatformBuildEnabled) {
+      if (!form.buildPlatforms.length) return '请至少选择一个构建平台'
+      if (
+        form.buildPlatforms.some(
+          (platform) => !BUILD_PLATFORM_OPTIONS.includes(platform),
+        )
+      ) return '包含不支持的构建平台'
+    }
   }
 
   if (step === 2) {

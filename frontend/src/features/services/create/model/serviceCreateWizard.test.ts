@@ -11,6 +11,23 @@ import {
   validateWizardStep,
 } from './serviceCreateWizard'
 
+function createValidBuildForm() {
+  const form = createServiceConfigForm()
+  Object.assign(form, {
+    name: 'api',
+    containerName: 'billing-api',
+    defaultAgentId: 'agent-1',
+    imageRepositoryId: 'repo-1',
+    buildEnabled: true,
+    buildAgentId: 'agent-1',
+    gitRepository: 'git@example.com:billing/api.git',
+    defaultGitBranch: 'main',
+    dockerfilePath: 'Dockerfile',
+    buildContextDir: '.',
+  })
+  return form
+}
+
 describe('service creation wizard', () => {
   it('uses persisted build defaults in the payload', () => {
     const form = createServiceConfigForm()
@@ -68,6 +85,40 @@ describe('service creation wizard', () => {
 
     expect(form.defaultGitBranch).toBe('main')
     expect(form.dockerfilePath).toBe('Dockerfile')
+  })
+
+  it('uses the new build-setting defaults', () => {
+    const form = createServiceConfigForm()
+    expect(form.multiPlatformBuildEnabled).toBe(false)
+    expect(form.buildPlatforms).toEqual([])
+    expect(form.buildTimeoutMinutes).toBe(10)
+  })
+
+  it('serializes enabled multi-platform settings', () => {
+    const form = createValidBuildForm()
+    form.multiPlatformBuildEnabled = true
+    form.buildPlatforms = ['linux/amd64', 'linux/arm64']
+    form.buildTimeoutMinutes = 60
+
+    expect(serviceConfigFormToPayload(form)).toMatchObject({
+      multi_platform_build_enabled: true,
+      build_platforms: ['linux/amd64', 'linux/arm64'],
+      build_timeout_minutes: 60,
+    })
+  })
+
+  it.each([0, 61])('rejects build timeout %s', (minutes) => {
+    const form = createValidBuildForm()
+    form.buildTimeoutMinutes = minutes
+    expect(validateWizardStep(form, 1)).toBe('最长构建时间必须在 1 到 60 分钟之间')
+  })
+
+  it('requires a supported platform when multi-platform build is enabled', () => {
+    const form = createValidBuildForm()
+    form.multiPlatformBuildEnabled = true
+    expect(validateWizardStep(form, 1)).toBe('请至少选择一个构建平台')
+    form.buildPlatforms = ['linux/riscv64' as never]
+    expect(validateWizardStep(form, 1)).toBe('包含不支持的构建平台')
   })
 
   it('renders live compose content from non-empty rows', () => {

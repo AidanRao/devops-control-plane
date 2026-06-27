@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowLeft, Upload } from '@element-plus/icons-vue'
 import { ElButton, ElMessage, ElTooltip } from 'element-plus'
@@ -8,8 +8,14 @@ import {
   createService,
   fetchProject,
   parseComposeServiceConfig,
+  type BuildPlatform,
   type Project,
 } from '@/api/deployments'
+import {
+  fetchBuildPrecheck,
+  startBuildPrecheck,
+  type BuildPrecheck,
+} from '@/api/serviceBuildPrechecks'
 import {
   fetchImageRepositories,
   type ImageRepository,
@@ -28,6 +34,12 @@ import ServiceCreatePreview from '@/features/services/create/components/ServiceC
 import ServiceCreateSteps from '@/features/services/create/components/ServiceCreateSteps.vue'
 import ServiceReviewStep from '@/features/services/create/components/ServiceReviewStep.vue'
 import ServiceRuntimeStep from '@/features/services/create/components/ServiceRuntimeStep.vue'
+import {
+  buildPrecheckSnapshot,
+  canLeaveBuildStep,
+  isPrecheckCurrent,
+  type BuildPrecheckSnapshot,
+} from '@/features/services/create/model/serviceBuildPrecheck'
 import {
   buildComposePreview,
   firstInvalidStep,
@@ -48,6 +60,10 @@ const importingCompose = ref(false)
 const composeFileName = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 const form = reactive(createServiceConfigForm())
+const precheck = ref<BuildPrecheck | null>(null)
+const checkedSnapshot = ref<BuildPrecheckSnapshot | null>(null)
+let precheckTimer: number | undefined
+let precheckGeneration = 0
 
 const composePreview = computed(() => buildComposePreview(form))
 const defaultAgentName = computed(
@@ -58,6 +74,13 @@ const buildAgentName = computed(
   () => agents.value.find((agent) => agent.device_id === form.buildAgentId)?.remark
     || form.buildAgentId,
 )
+const precheckState = computed<'idle' | 'running' | 'passed' | 'failed' | 'stale'>(() => {
+  if (!form.buildEnabled || !precheck.value) return 'idle'
+  if (!isPrecheckCurrent(form, checkedSnapshot.value)) return 'stale'
+  if (precheck.value.status === 'Succeeded') return 'passed'
+  if (precheck.value.status === 'Failed') return 'failed'
+  return 'running'
+})
 
 async function load() {
   loading.value = true
@@ -90,6 +113,7 @@ function nextStep() {
     ElMessage.warning(message)
     return
   }
+  if (activeStep.value === 1 && !guardBuildStep()) return
   activeStep.value = Math.min(activeStep.value + 1, 3)
 }
 
@@ -125,6 +149,95 @@ function openComposePicker() {
   fileInput.value?.click()
 }
 
+function stopPrecheckPolling() {
+  if (precheckTimer !== undefined) {
+    window.clearInterval(precheckTimer)
+    precheckTimer = undefined
+  }
+}
+
+function resetPrecheck() {
+  stopPrecheckPolling()
+  precheckGeneration += 1
+  precheck.value = null
+  checkedSnapshot.value = null
+}
+
+async function pollBuildPrecheck(generation: number) {
+  if (!precheck.value || generation !== precheckGeneration) return
+  try {
+    const result = await fetchBuildPrecheck(precheck.value.id)
+    if (generation !== precheckGeneration) return
+    precheck.value = result
+    if (result.status === 'Succeeded' || result.status === 'Failed') {
+      stopPrecheckPolling()
+    }
+  } catch (error: any) {
+    if (generation !== precheckGeneration) return
+    stopPrecheckPolling()
+    if (error?.response?.status === 404) {
+      resetPrecheck()
+      ElMessage.warning('检查结果已过期，请重新检查')
+    } else {
+      ElMessage.error('检查状态获取失败')
+    }
+  }
+}
+
+async function runBuildPrecheck() {
+  const message = validateWizardStep(form, 1)
+  if (message) {
+    ElMessage.warning(message)
+    return
+  }
+  stopPrecheckPolling()
+  const generation = ++precheckGeneration
+  const snapshot = buildPrecheckSnapshot(form)
+  checkedSnapshot.value = snapshot
+  try {
+    precheck.value = await startBuildPrecheck({
+      agent_id: snapshot.agentId,
+      git_repository: snapshot.gitRepository,
+      git_ref: snapshot.gitRef,
+      dockerfile_path: snapshot.dockerfilePath,
+      build_context_dir: snapshot.buildContextDir,
+      multi_platform_enabled: snapshot.multiPlatformEnabled,
+      platforms: snapshot.platforms as BuildPlatform[],
+    })
+    precheckTimer = window.setInterval(
+      () => pollBuildPrecheck(generation),
+      500,
+    )
+    await pollBuildPrecheck(generation)
+  } catch (error: any) {
+    resetPrecheck()
+    ElMessage.error(error?.response?.data?.detail || '启动镜像构建检查失败')
+  }
+}
+
+function guardBuildStep(): boolean {
+  const validation = validateWizardStep(form, 1)
+  if (validation) {
+    ElMessage.warning(validation)
+    return false
+  }
+  const gate = canLeaveBuildStep(
+    form,
+    precheck.value?.status ?? null,
+    checkedSnapshot.value,
+  )
+  if (!gate.allowed) {
+    ElMessage.warning(gate.message)
+    return false
+  }
+  return true
+}
+
+function selectStep(target: number) {
+  if (activeStep.value === 1 && target > 1 && !guardBuildStep()) return
+  activeStep.value = target
+}
+
 async function importCompose(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -138,6 +251,7 @@ async function importCompose(event: Event) {
     nextForm.imageRepositoryName =
       repositories.value.find((repository) => repository.id === nextForm.imageRepositoryId)?.full_name ?? ''
     Object.assign(form, nextForm)
+    resetPrecheck()
     composeFileName.value = file.name
     activeStep.value = 0
     ElMessage.success('已从 Docker Compose 填充服务配置')
@@ -153,6 +267,10 @@ async function submit() {
   if (invalidStep >= 0) {
     activeStep.value = invalidStep
     ElMessage.warning(validateWizardStep(form, invalidStep))
+    return
+  }
+  if (!guardBuildStep()) {
+    activeStep.value = 1
     return
   }
 
@@ -174,7 +292,12 @@ async function submit() {
   }
 }
 
+watch(() => form.buildEnabled, (enabled) => {
+  if (!enabled) resetPrecheck()
+})
+
 onMounted(load)
+onBeforeUnmount(stopPrecheckPolling)
 </script>
 
 <template>
@@ -209,7 +332,7 @@ onMounted(load)
       </div>
     </header>
 
-    <ServiceCreateSteps :active="activeStep" @select="activeStep = $event" />
+    <ServiceCreateSteps :active="activeStep" @select="selectStep" />
 
     <div class="service-create-layout">
       <section class="service-create-form-card">
@@ -225,6 +348,9 @@ onMounted(load)
           :form="form"
           :agents="agents"
           :disabled="saving"
+          :precheck="precheck"
+          :precheck-state="precheckState"
+          @check="runBuildPrecheck"
         />
         <ServiceRuntimeStep
           v-else-if="activeStep === 2"

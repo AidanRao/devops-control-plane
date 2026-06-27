@@ -1,7 +1,7 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class CreateCommandRequest(BaseModel):
@@ -291,6 +291,9 @@ class ServicePayload(BaseModel):
     default_git_branch: str = Field(default="main", max_length=300)
     dockerfile_path: str = Field(default="Dockerfile", max_length=1000)
     build_context_dir: str = Field(default=".", max_length=1000)
+    multi_platform_build_enabled: bool = False
+    build_platforms: List[Literal["linux/amd64", "linux/arm64"]] = Field(default_factory=list)
+    build_timeout_minutes: int = Field(default=10, ge=1, le=60)
     ports: List[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
     volumes: List[str] = Field(default_factory=list)
@@ -301,6 +304,15 @@ class ServicePayload(BaseModel):
     health_check_timeout_seconds: int = Field(default=5, ge=1)
     health_check_interval_seconds: int = Field(default=2, ge=0)
     health_check_retries: int = Field(default=5, ge=1)
+
+    @model_validator(mode="after")
+    def validate_build_platforms(self):
+        if self.multi_platform_build_enabled and not self.build_platforms:
+            raise ValueError("at least one build platform is required")
+        if not self.multi_platform_build_enabled:
+            self.build_platforms = []
+        self.build_platforms = list(dict.fromkeys(self.build_platforms))
+        return self
 
 
 class ComposeServiceConfigRequest(BaseModel):
@@ -445,6 +457,9 @@ class ImageBuildView(BaseModel):
     build_context_dir: str
     image_tag: str
     resolved_image: str
+    multi_platform_build_enabled: bool = False
+    build_platforms: List[str] = Field(default_factory=list)
+    build_timeout_minutes: int = 10
     status: str
     steps: List[ImageBuildStepView] = Field(default_factory=list)
     created_at: datetime
@@ -462,3 +477,51 @@ class ImageBuildsResponse(BaseModel):
 
 class ImageBuildBranchesResponse(BaseModel):
     items: List[str] = Field(default_factory=list)
+
+
+class BuildPrecheckRequest(BaseModel):
+    agent_id: str = Field(..., min_length=1, max_length=200)
+    git_repository: str = Field(..., min_length=1, max_length=1000)
+    git_ref: str = Field(..., min_length=1, max_length=300)
+    dockerfile_path: str = Field(..., min_length=1, max_length=1000)
+    build_context_dir: str = Field(..., min_length=1, max_length=1000)
+    multi_platform_enabled: bool = False
+    platforms: List[Literal["linux/amd64", "linux/arm64"]] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_platforms(self):
+        if self.multi_platform_enabled and not self.platforms:
+            raise ValueError("at least one build platform is required")
+        if not self.multi_platform_enabled:
+            self.platforms = []
+        self.platforms = list(dict.fromkeys(self.platforms))
+        return self
+
+
+class BuildPrecheckItemView(BaseModel):
+    key: str
+    status: str
+    message: str = ""
+
+
+class BuildPrecheckGroupView(BaseModel):
+    key: str
+    status: str
+    items: List[BuildPrecheckItemView]
+
+
+class BuildPrecheckInputView(BaseModel):
+    agent_id: str
+    git_repository: str
+    git_ref: str
+    dockerfile_path: str
+    build_context_dir: str
+    multi_platform_enabled: bool
+    platforms: List[str]
+
+
+class BuildPrecheckView(BaseModel):
+    id: str
+    status: str
+    input: BuildPrecheckInputView
+    groups: List[BuildPrecheckGroupView]

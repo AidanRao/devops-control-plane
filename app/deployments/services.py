@@ -5,7 +5,15 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional
 
 import yaml
 
-from .domain import Deployment, DockerService, ImageBuild, ImageBuildPage, Project, utcnow
+from .domain import (
+    SUPPORTED_BUILD_PLATFORMS,
+    Deployment,
+    DockerService,
+    ImageBuild,
+    ImageBuildPage,
+    Project,
+    utcnow,
+)
 from .repositories import (
     DeploymentRepository,
     ImageBuildRepository,
@@ -214,6 +222,11 @@ class ServiceService:
             default_git_branch=str(values.get("default_git_branch") or "main").strip() or "main",
             dockerfile_path=str(values.get("dockerfile_path") or "Dockerfile").strip() or "Dockerfile",
             build_context_dir=str(values.get("build_context_dir") or ".").strip() or ".",
+            multi_platform_build_enabled=bool(
+                values.get("multi_platform_build_enabled") or False
+            ),
+            build_platforms=list(values.get("build_platforms") or []),
+            build_timeout_minutes=int(values.get("build_timeout_minutes") or 10),
             ports=list(values.get("ports") or []),
             env=dict(values.get("env") or {}),
             volumes=list(values.get("volumes") or []),
@@ -256,6 +269,11 @@ class ServiceService:
         service.default_git_branch = service.default_git_branch.strip() or "main"
         service.dockerfile_path = service.dockerfile_path.strip() or "Dockerfile"
         service.build_context_dir = service.build_context_dir.strip() or "."
+        service.multi_platform_build_enabled = bool(service.multi_platform_build_enabled)
+        service.build_platforms = list(dict.fromkeys(service.build_platforms or []))
+        service.build_timeout_minutes = int(service.build_timeout_minutes or 10)
+        if not service.multi_platform_build_enabled:
+            service.build_platforms = []
         service.network = service.network.strip()
         service.restart_policy = service.restart_policy.strip() or "unless-stopped"
         service.health_check_path = self._normalize_health_check_path(service.health_check_path)
@@ -297,6 +315,21 @@ class ServiceService:
                 raise ValueError("dockerfile path is required")
             if not service.build_context_dir:
                 raise ValueError("build context directory is required")
+        if not 1 <= service.build_timeout_minutes <= 60:
+            raise ValueError("build timeout must be between 1 and 60 minutes")
+        if service.multi_platform_build_enabled:
+            service.build_platforms = list(dict.fromkeys(service.build_platforms or []))
+            if not service.build_platforms:
+                raise ValueError("at least one build platform is required")
+            unsupported = [
+                platform
+                for platform in service.build_platforms
+                if platform not in SUPPORTED_BUILD_PLATFORMS
+            ]
+            if unsupported:
+                raise ValueError(f"unsupported build platform: {unsupported[0]}")
+        else:
+            service.build_platforms = []
         service.health_check_path = self._normalize_health_check_path(service.health_check_path)
         if service.health_check_port < 0:
             raise ValueError("health check port must not be negative")
@@ -493,6 +526,9 @@ class ImageBuildService:
             build_context_dir=service.build_context_dir,
             image_tag=clean_tag,
             resolved_image=resolved_image,
+            multi_platform_build_enabled=service.multi_platform_build_enabled,
+            build_platforms=service.build_platforms,
+            build_timeout_minutes=service.build_timeout_minutes,
             status="Running",
         )
         build.started_at = utcnow()

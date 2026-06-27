@@ -1,5 +1,7 @@
 import http from './http'
 
+export type BuildPlatform = 'linux/amd64' | 'linux/arm64'
+
 export interface Project {
   id: string
   name: string
@@ -27,6 +29,9 @@ export interface DockerService {
   default_git_branch: string
   dockerfile_path: string
   build_context_dir: string
+  multi_platform_build_enabled: boolean
+  build_platforms: BuildPlatform[]
+  build_timeout_minutes: number
   ports: string[]
   env: Record<string, string>
   volumes: string[]
@@ -52,6 +57,9 @@ export interface ServicePayload {
   default_git_branch: string
   dockerfile_path: string
   build_context_dir: string
+  multi_platform_build_enabled: boolean
+  build_platforms: BuildPlatform[]
+  build_timeout_minutes: number
   ports: string[]
   env: Record<string, string>
   volumes: string[]
@@ -118,6 +126,9 @@ export interface ImageBuild {
   build_context_dir: string
   image_tag: string
   resolved_image: string
+  multi_platform_build_enabled: boolean
+  build_platforms: BuildPlatform[]
+  build_timeout_minutes: number
   status: string
   steps: ImageBuildStep[]
   created_at: string

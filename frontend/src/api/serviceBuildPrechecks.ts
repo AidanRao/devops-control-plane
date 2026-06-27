@@ -1,0 +1,48 @@
+import http from './http'
+import type { BuildPlatform } from './deployments'
+
+export interface BuildPrecheckRequest {
+  agent_id: string
+  git_repository: string
+  git_ref: string
+  dockerfile_path: string
+  build_context_dir: string
+  multi_platform_enabled: boolean
+  platforms: BuildPlatform[]
+}
+
+export interface BuildPrecheckItem {
+  key: string
+  status: 'Pending' | 'Running' | 'Succeeded' | 'Failed' | 'Skipped'
+  message: string
+}
+
+export interface BuildPrecheckGroup {
+  key: 'agent' | 'git' | 'build'
+  status: 'Pending' | 'Running' | 'Succeeded' | 'Failed'
+  items: BuildPrecheckItem[]
+}
+
+export interface BuildPrecheck {
+  id: string
+  status: 'Pending' | 'Running' | 'Succeeded' | 'Failed'
+  input: BuildPrecheckRequest
+  groups: BuildPrecheckGroup[]
+}
+
+export async function startBuildPrecheck(
+  payload: BuildPrecheckRequest,
+): Promise<BuildPrecheck> {
+  const { data } = await http.post<BuildPrecheck>(
+    '/api/service-build-prechecks',
+    payload,
+  )
+  return data
+}
+
+export async function fetchBuildPrecheck(id: string): Promise<BuildPrecheck> {
+  const { data } = await http.get<BuildPrecheck>(
+    `/api/service-build-prechecks/${encodeURIComponent(id)}`,
+  )
+  return data
+}

@@ -237,6 +237,27 @@ class DockerImageBuildRunner:
     ) -> None:
         workspace = f"$HOME/.devops-control-plane/builds/{build.service_id}"
         repo_dir = f"{workspace}/repo"
+        if build.multi_platform_build_enabled:
+            platforms = ",".join(build.build_platforms)
+            build_command = (
+                "cd {repo} && docker buildx build --platform {platforms} "
+                "-f {dockerfile} -t {image} --push {context}"
+            ).format(
+                repo=repo_dir,
+                platforms=shlex.quote(platforms),
+                dockerfile=shlex.quote(service.dockerfile_path),
+                image=shlex.quote(build.resolved_image),
+                context=shlex.quote(build.build_context_dir),
+            )
+        else:
+            build_command = (
+                "cd {repo} && docker build -f {dockerfile} -t {image} {context}"
+            ).format(
+                repo=repo_dir,
+                dockerfile=shlex.quote(service.dockerfile_path),
+                image=shlex.quote(build.resolved_image),
+                context=shlex.quote(build.build_context_dir),
+            )
         commands = [
             ("Prepare workspace", f"mkdir -p {workspace}"),
             (
@@ -261,23 +282,36 @@ class DockerImageBuildRunner:
                     branch=shlex.quote(build.git_branch),
                 ),
             ),
-            (
-                "Build image",
-                "cd {repo} && docker build -f {dockerfile} -t {image} {context}".format(
-                    repo=repo_dir,
-                    dockerfile=shlex.quote(service.dockerfile_path),
-                    image=shlex.quote(build.resolved_image),
-                    context=shlex.quote(build.build_context_dir),
-                ),
-            ),
-            ("Push image", f"docker push {shlex.quote(build.resolved_image)}"),
+            ("Build image", build_command),
         ]
 
         for name, command in commands:
+            timeout_seconds = (
+                build.build_timeout_minutes * 60
+                if name == "Build image"
+                else 900
+            )
             result = await self._execute_step(
                 build,
                 name,
                 command,
+                timeout_seconds=timeout_seconds,
+                record_progress=record_progress,
+            )
+            if result.exit_code != 0:
+                build.status = "Failed"
+                if record_progress:
+                    record_progress(build)
+                return
+        if build.multi_platform_build_enabled:
+            self._add_skipped_step(build, "Push image")
+            if record_progress:
+                record_progress(build)
+        else:
+            result = await self._execute_step(
+                build,
+                "Push image",
+                f"docker push {shlex.quote(build.resolved_image)}",
                 timeout_seconds=900,
                 record_progress=record_progress,
             )
@@ -330,6 +364,19 @@ class DockerImageBuildRunner:
         if record_progress:
             record_progress(build)
         return result
+
+    def _add_skipped_step(self, build: ImageBuild, name: str) -> None:
+        now = utcnow()
+        build.steps.append(
+            ImageBuildStep(
+                id=str(uuid.uuid4()),
+                build_id=build.id,
+                name=name,
+                status="Skipped",
+                started_at=now,
+                finished_at=now,
+            )
+        )
 
     def _finish_step(
         self,

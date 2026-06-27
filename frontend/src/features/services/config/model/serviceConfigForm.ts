@@ -1,4 +1,4 @@
-import type { DockerService, ServicePayload } from '@/api/deployments'
+import type { BuildPlatform, DockerService, ServicePayload } from '@/api/deployments'
 
 export interface PortRow {
   id: number
@@ -31,6 +31,9 @@ export interface ServiceConfigForm {
   defaultGitBranch: string
   dockerfilePath: string
   buildContextDir: string
+  multiPlatformBuildEnabled: boolean
+  buildPlatforms: BuildPlatform[]
+  buildTimeoutMinutes: number
   network: string
   restartPolicy: string
   healthCheckPort: number
@@ -90,6 +93,9 @@ export function createServiceConfigForm(): ServiceConfigForm {
     defaultGitBranch: 'main',
     dockerfilePath: 'Dockerfile',
     buildContextDir: '.',
+    multiPlatformBuildEnabled: false,
+    buildPlatforms: [],
+    buildTimeoutMinutes: 10,
     network: '',
     restartPolicy: 'unless-stopped',
     healthCheckPort: 0,
@@ -120,6 +126,9 @@ export function serviceConfigToForm(
     defaultGitBranch: config?.default_git_branch ?? 'main',
     dockerfilePath: config?.dockerfile_path ?? 'Dockerfile',
     buildContextDir: config?.build_context_dir ?? '.',
+    multiPlatformBuildEnabled: config?.multi_platform_build_enabled ?? false,
+    buildPlatforms: [...(config?.build_platforms ?? [])],
+    buildTimeoutMinutes: config?.build_timeout_minutes ?? 10,
     network: config?.network ?? '',
     restartPolicy: config?.restart_policy ?? 'unless-stopped',
     healthCheckPort: config?.health_check_port ?? 0,
@@ -193,6 +202,12 @@ export function serviceConfigFormToPayload(form: ServiceConfigForm): ServicePayl
     default_git_branch: form.buildEnabled ? form.defaultGitBranch.trim() || 'main' : 'main',
     dockerfile_path: form.buildEnabled ? form.dockerfilePath.trim() || 'Dockerfile' : 'Dockerfile',
     build_context_dir: form.buildEnabled ? form.buildContextDir.trim() || '.' : '.',
+    multi_platform_build_enabled: form.buildEnabled && form.multiPlatformBuildEnabled,
+    build_platforms:
+      form.buildEnabled && form.multiPlatformBuildEnabled
+        ? [...new Set(form.buildPlatforms)]
+        : [],
+    build_timeout_minutes: Number(form.buildTimeoutMinutes) || 10,
     ports: compactPorts(form),
     env: compactEnv(form),
     volumes: compactVolumes(form),
@@ -225,5 +240,24 @@ export function validateServicePayload(payload: ServicePayload) {
     )
   ) {
     throw new Error('启用镜像构建时需要填写构建 Agent、Git 仓库、默认分支、Dockerfile 和工作目录')
+  }
+
+  if (
+    !Number.isInteger(Number(payload.build_timeout_minutes))
+    || Number(payload.build_timeout_minutes) < 1
+    || Number(payload.build_timeout_minutes) > 60
+  ) {
+    throw new Error('最长构建时间必须在 1 到 60 分钟之间')
+  }
+
+  if (payload.multi_platform_build_enabled) {
+    if (!payload.build_platforms.length) throw new Error('请至少选择一个构建平台')
+    if (
+      payload.build_platforms.some(
+        (platform) => !['linux/amd64', 'linux/arm64'].includes(platform),
+      )
+    ) {
+      throw new Error('包含不支持的构建平台')
+    }
   }
 }

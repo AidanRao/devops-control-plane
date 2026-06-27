@@ -1,13 +1,30 @@
 <script setup lang="ts">
-import { ElInput, ElOption, ElSelect, ElSwitch } from 'element-plus'
+import { watch } from 'vue'
+import { ElCheckbox, ElCheckboxGroup, ElInput, ElInputNumber, ElOption, ElSelect, ElSwitch } from 'element-plus'
 import type { AgentInfo } from '@/api/agents'
+import type { BuildPrecheck } from '@/api/serviceBuildPrechecks'
 import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
+import { BUILD_PLATFORM_OPTIONS } from '../model/serviceCreateWizard'
+import ServiceBuildPrecheck from './ServiceBuildPrecheck.vue'
 
-defineProps<{
+const props = defineProps<{
   form: ServiceConfigForm
   agents: AgentInfo[]
   disabled: boolean
+  precheck: BuildPrecheck | null
+  precheckState: 'idle' | 'running' | 'passed' | 'failed' | 'stale'
 }>()
+
+const emit = defineEmits<{ check: [] }>()
+
+watch(
+  () => props.form.multiPlatformBuildEnabled,
+  (enabled) => {
+    if (enabled && props.form.buildPlatforms.length === 0) {
+      props.form.buildPlatforms = [...BUILD_PLATFORM_OPTIONS]
+    }
+  },
+)
 </script>
 
 <template>
@@ -64,6 +81,47 @@ defineProps<{
         <small>相对于 Git 仓库根目录。</small>
       </label>
     </div>
+
+    <div v-if="form.buildEnabled" class="service-build-settings">
+      <div class="service-runtime-group__head">
+        <div>
+          <strong>构建设置</strong>
+          <span>可选配置，不填写时使用默认值。</span>
+        </div>
+      </div>
+      <div class="service-create-field-grid service-build-settings__grid">
+        <label class="service-create-field service-build-settings__multi">
+          <span>多平台构建</span>
+          <ElSwitch v-model="form.multiPlatformBuildEnabled" :disabled="disabled" />
+        </label>
+        <label v-if="form.multiPlatformBuildEnabled" class="service-create-field service-build-settings__platforms">
+          <span>构建平台 <em>*</em></span>
+          <ElCheckboxGroup v-model="form.buildPlatforms" :disabled="disabled">
+            <ElCheckbox value="linux/amd64">linux/amd64</ElCheckbox>
+            <ElCheckbox value="linux/arm64">linux/arm64</ElCheckbox>
+          </ElCheckboxGroup>
+        </label>
+        <label class="service-create-field service-build-settings__timeout">
+          <span>最长构建时间</span>
+          <ElInputNumber
+            v-model="form.buildTimeoutMinutes"
+            :min="1"
+            :max="60"
+            :step="1"
+            :disabled="disabled"
+          />
+          <small>单位：分钟，范围 1-60。</small>
+        </label>
+      </div>
+    </div>
+
+    <ServiceBuildPrecheck
+      v-if="form.buildEnabled"
+      :precheck="precheck"
+      :state="precheckState"
+      :disabled="disabled"
+      @check="emit('check')"
+    />
 
     <div v-else class="service-build-disabled">
       <strong>直接使用仓库镜像</strong>

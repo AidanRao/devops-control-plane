@@ -9,6 +9,9 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+SUPPORTED_BUILD_PLATFORMS = ("linux/amd64", "linux/arm64")
+
+
 @dataclass
 class Project:
     id: str
@@ -33,6 +36,9 @@ class DockerService:
     default_git_branch: str = "main"
     dockerfile_path: str = "Dockerfile"
     build_context_dir: str = "."
+    multi_platform_build_enabled: bool = False
+    build_platforms: List[str] = field(default_factory=list)
+    build_timeout_minutes: int = 10
     ports: List[str] = field(default_factory=list)
     env: Dict[str, str] = field(default_factory=dict)
     volumes: List[str] = field(default_factory=list)
@@ -103,6 +109,9 @@ class ImageBuild:
     build_context_dir: str
     image_tag: str
     resolved_image: str
+    multi_platform_build_enabled: bool = False
+    build_platforms: List[str] = field(default_factory=list)
+    build_timeout_minutes: int = 10
     status: str = "Pending"
     steps: List[ImageBuildStep] = field(default_factory=list)
     created_at: datetime = field(default_factory=utcnow)
