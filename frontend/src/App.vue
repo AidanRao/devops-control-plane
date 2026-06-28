@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { RouterView } from 'vue-router'
-import Sidebar from '@/components/Sidebar.vue'
+import Sidebar from '@/widgets/sidebar/ui/Sidebar.vue'
 
 const sidebarCollapsed = ref(false)
 

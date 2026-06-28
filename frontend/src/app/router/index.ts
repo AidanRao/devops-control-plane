@@ -1,15 +1,15 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import AgentList from '@/views/AgentList.vue'
-import AgentDetail from '@/views/AgentDetail.vue'
-import ErrorPage from '@/views/ErrorPage.vue'
-import ProjectList from '@/views/ProjectList.vue'
-import ProjectDetail from '@/views/ProjectDetail.vue'
-import ServiceCreate from '@/views/ServiceCreate.vue'
-import ServiceDetail from '@/views/ServiceDetail.vue'
-import DeploymentDetail from '@/views/DeploymentDetail.vue'
-import ImageBuildDetail from '@/views/ImageBuildDetail.vue'
-import ImageRegistryList from '@/views/ImageRegistryList.vue'
-import ImageRepositoryDetail from '@/views/ImageRepositoryDetail.vue'
+import AgentDetailPage from '@/pages/agent-detail'
+import AgentsPage from '@/pages/agents'
+import DeploymentDetailPage from '@/pages/deployment-detail'
+import ErrorPage from '@/pages/error'
+import ImageBuildDetailPage from '@/pages/image-build-detail'
+import ImageRegistriesPage from '@/pages/image-registries'
+import ImageRepositoryDetailPage from '@/pages/image-repository-detail'
+import ProjectDetailPage from '@/pages/project-detail'
+import ProjectsPage from '@/pages/projects'
+import ServiceCreatePage from '@/pages/service-create'
+import ServiceDetailPage from '@/pages/service-detail'
 
 export const router = createRouter({
   history: createWebHistory('/ui/'),
@@ -17,63 +17,63 @@ export const router = createRouter({
     {
       path: '/',
       name: 'overview',
-      component: AgentList,
+      component: AgentsPage,
     },
     {
       path: '/agents',
       name: 'agents',
-      component: AgentList,
+      component: AgentsPage,
     },
     {
       path: '/agents/:deviceId',
       name: 'agent-detail',
-      component: AgentDetail,
+      component: AgentDetailPage,
       props: true,
     },
     {
       path: '/projects',
       name: 'projects',
-      component: ProjectList,
+      component: ProjectsPage,
     },
     {
       path: '/projects/:projectId',
       name: 'project-detail',
-      component: ProjectDetail,
+      component: ProjectDetailPage,
       props: true,
     },
     {
       path: '/projects/:projectId/services/new',
       name: 'service-create',
-      component: ServiceCreate,
+      component: ServiceCreatePage,
       props: true,
     },
     {
       path: '/projects/:projectId/services/:serviceId',
       name: 'service-detail',
-      component: ServiceDetail,
+      component: ServiceDetailPage,
       props: true,
     },
     {
       path: '/deployments/:deploymentId',
       name: 'deployment-detail',
-      component: DeploymentDetail,
+      component: DeploymentDetailPage,
       props: true,
     },
     {
       path: '/image-builds/:buildId',
       name: 'image-build-detail',
-      component: ImageBuildDetail,
+      component: ImageBuildDetailPage,
       props: true,
     },
     {
       path: '/image-registries',
       name: 'image-registries',
-      component: ImageRegistryList,
+      component: ImageRegistriesPage,
     },
     {
       path: '/image-registries/repositories/:repositoryId',
       name: 'image-repository-detail',
-      component: ImageRepositoryDetail,
+      component: ImageRepositoryDetailPage,
       props: true,
     },
     {
