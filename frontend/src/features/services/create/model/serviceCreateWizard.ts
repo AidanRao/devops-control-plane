@@ -122,12 +122,12 @@ export function buildComposePreview(form: ServiceConfigForm): string {
       }),
   )
 
-  if (form.network.trim()) {
+  if (form.networkDockerName.trim()) {
     lines.push('    networks:')
-    lines.push(`      - ${yamlString(form.network.trim())}`)
+    lines.push(`      - ${yamlString(form.networkDockerName.trim())}`)
     lines.push('networks:')
-    lines.push(`  ${yamlString(form.network.trim())}:`)
-    lines.push('    external: true')
+    lines.push(`  ${yamlString(form.networkDockerName.trim())}:`)
+    lines.push('    driver: "bridge"')
   }
 
   return `${lines.join('\n')}\n`

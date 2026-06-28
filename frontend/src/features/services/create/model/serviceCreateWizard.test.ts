@@ -107,6 +107,36 @@ describe('service creation wizard', () => {
     })
   })
 
+  it('serializes selected project network id', () => {
+    const form = createServiceConfigForm()
+    Object.assign(form, {
+      name: 'gateway',
+      containerName: 'gateway',
+      defaultAgentId: 'agent-1',
+      imageRepositoryId: 'repo-1',
+      networkId: 'network-1',
+    })
+
+    expect(serviceConfigFormToPayload(form)).toMatchObject({
+      network_id: 'network-1',
+    })
+  })
+
+  it('renders selected network in compose preview', () => {
+    const form = createServiceConfigForm()
+    Object.assign(form, {
+      name: 'gateway',
+      imageRepositoryName: 'registry.example.com/joinup/gateway',
+      networkId: 'network-1',
+      networkDockerName: 'joinup',
+    })
+
+    const preview = buildComposePreview(form)
+
+    expect(preview).toContain('networks:')
+    expect(preview).toContain('"joinup":')
+  })
+
   it.each([0, 61])('rejects build timeout %s', (minutes) => {
     const form = createValidBuildForm()
     form.buildTimeoutMinutes = minutes
@@ -127,7 +157,8 @@ describe('service creation wizard', () => {
       name: 'api',
       containerName: 'billing-api',
       imageRepositoryName: 'registry.example.com/billing/api',
-      network: 'backend',
+      networkId: 'network-1',
+      networkDockerName: 'backend',
     })
     form.ports.push({ id: 1, host: '8080', container: '80' })
 
@@ -140,7 +171,8 @@ describe('service creation wizard', () => {
   it('quotes compose keys that may contain YAML punctuation', () => {
     const form = createServiceConfigForm()
     form.name = 'api:worker'
-    form.network = 'team:backend'
+    form.networkId = 'network-1'
+    form.networkDockerName = 'team:backend'
     form.env.push({ id: 1, key: 'APP:MODE', value: 'prod' })
 
     const preview = buildComposePreview(form)

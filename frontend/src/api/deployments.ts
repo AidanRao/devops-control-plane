@@ -15,6 +15,21 @@ export interface ProjectPayload {
   description: string
 }
 
+export interface ProjectNetwork {
+  id: string
+  project_id: string
+  name: string
+  docker_name: string
+  driver: 'bridge'
+  created_at: string
+  updated_at: string
+}
+
+export interface ProjectNetworkPayload {
+  name: string
+  docker_name: string
+}
+
 export interface DockerService {
   id: string
   project_id: string
@@ -35,7 +50,9 @@ export interface DockerService {
   ports: string[]
   env: Record<string, string>
   volumes: string[]
-  network: string
+  network_id: string
+  network_name: string
+  network_docker_name: string
   restart_policy: string
   health_check_port: number
   health_check_path: string
@@ -63,7 +80,7 @@ export interface ServicePayload {
   ports: string[]
   env: Record<string, string>
   volumes: string[]
-  network: string
+  network_id: string
   restart_policy: string
   health_check_port: number
   health_check_path: string
@@ -223,6 +240,42 @@ export async function updateProject(projectId: string, payload: ProjectPayload):
 export async function fetchProject(projectId: string): Promise<Project> {
   const { data } = await http.get<Project>(`/api/projects/${encodeURIComponent(projectId)}`)
   return data
+}
+
+export async function fetchProjectNetworks(projectId: string): Promise<ProjectNetwork[]> {
+  const { data } = await http.get<{ items: ProjectNetwork[] }>(
+    `/api/projects/${encodeURIComponent(projectId)}/networks`,
+  )
+  return data?.items ?? []
+}
+
+export async function createProjectNetwork(
+  projectId: string,
+  payload: ProjectNetworkPayload,
+): Promise<ProjectNetwork> {
+  const { data } = await http.post<ProjectNetwork>(
+    `/api/projects/${encodeURIComponent(projectId)}/networks`,
+    payload,
+  )
+  return data
+}
+
+export async function updateProjectNetwork(
+  projectId: string,
+  networkId: string,
+  payload: ProjectNetworkPayload,
+): Promise<ProjectNetwork> {
+  const { data } = await http.put<ProjectNetwork>(
+    `/api/projects/${encodeURIComponent(projectId)}/networks/${encodeURIComponent(networkId)}`,
+    payload,
+  )
+  return data
+}
+
+export async function deleteProjectNetwork(projectId: string, networkId: string): Promise<void> {
+  await http.delete(
+    `/api/projects/${encodeURIComponent(projectId)}/networks/${encodeURIComponent(networkId)}`,
+  )
 }
 
 export async function fetchServices(projectId: string): Promise<DockerService[]> {

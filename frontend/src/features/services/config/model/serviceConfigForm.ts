@@ -34,7 +34,9 @@ export interface ServiceConfigForm {
   multiPlatformBuildEnabled: boolean
   buildPlatforms: BuildPlatform[]
   buildTimeoutMinutes: number
-  network: string
+  networkId: string
+  networkName: string
+  networkDockerName: string
   restartPolicy: string
   healthCheckPort: number
   healthCheckPath: string
@@ -96,7 +98,9 @@ export function createServiceConfigForm(): ServiceConfigForm {
     multiPlatformBuildEnabled: false,
     buildPlatforms: [],
     buildTimeoutMinutes: 10,
-    network: '',
+    networkId: '',
+    networkName: '',
+    networkDockerName: '',
     restartPolicy: 'unless-stopped',
     healthCheckPort: 0,
     healthCheckPath: '/',
@@ -129,7 +133,10 @@ export function serviceConfigToForm(
     multiPlatformBuildEnabled: config?.multi_platform_build_enabled ?? false,
     buildPlatforms: [...(config?.build_platforms ?? [])],
     buildTimeoutMinutes: config?.build_timeout_minutes ?? 10,
-    network: config?.network ?? '',
+    networkId: config?.network_id ?? '',
+    networkName: config && 'network_name' in config ? config.network_name ?? '' : '',
+    networkDockerName:
+      config && 'network_docker_name' in config ? config.network_docker_name ?? '' : '',
     restartPolicy: config?.restart_policy ?? 'unless-stopped',
     healthCheckPort: config?.health_check_port ?? 0,
     healthCheckPath: config?.health_check_path ?? '/',
@@ -211,7 +218,7 @@ export function serviceConfigFormToPayload(form: ServiceConfigForm): ServicePayl
     ports: compactPorts(form),
     env: compactEnv(form),
     volumes: compactVolumes(form),
-    network: form.network.trim(),
+    network_id: form.networkId.trim(),
     restart_policy: form.restartPolicy.trim() || 'unless-stopped',
     health_check_port: Number(form.healthCheckPort) || 0,
     health_check_path: form.healthCheckPath.trim() || '/',
