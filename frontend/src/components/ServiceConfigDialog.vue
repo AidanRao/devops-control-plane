@@ -11,7 +11,7 @@ import {
 } from 'element-plus'
 import { Delete, Plus, Upload } from '@element-plus/icons-vue'
 import type { AgentInfo } from '@/api/agents'
-import type { DockerService, ServicePayload } from '@/api/deployments'
+import type { DockerService, ProjectNetwork, ServicePayload } from '@/api/deployments'
 import { fetchImageRepositories, type ImageRepository } from '@/api/imageRegistries'
 import {
   applyServiceConfigForm,
@@ -28,6 +28,7 @@ const props = defineProps<{
   submitText: string
   saving: boolean
   agents: AgentInfo[]
+  networks?: ProjectNetwork[]
   service?: DockerService | null
   allowComposeImport?: boolean
   parseCompose?: (content: string) => Promise<ServicePayload>
@@ -258,7 +259,15 @@ watch(
       </section>
 
       <div class="form-grid form-grid--secondary">
-        <el-input v-model="form.network" placeholder="Docker network" />
+        <el-select v-model="form.networkId" clearable placeholder="Docker Network">
+          <el-option label="不使用项目网络" value="" />
+          <el-option
+            v-for="network in networks || []"
+            :key="network.id"
+            :label="`${network.name} / ${network.docker_name}`"
+            :value="network.id"
+          />
+        </el-select>
         <el-input v-model="form.restartPolicy" placeholder="重启策略" />
         <el-input v-model.number="form.healthCheckPort" type="number" placeholder="容器内健康检查端口，0 为跳过" />
         <el-input v-model="form.healthCheckPath" placeholder="健康检查路径，例如 /health" />

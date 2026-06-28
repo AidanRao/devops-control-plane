@@ -12,6 +12,7 @@ import {
   fetchImageBuildBranches,
   fetchImageBuilds,
   fetchProject,
+  fetchProjectNetworks,
   fetchService,
   restartServiceContainer,
   stopServiceContainer,
@@ -23,6 +24,7 @@ import {
   type DockerService,
   type ImageBuild,
   type Project,
+  type ProjectNetwork,
 } from '@/api/deployments'
 import { fetchAgents, type AgentInfo } from '@/api/agents'
 import ServiceHeader from '@/components/service-detail/ServiceHeader.vue'
@@ -66,6 +68,7 @@ const imageBuildPage = ref(1)
 const imageBuildTotal = ref(0)
 const imageBuildBranches = ref<string[]>([])
 const agents = ref<AgentInfo[]>([])
+const networks = ref<ProjectNetwork[]>([])
 const loading = ref(false)
 const deploying = ref(false)
 const buildingImage = ref(false)
@@ -171,12 +174,13 @@ const canStop = computed(() => containerStatus.value?.running === true)
 async function load() {
   loading.value = true
   try {
-    const [projectData, serviceData, deploymentData, imageBuildData, agentData] = await Promise.all([
+    const [projectData, serviceData, deploymentData, imageBuildData, agentData, networkData] = await Promise.all([
       fetchProject(props.projectId),
       fetchService(props.projectId, props.serviceId),
       fetchDeployments(props.projectId, props.serviceId),
       fetchImageBuilds(props.projectId, props.serviceId, imageBuildPage.value, IMAGE_BUILD_PAGE_SIZE),
       fetchAgents(),
+      fetchProjectNetworks(props.projectId),
     ])
     project.value = projectData
     service.value = serviceData
@@ -186,6 +190,7 @@ async function load() {
     imageBuildPage.value = imageBuildData.page
     imageBuildTotal.value = imageBuildData.total
     agents.value = agentData
+    networks.value = networkData
 
     let branchesTask: Promise<void>
     if (serviceData.build_enabled) {
@@ -478,6 +483,7 @@ watch(() => [props.projectId, props.serviceId], () => {
             <ConfigTab
               :service="service"
               :agents="agents"
+              :networks="networks"
               :editing-section="editingSection"
               :saving="savingService"
               :config-form="configForm"

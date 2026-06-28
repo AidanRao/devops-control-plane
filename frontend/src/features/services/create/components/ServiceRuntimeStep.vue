@@ -7,9 +7,14 @@ import {
   ElOption,
   ElSelect,
 } from 'element-plus'
+import type { ProjectNetwork } from '@/api/deployments'
 import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
 
-defineProps<{ form: ServiceConfigForm; disabled: boolean }>()
+defineProps<{
+  form: ServiceConfigForm
+  networks: ProjectNetwork[]
+  disabled: boolean
+}>()
 const emit = defineEmits<{
   addPort: []
   removePort: [id: number]
@@ -116,7 +121,16 @@ const emit = defineEmits<{
       <div class="service-create-field-grid">
         <label class="service-create-field">
           <span>Docker Network</span>
-          <ElInput v-model="form.network" :disabled="disabled" placeholder="bridge" />
+          <ElSelect v-model="form.networkId" clearable :disabled="disabled" placeholder="不使用项目网络">
+            <ElOption label="不使用项目网络" value="" />
+            <ElOption
+              v-for="network in networks"
+              :key="network.id"
+              :label="`${network.name} / ${network.docker_name}`"
+              :value="network.id"
+            />
+          </ElSelect>
+          <small>仅支持同一 Agent 内的 Docker bridge 网络互通</small>
         </label>
         <label class="service-create-field">
           <span>重启策略</span>

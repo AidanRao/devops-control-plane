@@ -32,7 +32,7 @@ async function copyCompose() {
         <div><dt>镜像仓库</dt><dd>{{ form.imageRepositoryName || '-' }}</dd></div>
         <div><dt>构建方式</dt><dd>{{ form.buildEnabled ? '从 Git 构建' : '使用已有镜像' }}</dd></div>
         <div><dt>端口</dt><dd>{{ form.ports.filter(row => row.host && row.container).map(row => `${row.host}:${row.container}`).join(', ') || '-' }}</dd></div>
-        <div><dt>网络</dt><dd>{{ form.network || '-' }}</dd></div>
+        <div><dt>网络</dt><dd>{{ form.networkName ? `${form.networkName} / ${form.networkDockerName}` : '-' }}</dd></div>
       </dl>
     </section>
 

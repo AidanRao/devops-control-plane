@@ -54,7 +54,7 @@ defineProps<{
         <div><dt>端口映射</dt><dd>{{ form.ports.length ? form.ports.map(row => `${row.host}:${row.container}`).join(', ') : '-' }}</dd></div>
         <div><dt>环境变量</dt><dd>{{ form.env.filter(row => row.key).length }} 项</dd></div>
         <div><dt>卷挂载</dt><dd>{{ form.volumes.filter(row => row.source && row.target).length }} 项</dd></div>
-        <div><dt>Docker Network</dt><dd>{{ form.network || '-' }}</dd></div>
+        <div><dt>Docker Network</dt><dd>{{ form.networkName ? `${form.networkName} / ${form.networkDockerName}` : '-' }}</dd></div>
         <div><dt>重启策略</dt><dd>{{ form.restartPolicy || '-' }}</dd></div>
         <div><dt>健康检查</dt><dd>{{ form.healthCheckPort ? `${form.healthCheckPath} :${form.healthCheckPort}` : '跳过' }}</dd></div>
       </dl>

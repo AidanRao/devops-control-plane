@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { DockerService } from '@/api/deployments'
+import type { DockerService, ProjectNetwork } from '@/api/deployments'
 import type { AgentInfo } from '@/api/agents'
 import BasicInfoSection from '@/components/service-config/BasicInfoSection.vue'
 import NetworkSection from '@/components/service-config/NetworkSection.vue'
@@ -13,6 +13,7 @@ import type { ServiceConfigForm } from '@/features/services/config/model/service
 defineProps<{
   service: DockerService | null
   agents: AgentInfo[]
+  networks: ProjectNetwork[]
   editingSection: string
   saving: boolean
   configForm: ServiceConfigForm
@@ -45,6 +46,7 @@ const emit = defineEmits<{
     />
     <NetworkSection
       :service="service"
+      :networks="networks"
       :editing="editingSection === 'network'"
       :saving="saving"
       :form="configForm"

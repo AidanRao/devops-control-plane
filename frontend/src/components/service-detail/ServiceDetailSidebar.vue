@@ -110,7 +110,9 @@ function hasHealthCheck() {
         </div>
         <div class="config-item" @click="emit('edit-config')">
           <span class="config-label">网络模式</span>
-          <span class="config-value">{{ service?.network || '-' }}</span>
+          <span class="config-value">
+            {{ service?.network_name ? `${service.network_name} / ${service.network_docker_name}` : '-' }}
+          </span>
           <span class="config-arrow">›</span>
         </div>
         <div class="config-item" @click="emit('edit-config')">

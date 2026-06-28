@@ -7,9 +7,11 @@ import { fetchAgents, type AgentInfo } from '@/api/agents'
 import {
   createService,
   fetchProject,
+  fetchProjectNetworks,
   parseComposeServiceConfig,
   type BuildPlatform,
   type Project,
+  type ProjectNetwork,
 } from '@/api/deployments'
 import {
   fetchBuildPrecheck,
@@ -54,6 +56,7 @@ const activeStep = ref(0)
 const project = ref<Project | null>(null)
 const agents = ref<AgentInfo[]>([])
 const repositories = ref<ImageRepository[]>([])
+const networks = ref<ProjectNetwork[]>([])
 const loading = ref(false)
 const saving = ref(false)
 const importingCompose = ref(false)
@@ -85,14 +88,16 @@ const precheckState = computed<'idle' | 'running' | 'passed' | 'failed' | 'stale
 async function load() {
   loading.value = true
   try {
-    const [projectData, agentData, repositoryData] = await Promise.all([
+    const [projectData, agentData, repositoryData, networkData] = await Promise.all([
       fetchProject(props.projectId),
       fetchAgents(),
       fetchImageRepositories(),
+      fetchProjectNetworks(props.projectId),
     ])
     project.value = projectData
     agents.value = agentData
     repositories.value = repositoryData
+    networks.value = networkData
     const firstAgentId = agentData[0]?.device_id ?? ''
     if (!form.defaultAgentId) form.defaultAgentId = firstAgentId
     if (!form.buildAgentId) form.buildAgentId = firstAgentId
@@ -143,6 +148,12 @@ function addVolume() {
 
 function removeVolume(id: number) {
   form.volumes = form.volumes.filter((row) => row.id !== id)
+}
+
+function syncSelectedNetwork() {
+  const selected = networks.value.find((network) => network.id === form.networkId)
+  form.networkName = selected?.name ?? ''
+  form.networkDockerName = selected?.docker_name ?? ''
 }
 
 function openComposePicker() {
@@ -295,6 +306,7 @@ async function submit() {
 watch(() => form.buildEnabled, (enabled) => {
   if (!enabled) resetPrecheck()
 })
+watch(() => form.networkId, syncSelectedNetwork)
 
 onMounted(load)
 onBeforeUnmount(stopPrecheckPolling)
@@ -355,6 +367,7 @@ onBeforeUnmount(stopPrecheckPolling)
         <ServiceRuntimeStep
           v-else-if="activeStep === 2"
           :form="form"
+          :networks="networks"
           :disabled="saving"
           @add-port="addPort"
           @remove-port="removePort"

@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { ElButton, ElInput } from 'element-plus'
-import type { DockerService } from '@/api/deployments'
+import { ElButton, ElInput, ElOption, ElSelect } from 'element-plus'
+import type { DockerService, ProjectNetwork } from '@/api/deployments'
 
 defineProps<{
   service: DockerService
+  networks: ProjectNetwork[]
   editing: boolean
   saving: boolean
   form: {
-    network: string
+    networkId: string
     restartPolicy: string
   }
 }>()
@@ -32,7 +33,9 @@ const emit = defineEmits<{
     <div v-if="!editing" class="config-grid">
       <div class="config-item">
         <span class="config-label">网络</span>
-        <span class="config-value">{{ service.network || '-' }}</span>
+        <span class="config-value">
+          {{ service.network_name ? `${service.network_name} / ${service.network_docker_name}` : '-' }}
+        </span>
       </div>
       <div class="config-item">
         <span class="config-label">重启策略</span>
@@ -40,7 +43,15 @@ const emit = defineEmits<{
       </div>
     </div>
     <div v-else class="config-form-grid">
-      <ElInput v-model="form.network" placeholder="Docker network" />
+      <ElSelect v-model="form.networkId" clearable placeholder="不使用项目网络">
+        <ElOption label="不使用项目网络" value="" />
+        <ElOption
+          v-for="network in networks"
+          :key="network.id"
+          :label="`${network.name} / ${network.docker_name}`"
+          :value="network.id"
+        />
+      </ElSelect>
       <ElInput v-model="form.restartPolicy" placeholder="重启策略" />
     </div>
   </div>
