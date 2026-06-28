@@ -16,7 +16,7 @@ import {
 import { Check, Close, EditPen, Refresh } from '@element-plus/icons-vue'
 import { useAgentStore } from '@/stores/agents'
 import { formatRelative, heartbeatLevel } from '@/utils/time'
-import type { AgentInfo } from '@/api/agents'
+import type { AgentInfo } from '@/entities/agent'
 
 const store = useAgentStore()
 const { agents, selected, loading, selectedCount, allSelected, indeterminate } = storeToRefs(store)

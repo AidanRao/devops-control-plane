@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElButton, ElInput, ElInputNumber, ElOption, ElSelect } from 'element-plus'
-import type { DockerService } from '@/api/deployments'
+import type { DockerService } from '@/entities/service'
 
 defineProps<{
   service: DockerService

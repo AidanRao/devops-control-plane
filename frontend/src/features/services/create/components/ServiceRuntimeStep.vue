@@ -7,7 +7,7 @@ import {
   ElOption,
   ElSelect,
 } from 'element-plus'
-import type { ProjectNetwork } from '@/api/deployments'
+import type { ProjectNetwork } from '@/entities/project-network'
 import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
 
 defineProps<{

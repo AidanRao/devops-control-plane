@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ElButton, ElInput } from 'element-plus'
 import { Delete, Plus } from '@element-plus/icons-vue'
-import type { DockerService } from '@/api/deployments'
+import type { DockerService } from '@/entities/service'
 import type { VolumeRow } from '@/features/services/config/model/serviceConfigForm'
 
 defineProps<{

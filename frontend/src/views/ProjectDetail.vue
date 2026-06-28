@@ -15,14 +15,12 @@ import { ArrowLeft, Delete, Edit, Plus, Refresh } from '@element-plus/icons-vue'
 import {
   createProjectNetwork,
   deleteProjectNetwork,
-  fetchProject,
   fetchProjectNetworks,
-  fetchServices,
-  type DockerService,
-  type Project,
   type ProjectNetwork,
   updateProjectNetwork,
-} from '@/api/deployments'
+} from '@/entities/project-network'
+import { fetchProject, type Project } from '@/entities/project'
+import { fetchServices, type DockerService } from '@/entities/service'
 
 const props = defineProps<{ projectId: string }>()
 const router = useRouter()

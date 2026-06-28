@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ContainerLogs } from '@/api/deployments'
+import type { ContainerLogs } from '@/entities/service'
 import ServiceLogs from '@/components/service-detail/ServiceLogs.vue'
 
 defineProps<{

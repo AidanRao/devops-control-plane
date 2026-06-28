@@ -8,3 +8,7 @@ export interface PageResponse<T> {
   page: number
   page_size: number
 }
+
+export interface CreatedTask {
+  id: string
+}

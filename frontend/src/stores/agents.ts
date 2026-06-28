@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { fetchAgents, updateAgentRemark, type AgentInfo } from '@/api/agents'
+import { fetchAgents, updateAgentRemark, type AgentInfo } from '@/entities/agent'
 
 export const useAgentStore = defineStore('agents', () => {
   const agents = ref<AgentInfo[]>([])

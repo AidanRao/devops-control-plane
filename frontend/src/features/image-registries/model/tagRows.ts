@@ -1,4 +1,4 @@
-import type { ImageTag } from '@/api/imageRegistries'
+import type { ImageTag } from '@/entities/image-registry'
 
 export interface ImageTagRow {
   key: string

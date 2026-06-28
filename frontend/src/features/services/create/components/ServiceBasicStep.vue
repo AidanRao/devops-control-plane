@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ElInput, ElOption, ElSelect } from 'element-plus'
-import type { AgentInfo } from '@/api/agents'
-import type { ImageRepository } from '@/api/imageRegistries'
+import type { AgentInfo } from '@/entities/agent'
+import type { ImageRepository } from '@/entities/image-registry'
 import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
 
 const props = defineProps<{

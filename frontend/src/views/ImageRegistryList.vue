@@ -23,7 +23,7 @@ import {
   type ImageRegistry,
   type ImageRegistryCatalogItem,
   type ImageRepository,
-} from '@/api/imageRegistries'
+} from '@/entities/image-registry'
 import {
   filterRepositoryRows,
   flattenRepositories,

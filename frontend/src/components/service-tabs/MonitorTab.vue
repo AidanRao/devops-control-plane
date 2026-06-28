@@ -7,7 +7,7 @@ import { GridComponent, LegendComponent, TooltipComponent, type GridComponentOpt
 import { LineChart, type LineSeriesOption } from 'echarts/charts'
 import { CanvasRenderer } from 'echarts/renderers'
 import type { ComposeOption, ECharts } from 'echarts/core'
-import type { ContainerResourceHistory, ContainerStatus } from '@/api/deployments'
+import type { ContainerResourceHistory, ContainerStatus } from '@/entities/service'
 
 echarts.use([GridComponent, LegendComponent, TooltipComponent, LineChart, CanvasRenderer])
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import type { DockerService, ProjectNetwork } from '@/api/deployments'
-import type { AgentInfo } from '@/api/agents'
+import type { DockerService } from '@/entities/service'
+import type { ProjectNetwork } from '@/entities/project-network'
+import type { AgentInfo } from '@/entities/agent'
 import BasicInfoSection from '@/components/service-config/BasicInfoSection.vue'
 import NetworkSection from '@/components/service-config/NetworkSection.vue'
 import BuildSection from '@/components/service-config/BuildSection.vue'

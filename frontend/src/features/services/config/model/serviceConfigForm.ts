@@ -1,4 +1,4 @@
-import type { BuildPlatform, DockerService, ServicePayload } from '@/api/deployments'
+import type { BuildPlatform, DockerService, ServicePayload } from '@/entities/service'
 
 export interface PortRow {
   id: number

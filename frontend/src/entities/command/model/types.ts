@@ -1,5 +1,3 @@
-import http from './http'
-
 export interface CommandResultSummary {
   agent_id: string
   status: string
@@ -20,16 +18,4 @@ export interface DispatchCommandPayload {
   timeoutSeconds?: number
   targets?: string[]
   idempotencyKey?: string
-}
-
-export async function dispatchCommand(
-  payload: DispatchCommandPayload,
-): Promise<{ task_uuid: string }> {
-  const { data } = await http.post('/api/commands', payload)
-  return data
-}
-
-export async function getCommandStatus(taskUuid: string): Promise<CommandStatusResponse> {
-  const { data } = await http.get(`/api/commands/${taskUuid}`)
-  return data
 }

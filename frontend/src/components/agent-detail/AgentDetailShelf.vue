@@ -5,7 +5,7 @@ import { ArrowDown, Clock, Plus, Refresh, Star } from '@element-plus/icons-vue'
 import AgentHistoryPanel from './AgentHistoryPanel.vue'
 import CommonCommandsPanel from './CommonCommandsPanel.vue'
 import { useCommonCommands, type CommonCommandPresetInput } from '@/composables/useCommonCommands'
-import type { AgentCommandHistoryItem } from '@/api/agents'
+import type { AgentCommandHistoryItem } from '@/entities/agent'
 
 const props = defineProps<{
   deviceId: string

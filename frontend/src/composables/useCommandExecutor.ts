@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { dispatchCommand, getCommandStatus, type CommandResultSummary } from '@/api/commands'
+import { dispatchCommand, getCommandStatus, type CommandResultSummary } from '@/entities/command'
 import type { PendingCd } from './useTerminalCwd'
 
 export type BlockKind = 'cmd' | 'stdout' | 'stderr' | 'meta' | 'hint'

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { DocumentCopy } from '@element-plus/icons-vue'
 import { ElTag, ElButton, ElTable, ElTableColumn, ElMessage } from 'element-plus'
-import type { DockerService, ImageBuild } from '@/api/deployments'
+import type { ImageBuild } from '@/entities/image-build'
+import type { DockerService } from '@/entities/service'
 
 const props = defineProps<{
   service: DockerService | null

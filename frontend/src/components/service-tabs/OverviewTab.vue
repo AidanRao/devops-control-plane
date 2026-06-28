@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { Deployment, DockerService } from '@/api/deployments'
-import type { ContainerLogs } from '@/api/deployments'
+import type { Deployment } from '@/entities/deployment'
+import type { ContainerLogs, DockerService } from '@/entities/service'
 import OverviewCards from '@/components/service-detail/OverviewCards.vue'
 import ServiceLogs from '@/components/service-detail/ServiceLogs.vue'
 

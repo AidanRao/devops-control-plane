@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ImageRegistryCatalogItem } from '@/api/imageRegistries'
+import type { ImageRegistryCatalogItem } from '@/entities/image-registry'
 import {
   filterRepositoryRows,
   flattenRepositories,

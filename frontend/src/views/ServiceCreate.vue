@@ -3,25 +3,23 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowLeft, Upload } from '@element-plus/icons-vue'
 import { ElButton, ElMessage, ElTooltip } from 'element-plus'
-import { fetchAgents, type AgentInfo } from '@/api/agents'
+import { fetchAgents, type AgentInfo } from '@/entities/agent'
 import {
   createService,
-  fetchProject,
-  fetchProjectNetworks,
   parseComposeServiceConfig,
   type BuildPlatform,
-  type Project,
-  type ProjectNetwork,
-} from '@/api/deployments'
+} from '@/entities/service'
+import { fetchProject, type Project } from '@/entities/project'
+import { fetchProjectNetworks, type ProjectNetwork } from '@/entities/project-network'
 import {
   fetchBuildPrecheck,
   startBuildPrecheck,
   type BuildPrecheck,
-} from '@/api/serviceBuildPrechecks'
+} from '@/features/services/create/api/serviceBuildPrecheckApi'
 import {
   fetchImageRepositories,
   type ImageRepository,
-} from '@/api/imageRegistries'
+} from '@/entities/image-registry'
 import {
   createEnvRow,
   createPortRow,

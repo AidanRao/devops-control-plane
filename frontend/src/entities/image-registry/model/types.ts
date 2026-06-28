@@ -1,0 +1,89 @@
+export interface ImageRegistry {
+  id: string
+  name: string
+  registry_type: string
+  registry_url: string
+  auth_config: Record<string, string>
+  created_at: string
+  updated_at: string
+}
+
+export interface ImageRegistryPayload {
+  name: string
+  registry_type: string
+  registry_url: string
+  auth_config: Record<string, string>
+}
+
+export interface ImageNamespace {
+  id: string
+  registry_id: string
+  name: string
+  username: string
+  has_password: boolean
+  is_healthy: boolean
+  last_checked_at: string
+  repository_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface ImageNamespacePayload {
+  registry_id: string
+  name: string
+  username: string
+  password: string
+}
+
+export interface ImageRepository {
+  id: string
+  registry_id: string
+  namespace_id: string
+  namespace: string
+  name: string
+  registry_url: string
+  full_name: string
+  is_healthy: boolean
+  last_checked_at: string
+  last_synced_at?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface ImageRepositoryPayload {
+  namespace_id: string
+  name: string
+}
+
+export interface ImageRegistryCatalogItem extends ImageRegistry {
+  namespaces: Array<ImageNamespace & { repositories: ImageRepository[] }>
+}
+
+export interface AssociatedService {
+  id: string
+  project_id: string
+  project_name: string
+  name: string
+}
+
+export interface ImageRepositoryDetail {
+  repository: ImageRepository
+  namespace: ImageNamespace
+  registry: ImageRegistry
+  services: AssociatedService[]
+}
+
+export interface ImagePlatform {
+  digest: string
+  platform: string
+  size_bytes: number
+  created_at?: string | null
+}
+
+export interface ImageTag {
+  id: string
+  repository_id: string
+  tag: string
+  platforms: ImagePlatform[]
+  synced_at: string
+}

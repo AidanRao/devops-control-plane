@@ -4,7 +4,7 @@ import {
   createTerminalSession,
   deleteTerminalSession,
   listTerminalSessions,
-} from '@/api/terminalSessions'
+} from '@/entities/terminal-session'
 import TerminalConsole from './TerminalConsole.vue'
 
 const props = defineProps<{

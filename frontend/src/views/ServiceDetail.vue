@@ -3,16 +3,9 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTabs } from 'element-plus'
 import {
-  createDeployment,
-  createImageBuild,
   fetchContainerLogs,
   fetchContainerResourceHistory,
   fetchContainerStatus,
-  fetchDeployments,
-  fetchImageBuildBranches,
-  fetchImageBuilds,
-  fetchProject,
-  fetchProjectNetworks,
   fetchService,
   restartServiceContainer,
   stopServiceContainer,
@@ -20,13 +13,18 @@ import {
   type ContainerLogs,
   type ContainerResourceHistory,
   type ContainerStatus,
-  type Deployment,
   type DockerService,
+} from '@/entities/service'
+import { createDeployment, fetchDeployments, type Deployment } from '@/entities/deployment'
+import {
+  createImageBuild,
+  fetchImageBuildBranches,
+  fetchImageBuilds,
   type ImageBuild,
-  type Project,
-  type ProjectNetwork,
-} from '@/api/deployments'
-import { fetchAgents, type AgentInfo } from '@/api/agents'
+} from '@/entities/image-build'
+import { fetchProject, type Project } from '@/entities/project'
+import { fetchProjectNetworks, type ProjectNetwork } from '@/entities/project-network'
+import { fetchAgents, type AgentInfo } from '@/entities/agent'
 import ServiceHeader from '@/components/service-detail/ServiceHeader.vue'
 import ServiceDetailSidebar from '@/components/service-detail/ServiceDetailSidebar.vue'
 import OverviewTab from '@/components/service-tabs/OverviewTab.vue'

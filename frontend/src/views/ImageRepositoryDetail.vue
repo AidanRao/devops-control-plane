@@ -9,7 +9,7 @@ import {
   syncImageTags,
   type ImageRepositoryDetail,
   type ImageTag,
-} from '@/api/imageRegistries'
+} from '@/entities/image-registry'
 import {
   buildImageTagRows,
   type ImageTagRow,

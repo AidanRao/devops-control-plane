@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ElButton, ElCheckbox, ElCheckboxGroup, ElInput, ElInputNumber, ElSelect, ElSwitch } from 'element-plus'
-import type { DockerService } from '@/api/deployments'
-import type { AgentInfo } from '@/api/agents'
-import type { BuildPlatform } from '@/api/deployments'
+import type { DockerService } from '@/entities/service'
+import type { AgentInfo } from '@/entities/agent'
+import type { BuildPlatform } from '@/entities/service'
 
 defineProps<{
   service: DockerService

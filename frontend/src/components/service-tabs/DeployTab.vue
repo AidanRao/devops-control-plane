@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { ElButton, ElInput, ElOption, ElSelect } from 'element-plus'
-import type { DockerService } from '@/api/deployments'
+import type { DockerService } from '@/entities/service'
 
 const props = defineProps<{
   service: DockerService | null

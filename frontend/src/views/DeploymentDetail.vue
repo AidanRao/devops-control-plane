@@ -8,7 +8,7 @@ import {
   ElTag,
 } from 'element-plus'
 import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
-import { fetchDeployment, type Deployment } from '@/api/deployments'
+import { fetchDeployment, type Deployment } from '@/entities/deployment'
 import StepNode from '@/components/StepNode.vue'
 import StepDetailPanel from '@/components/StepDetailPanel.vue'
 

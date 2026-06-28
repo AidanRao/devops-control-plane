@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { watch } from 'vue'
 import { ElCheckbox, ElCheckboxGroup, ElInput, ElInputNumber, ElOption, ElSelect, ElSwitch } from 'element-plus'
-import type { AgentInfo } from '@/api/agents'
-import type { BuildPrecheck } from '@/api/serviceBuildPrechecks'
+import type { AgentInfo } from '@/entities/agent'
+import type { BuildPrecheck } from '@/features/services/create/api/serviceBuildPrecheckApi'
 import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
 import { BUILD_PLATFORM_OPTIONS } from '../model/serviceCreateWizard'
 import ServiceBuildPrecheck from './ServiceBuildPrecheck.vue'

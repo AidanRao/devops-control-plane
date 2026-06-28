@@ -1,2 +1,2 @@
 export { default as http } from './http'
-export type { ItemsResponse, PageResponse } from './types'
+export type { CreatedTask, ItemsResponse, PageResponse } from './types'

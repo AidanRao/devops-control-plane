@@ -1,5 +1,5 @@
-import http from './http'
-import type { BuildPlatform } from './deployments'
+import { http } from '@/shared/api'
+import type { BuildPlatform } from '@/entities/service'
 
 export interface BuildPrecheckRequest {
   agent_id: string

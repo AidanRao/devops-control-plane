@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Check, LoaderCircle, Minus, X } from 'lucide-vue-next'
-import type { BuildPrecheck } from '@/api/serviceBuildPrechecks'
+import type { BuildPrecheck } from '@/features/services/create/api/serviceBuildPrecheckApi'
 import { displayGroupStatus } from '../model/serviceBuildPrecheck'
 
 defineProps<{

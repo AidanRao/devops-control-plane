@@ -10,9 +10,10 @@ import {
   ElSwitch,
 } from 'element-plus'
 import { Delete, Plus, Upload } from '@element-plus/icons-vue'
-import type { AgentInfo } from '@/api/agents'
-import type { DockerService, ProjectNetwork, ServicePayload } from '@/api/deployments'
-import { fetchImageRepositories, type ImageRepository } from '@/api/imageRegistries'
+import type { AgentInfo } from '@/entities/agent'
+import type { DockerService, ServicePayload } from '@/entities/service'
+import type { ProjectNetwork } from '@/entities/project-network'
+import { fetchImageRepositories, type ImageRepository } from '@/entities/image-registry'
 import {
   applyServiceConfigForm,
   createEnvRow,

@@ -5,7 +5,7 @@ import {
   getCommandStatus,
   type CommandStatusResponse,
   type DispatchCommandPayload,
-} from '@/api/commands'
+} from '@/entities/command'
 
 export const useCommandStore = defineStore('commands', () => {
   const currentTaskUuid = ref<string | null>(null)

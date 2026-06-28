@@ -1,5 +1,5 @@
 import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
-import type { BuildPrecheckGroup } from '@/api/serviceBuildPrechecks'
+import type { BuildPrecheckGroup } from '@/features/services/create/api/serviceBuildPrecheckApi'
 
 export type PrecheckStatus = 'Pending' | 'Running' | 'Succeeded' | 'Failed'
 export type PrecheckDisplayStatus = PrecheckStatus | 'Skipped'

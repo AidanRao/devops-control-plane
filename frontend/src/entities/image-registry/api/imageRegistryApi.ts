@@ -1,97 +1,18 @@
-import http from './http'
-
-export interface ImageRegistry {
-  id: string
-  name: string
-  registry_type: string
-  registry_url: string
-  auth_config: Record<string, string>
-  created_at: string
-  updated_at: string
-}
-
-export interface ImageRegistryPayload {
-  name: string
-  registry_type: string
-  registry_url: string
-  auth_config: Record<string, string>
-}
-
-export interface ImageNamespace {
-  id: string
-  registry_id: string
-  name: string
-  username: string
-  has_password: boolean
-  is_healthy: boolean
-  last_checked_at: string
-  repository_count: number
-  created_at: string
-  updated_at: string
-}
-
-export interface ImageNamespacePayload {
-  registry_id: string
-  name: string
-  username: string
-  password: string
-}
-
-export interface ImageRepository {
-  id: string
-  registry_id: string
-  namespace_id: string
-  namespace: string
-  name: string
-  registry_url: string
-  full_name: string
-  is_healthy: boolean
-  last_checked_at: string
-  last_synced_at?: string | null
-  created_at: string
-  updated_at: string
-}
-
-export interface ImageRepositoryPayload {
-  namespace_id: string
-  name: string
-}
-
-export interface ImageRegistryCatalogItem extends ImageRegistry {
-  namespaces: Array<ImageNamespace & { repositories: ImageRepository[] }>
-}
-
-export interface AssociatedService {
-  id: string
-  project_id: string
-  project_name: string
-  name: string
-}
-
-export interface ImageRepositoryDetail {
-  repository: ImageRepository
-  namespace: ImageNamespace
-  registry: ImageRegistry
-  services: AssociatedService[]
-}
-
-export interface ImagePlatform {
-  digest: string
-  platform: string
-  size_bytes: number
-  created_at?: string | null
-}
-
-export interface ImageTag {
-  id: string
-  repository_id: string
-  tag: string
-  platforms: ImagePlatform[]
-  synced_at: string
-}
+import { http, type ItemsResponse } from '@/shared/api'
+import type {
+  ImageNamespace,
+  ImageNamespacePayload,
+  ImageRegistry,
+  ImageRegistryCatalogItem,
+  ImageRegistryPayload,
+  ImageRepository,
+  ImageRepositoryDetail,
+  ImageRepositoryPayload,
+  ImageTag,
+} from '../model/types'
 
 export async function fetchImageRegistries() {
-  const { data } = await http.get<{ items: ImageRegistry[] }>('/api/image-registries')
+  const { data } = await http.get<ItemsResponse<ImageRegistry>>('/api/image-registries')
   return data.items ?? []
 }
 
@@ -109,7 +30,7 @@ export async function updateImageRegistry(id: string, payload: ImageRegistryPayl
 }
 
 export async function fetchImageRegistryCatalog() {
-  const { data } = await http.get<{ items: ImageRegistryCatalogItem[] }>(
+  const { data } = await http.get<ItemsResponse<ImageRegistryCatalogItem>>(
     '/api/image-registry-catalog',
   )
   return data.items ?? []
@@ -133,7 +54,7 @@ export async function deleteImageNamespace(id: string) {
 }
 
 export async function fetchImageRepositories() {
-  const { data } = await http.get<{ items: ImageRepository[] }>('/api/image-repositories')
+  const { data } = await http.get<ItemsResponse<ImageRepository>>('/api/image-repositories')
   return data.items ?? []
 }
 
@@ -162,14 +83,14 @@ export async function fetchImageRepositoryDetail(repositoryId: string) {
 }
 
 export async function fetchImageTags(repositoryId: string) {
-  const { data } = await http.get<{ items: ImageTag[] }>(
+  const { data } = await http.get<ItemsResponse<ImageTag>>(
     `/api/image-repositories/${encodeURIComponent(repositoryId)}/tags`,
   )
   return data.items ?? []
 }
 
 export async function syncImageTags(repositoryId: string) {
-  const { data } = await http.post<{ items: ImageTag[] }>(
+  const { data } = await http.post<ItemsResponse<ImageTag>>(
     `/api/image-repositories/${encodeURIComponent(repositoryId)}/sync-tags`,
   )
   return data.items ?? []

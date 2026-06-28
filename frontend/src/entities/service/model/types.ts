@@ -1,0 +1,124 @@
+import type { ProjectNetwork } from '@/entities/project-network'
+
+export type BuildPlatform = 'linux/amd64' | 'linux/arm64'
+
+export interface DockerService {
+  id: string
+  project_id: string
+  name: string
+  default_agent_id: string
+  container_name: string
+  image_repository_id: string
+  image_repository: string
+  build_enabled: boolean
+  build_agent_id: string
+  git_repository: string
+  default_git_branch: string
+  dockerfile_path: string
+  build_context_dir: string
+  multi_platform_build_enabled: boolean
+  build_platforms: BuildPlatform[]
+  build_timeout_minutes: number
+  ports: string[]
+  env: Record<string, string>
+  volumes: string[]
+  network_ids: string[]
+  networks: ProjectNetwork[]
+  memory_limit_mb: number
+  cpu_limit: number
+  restart_policy: string
+  health_check_port: number
+  health_check_path: string
+  health_check_timeout_seconds: number
+  health_check_interval_seconds: number
+  health_check_retries: number
+  created_at: string
+  updated_at: string
+}
+
+export interface ServicePayload {
+  name: string
+  default_agent_id: string
+  container_name: string
+  image_repository_id: string
+  build_enabled: boolean
+  build_agent_id: string
+  git_repository: string
+  default_git_branch: string
+  dockerfile_path: string
+  build_context_dir: string
+  multi_platform_build_enabled: boolean
+  build_platforms: BuildPlatform[]
+  build_timeout_minutes: number
+  ports: string[]
+  env: Record<string, string>
+  volumes: string[]
+  network_ids: string[]
+  memory_limit_mb: number
+  cpu_limit: number
+  restart_policy: string
+  health_check_port: number
+  health_check_path: string
+  health_check_timeout_seconds: number
+  health_check_interval_seconds: number
+  health_check_retries: number
+}
+
+export type ParsedComposeServiceConfig = ServicePayload
+
+export interface ContainerPort {
+  private_port: string
+  type: string
+  public_address: string
+  public_port: string
+}
+
+export interface ContainerResourceUsage {
+  cpu_percent?: number | null
+  memory_usage: string
+  memory_limit: string
+  memory_percent?: number | null
+}
+
+export interface ContainerResourceHistoryPoint {
+  sampled_at: string
+  cpu_percent?: number | null
+  memory_usage: string
+  memory_limit: string
+  memory_percent?: number | null
+}
+
+export interface ContainerResourceHistory {
+  agent_id: string
+  container_name: string
+  items: ContainerResourceHistoryPoint[]
+}
+
+export interface ContainerStatus {
+  agent_id: string
+  container_name: string
+  exists: boolean
+  running: boolean
+  status: string
+  image: string
+  started_at: string
+  finished_at: string
+  restart_count: number
+  env: Record<string, string>
+  ports: ContainerPort[]
+  resources?: ContainerResourceUsage | null
+}
+
+export interface ContainerLogs {
+  agent_id: string
+  container_name: string
+  logs: string
+}
+
+export interface ContainerActionResponse {
+  action: string
+  agent_id: string
+  container_name: string
+  ok: boolean
+  message: string
+}

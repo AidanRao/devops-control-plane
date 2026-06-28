@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { ElButton, ElInput, ElSelect } from 'element-plus'
-import type { DockerService } from '@/api/deployments'
-import type { AgentInfo } from '@/api/agents'
-import { fetchImageRepositories, type ImageRepository } from '@/api/imageRegistries'
+import type { DockerService } from '@/entities/service'
+import type { AgentInfo } from '@/entities/agent'
+import { fetchImageRepositories, type ImageRepository } from '@/entities/image-registry'
 
 defineProps<{
   service: DockerService

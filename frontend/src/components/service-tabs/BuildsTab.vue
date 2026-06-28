@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
 import { ElPagination } from 'element-plus'
-import type { ImageBuild } from '@/api/deployments'
+import type { ImageBuild } from '@/entities/image-build'
 
 defineProps<{
   imageBuilds: ImageBuild[]

@@ -12,7 +12,7 @@ import {
   ElMessage,
 } from 'element-plus'
 import { CopyDocument, Refresh } from '@element-plus/icons-vue'
-import type { AgentCommandHistoryItem } from '@/api/agents'
+import type { AgentCommandHistoryItem } from '@/entities/agent'
 import { formatRelative } from '@/utils/time'
 
 type ExitCodeFilter = 'all' | 'success' | 'failed'

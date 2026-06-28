@@ -11,7 +11,7 @@ import {
   updateAgentRemark,
   type AgentCommandHistoryItem,
   type AgentInfo,
-} from '@/api/agents'
+} from '@/entities/agent'
 
 const props = defineProps<{ deviceId: string }>()
 

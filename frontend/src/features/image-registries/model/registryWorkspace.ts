@@ -1,7 +1,7 @@
 import type {
   ImageRegistryCatalogItem,
   ImageRepository,
-} from '@/api/imageRegistries'
+} from '@/entities/image-registry'
 
 export interface RegistryRepositoryRow extends ImageRepository {
   namespace_name: string

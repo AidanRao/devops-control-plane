@@ -11,7 +11,7 @@ import {
   ElTableColumn,
 } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
-import { createProject, fetchProjects, type Project } from '@/api/deployments'
+import { createProject, fetchProjects, type Project } from '@/entities/project'
 
 const router = useRouter()
 const projects = ref<Project[]>([])
