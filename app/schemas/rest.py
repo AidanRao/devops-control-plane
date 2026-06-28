@@ -429,6 +429,12 @@ class DeploymentStepView(BaseModel):
     command: str = ""
     stdout: str = ""
     stderr: str = ""
+    operation_id: str = ""
+    operation_type: str = ""
+    operation_spec: dict = Field(default_factory=dict)
+    result_code: str = ""
+    result_message: str = ""
+    result_details: dict = Field(default_factory=dict)
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
     exit_code: Optional[int] = None

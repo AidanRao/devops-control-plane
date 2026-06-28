@@ -1,6 +1,6 @@
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ChallengePayload(BaseModel):
@@ -104,6 +104,59 @@ class ResultAckPayload(BaseModel):
     task_uuid: str
     agentId: str
     seq: int
+    receivedAt: int
+
+
+class RuntimeOperationPushPayload(BaseModel):
+    protocolVersion: int
+    operationId: str
+    deploymentId: str
+    stepId: str
+    stepName: str
+    runtime: str
+    type: str
+    timeoutSeconds: int
+    spec: Dict[str, Any]
+    requestedAt: int
+
+
+class RuntimeOperationAcceptedPayload(BaseModel):
+    operationId: str
+    deploymentId: str
+    stepId: str
+    agentId: str
+    acceptedAt: int
+
+
+class RuntimeOperationProgressPayload(BaseModel):
+    operationId: str
+    deploymentId: str
+    stepId: str
+    agentId: str
+    message: str = ""
+    details: Dict[str, Any] = Field(default_factory=dict)
+    sentAt: int
+
+
+class RuntimeOperationResultPayload(BaseModel):
+    operationId: str
+    deploymentId: str
+    stepId: str
+    agentId: str
+    status: str
+    code: str
+    message: str
+    details: Dict[str, Any]
+    startedAt: int
+    finishedAt: int
+    sentAt: int
+
+
+class RuntimeOperationAckPayload(BaseModel):
+    operationId: str
+    deploymentId: str
+    stepId: str
+    agentId: str
     receivedAt: int
 
 

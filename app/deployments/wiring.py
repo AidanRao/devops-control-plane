@@ -5,6 +5,7 @@ from ..image_registries import ImageRegistryService, create_registry_client
 from ..image_registries.scheduler import ImageRegistrySyncScheduler
 from ..config import settings
 from ..image_registries.repositories import PostgresImageRegistryRepository
+from ..services.runtime_operations import runtime_operation_service
 from .repositories import (
     PostgresDeploymentRepository,
     PostgresImageBuildRepository,
@@ -70,7 +71,7 @@ service_service = ServiceService(
     image_registry_service=image_registry_service,
     network_repository=project_network_repository,
 )
-deployment_runner = DockerDeploymentRunner(AgentCommandExecutor())
+deployment_runner = DockerDeploymentRunner(runtime_operation_service)
 image_build_runner = DockerImageBuildRunner(AgentCommandExecutor())
 build_precheck_service = BuildPrecheckService(
     InMemoryBuildPrecheckStore(),

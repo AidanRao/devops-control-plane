@@ -168,7 +168,8 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             network_repository=self.network_repo,
         )
         self.executor = FakeCommandExecutor()
-        self.runner = DockerDeploymentRunner(self.executor, sleep=_no_sleep)
+        self.runtime_executor = FakeRuntimeOperationExecutor()
+        self.runner = DockerDeploymentRunner(self.runtime_executor)
         self.image_build_runner = DockerImageBuildRunner(self.executor)
         self.deployment_service = DeploymentService(
             self.deployment_repo,
@@ -825,11 +826,11 @@ services:
 
     async def test_successful_deployment_records_docker_steps_and_skips_empty_health_check(self):
         project, service = self.create_service()
-        self.executor.results = [
-            FakeCommandResult(0, "pulled\n", ""),
-            FakeCommandResult(1, "", "not found\n"),
-            FakeCommandResult(0, "new-id\n", ""),
-            FakeCommandResult(0, "true\n", ""),
+        self.runtime_executor.results = [
+            runtime_result(details={"imageId": "sha256:pull"}),
+            runtime_result(details={"exists": False}),
+            runtime_result(details={"containerId": "new-id", "state": "running"}),
+            runtime_result(details={"running": True}),
         ]
 
         deployment = self.deployment_service.start_deployment(
@@ -856,15 +857,32 @@ services:
         self.assertEqual(deployment.steps[1].status, "Skipped")
         self.assertEqual(deployment.steps[3].status, "Skipped")
         self.assertEqual(deployment.steps[-1].status, "Skipped")
+        self.assertEqual(
+            [operation["operation_type"] for operation in self.runtime_executor.operations],
+            [
+                "image.pull",
+                "container.inspect",
+                "container.run",
+                "container.verifyRunning",
+            ],
+        )
+        self.assertEqual(len(self.runtime_executor.acks), len(self.runtime_executor.operations))
+        self.assertEqual(deployment.steps[0].operation_type, "image.pull")
+        self.assertEqual(deployment.steps[0].result_code, "OK")
+        self.assertEqual(deployment.steps[5].operation_type, "container.run")
+        self.assertEqual(
+            self.runtime_executor.operations[2]["spec"]["image"],
+            "registry.example.com/billing/api:202606171200",
+        )
 
     async def test_deployment_creates_missing_project_network_before_replacing_container(self):
         project, service = self.create_networked_service()
-        self.executor.results = [
-            FakeCommandResult(0, "pulled\n", ""),
-            FakeCommandResult(0, "joinup\n", ""),
-            FakeCommandResult(1, "", "not found\n"),
-            FakeCommandResult(0, "new-id\n", ""),
-            FakeCommandResult(0, "true\n", ""),
+        self.runtime_executor.results = [
+            runtime_result(details={"imageId": "sha256:pull"}),
+            runtime_result(details={"networkId": "network-1", "created": True}),
+            runtime_result(details={"exists": False}),
+            runtime_result(details={"containerId": "new-id", "state": "running"}),
+            runtime_result(details={"running": True}),
         ]
 
         deployment = self.deployment_service.start_deployment(project.id, service.id, "latest")
@@ -876,11 +894,15 @@ services:
             "Ensure Docker network: joinup",
             "Inspect old container",
         ])
+        self.assertEqual(deployment.steps[1].operation_type, "network.ensure")
         self.assertEqual(
-            deployment.steps[1].command,
-            "docker network inspect joinup || docker network create --driver bridge joinup",
+            deployment.steps[1].operation_spec,
+            {"name": "joinup", "driver": "bridge"},
         )
-        self.assertIn("--network joinup", deployment.steps[5].command)
+        self.assertEqual(
+            self.runtime_executor.operations[3]["spec"]["networks"],
+            ["joinup"],
+        )
 
     async def test_deployment_connects_additional_project_networks_and_resource_limits(self):
         project = self.project_service.create_project("Joinup")
@@ -896,14 +918,14 @@ services:
             memory_limit_mb=512,
             cpu_limit=1.5,
         )
-        self.executor.results = [
-            FakeCommandResult(0, "pulled\n", ""),
-            FakeCommandResult(0, "joinup-public\n", ""),
-            FakeCommandResult(0, "joinup-private\n", ""),
-            FakeCommandResult(1, "", "not found\n"),
-            FakeCommandResult(0, "new-id\n", ""),
-            FakeCommandResult(0, "connected\n", ""),
-            FakeCommandResult(0, "true\n", ""),
+        self.runtime_executor.results = [
+            runtime_result(details={"imageId": "sha256:pull"}),
+            runtime_result(details={"networkId": "public", "created": False}),
+            runtime_result(details={"networkId": "private", "created": False}),
+            runtime_result(details={"exists": False}),
+            runtime_result(details={"containerId": "new-id", "state": "running"}),
+            runtime_result(details={"connected": True}),
+            runtime_result(details={"running": True}),
         ]
 
         deployment = self.deployment_service.start_deployment(project.id, service.id, "latest")
@@ -922,19 +944,69 @@ services:
             "Verify container running",
             "HTTP health check",
         ])
-        self.assertIn("--network joinup-public", deployment.steps[6].command)
-        self.assertIn("--memory 512m", deployment.steps[6].command)
-        self.assertIn("--cpus 1.5", deployment.steps[6].command)
+        run_operation = self.runtime_executor.operations[4]
+        self.assertEqual(run_operation["operation_type"], "container.run")
+        self.assertEqual(run_operation["spec"]["networks"], ["joinup-public"])
+        self.assertEqual(run_operation["spec"]["resources"]["memoryLimitMb"], 512)
+        self.assertEqual(run_operation["spec"]["resources"]["cpuLimit"], 1.5)
         self.assertEqual(
-            deployment.steps[7].command,
-            "docker network connect joinup-private gateway",
+            self.runtime_executor.operations[5]["spec"],
+            {"networkName": "joinup-private", "containerName": "gateway"},
         )
+
+    async def test_deployment_port_spec_uses_published_and_container_ports(self):
+        project = self.project_service.create_project("Billing")
+        service = self.service_service.create_service(
+            project_id=project.id,
+            name="api",
+            default_agent_id="agent-1",
+            container_name="billing-api",
+            image_repository_id=self.image_repository.id,
+            ports=["127.0.0.1:8080:80/udp"],
+        )
+        self.runtime_executor.results = [
+            runtime_result(details={"imageId": "sha256:pull"}),
+            runtime_result(details={"exists": False}),
+            runtime_result(details={"containerId": "new-id", "state": "running"}),
+            runtime_result(details={"running": True}),
+        ]
+
+        deployment = self.deployment_service.start_deployment(project.id, service.id, "latest")
+        deployment = await self.deployment_service.run_deployment_job(deployment.id)
+
+        self.assertEqual(deployment.status, "Succeeded")
+        self.assertEqual(
+            self.runtime_executor.operations[2]["spec"]["ports"],
+            [{"hostPort": 8080, "containerPort": 80, "protocol": "udp"}],
+        )
+
+    async def test_runtime_operation_ack_failure_does_not_fail_deployment(self):
+        project, service = self.create_service()
+        self.runtime_executor.fail_ack = True
+        self.runtime_executor.results = [
+            runtime_result(details={"imageId": "sha256:pull"}),
+            runtime_result(details={"exists": False}),
+            runtime_result(details={"containerId": "new-id", "state": "running"}),
+            runtime_result(details={"running": True}),
+        ]
+
+        deployment = self.deployment_service.start_deployment(project.id, service.id, "latest")
+        with self.assertLogs("app.deployments.runner", level="ERROR") as logs:
+            deployment = await self.deployment_service.run_deployment_job(deployment.id)
+
+        self.assertEqual(deployment.status, "Succeeded")
+        self.assertEqual(len(self.runtime_executor.acks), 0)
+        self.assertIn("failed to send runtime operation ack", logs.output[0])
 
     async def test_network_failure_does_not_remove_old_container(self):
         project, service = self.create_networked_service()
-        self.executor.results = [
-            FakeCommandResult(0, "pulled\n", ""),
-            FakeCommandResult(1, "", "permission denied\n"),
+        self.runtime_executor.results = [
+            runtime_result(details={"imageId": "sha256:pull"}),
+            runtime_result(
+                status="Failed",
+                code="NETWORK_ENSURE_FAILED",
+                message="permission denied",
+            ),
         ]
 
         deployment = self.deployment_service.start_deployment(project.id, service.id, "latest")
@@ -945,12 +1017,20 @@ services:
             "Pull image",
             "Ensure Docker network: joinup",
         ])
-        self.assertNotIn("docker stop gateway", self.executor.commands)
-        self.assertNotIn("docker rm gateway", self.executor.commands)
+        self.assertEqual(
+            [operation["operation_type"] for operation in self.runtime_executor.operations],
+            ["image.pull", "network.ensure"],
+        )
 
     async def test_failed_docker_step_marks_deployment_failed(self):
         project, service = self.create_service()
-        self.executor.results = [FakeCommandResult(1, "", "pull failed\n")]
+        self.runtime_executor.results = [
+            runtime_result(
+                status="Failed",
+                code="IMAGE_PULL_FAILED",
+                message="pull failed",
+            )
+        ]
 
         deployment = self.deployment_service.start_deployment(project.id, service.id, "bad")
         self.assertEqual(deployment.status, "Running")
@@ -960,7 +1040,9 @@ services:
 
         self.assertEqual(deployment.status, "Failed")
         self.assertEqual(deployment.steps[0].status, "Failed")
-        self.assertEqual(deployment.steps[0].stderr, "pull failed\n")
+        self.assertEqual(deployment.steps[0].result_code, "IMAGE_PULL_FAILED")
+        self.assertEqual(deployment.steps[0].result_message, "pull failed")
+        self.assertEqual(deployment.steps[0].stderr, "pull failed")
 
     async def test_http_health_check_failure_marks_deployment_failed(self):
         project = self.project_service.create_project("Billing")
@@ -974,13 +1056,17 @@ services:
             health_check_path="/health",
             health_check_retries=2,
         )
-        self.executor.results = [
-            FakeCommandResult(0, "pulled\n", ""),
-            FakeCommandResult(1, "", "not found\n"),
-            FakeCommandResult(0, "new-id\n", ""),
-            FakeCommandResult(0, "true\n", ""),
-            FakeCommandResult(22, "", "500\n"),
-            FakeCommandResult(22, "", "500\n"),
+        self.runtime_executor.results = [
+            runtime_result(details={"imageId": "sha256:pull"}),
+            runtime_result(details={"exists": False}),
+            runtime_result(details={"containerId": "new-id", "state": "running"}),
+            runtime_result(details={"running": True}),
+            runtime_result(
+                status="Failed",
+                code="HEALTH_CHECK_FAILED",
+                message="500",
+                details={"attempts": 2, "lastError": "500"},
+            ),
         ]
 
         deployment = self.deployment_service.start_deployment(project.id, service.id, "bad")
@@ -992,10 +1078,16 @@ services:
         self.assertEqual(deployment.status, "Failed")
         self.assertEqual(deployment.steps[-1].name, "HTTP health check")
         self.assertEqual(deployment.steps[-1].status, "Failed")
+        self.assertEqual(deployment.steps[-1].operation_type, "health.httpCheck")
         self.assertEqual(
-            self.executor.commands[-1],
-            "docker exec billing-api curl -fsS --max-time 5 http://127.0.0.1:8080/health || "
-            "docker exec billing-api wget -q -O - -T 5 http://127.0.0.1:8080/health",
+            deployment.steps[-1].operation_spec,
+            {
+                "containerName": "billing-api",
+                "url": "http://127.0.0.1:8080/health",
+                "timeoutSeconds": 5,
+                "intervalSeconds": 2,
+                "retries": 2,
+            },
         )
 
     async def test_http_health_check_runs_inside_container(self):
@@ -1009,12 +1101,12 @@ services:
             health_check_port=9000,
             health_check_path="ready",
         )
-        self.executor.results = [
-            FakeCommandResult(0, "pulled\n", ""),
-            FakeCommandResult(1, "", "not found\n"),
-            FakeCommandResult(0, "new-id\n", ""),
-            FakeCommandResult(0, "true\n", ""),
-            FakeCommandResult(0, "ok\n", ""),
+        self.runtime_executor.results = [
+            runtime_result(details={"imageId": "sha256:pull"}),
+            runtime_result(details={"exists": False}),
+            runtime_result(details={"containerId": "new-id", "state": "running"}),
+            runtime_result(details={"running": True}),
+            runtime_result(details={"attempts": 1, "statusCode": 200}),
         ]
 
         deployment = self.deployment_service.start_deployment(project.id, service.id, "good")
@@ -1026,10 +1118,10 @@ services:
         self.assertEqual(deployment.status, "Succeeded")
         self.assertEqual(deployment.steps[-1].name, "HTTP health check")
         self.assertEqual(deployment.steps[-1].status, "Succeeded")
+        self.assertEqual(deployment.steps[-1].operation_type, "health.httpCheck")
         self.assertEqual(
-            deployment.steps[-1].command,
-            "docker exec billing-api curl -fsS --max-time 5 http://127.0.0.1:9000/ready || "
-            "docker exec billing-api wget -q -O - -T 5 http://127.0.0.1:9000/ready",
+            deployment.steps[-1].operation_spec["url"],
+            "http://127.0.0.1:9000/ready",
         )
 
     async def test_container_status_collects_inspect_and_stats_without_logs(self):
@@ -1324,6 +1416,14 @@ services:
         self.assertEqual(self.executor.commands, ["docker rm -f billing-api"])
 
 
+class DeploymentWiringTests(unittest.TestCase):
+    def test_deployment_runner_uses_runtime_operation_service(self) -> None:
+        from app.deployments.wiring import deployment_runner
+        from app.services.runtime_operations import runtime_operation_service
+
+        self.assertIs(deployment_runner.executor, runtime_operation_service)
+
+
 class FakeCommandResult:
     def __init__(self, exit_code: int, stdout: str, stderr: str) -> None:
         self.exit_code = exit_code
@@ -1348,6 +1448,75 @@ class FakeCommandExecutor:
         if not self.results:
             raise AssertionError(f"unexpected command for {agent_id}: {command}")
         return self.results.pop(0)
+
+
+class FakeRuntimeOperationExecutor:
+    def __init__(self) -> None:
+        self.operations: list[dict] = []
+        self.results: list[object] = []
+        self.acks: list[object] = []
+        self.fail_ack = False
+
+    async def execute(
+        self,
+        *,
+        agent_id: str,
+        operation_id: str,
+        deployment_id: str,
+        step_id: str,
+        step_name: str,
+        operation_type: str,
+        spec: dict,
+        timeout_seconds: int,
+    ):
+        self.operations.append(
+            {
+                "agent_id": agent_id,
+                "operation_id": operation_id,
+                "deployment_id": deployment_id,
+                "step_id": step_id,
+                "step_name": step_name,
+                "operation_type": operation_type,
+                "spec": spec,
+                "timeout_seconds": timeout_seconds,
+            }
+        )
+        if not self.results:
+            raise AssertionError(f"unexpected runtime operation: {operation_type}")
+        return self.results.pop(0)
+
+    async def ack(self, result) -> None:
+        if self.fail_ack:
+            raise RuntimeError("ack failed")
+        self.acks.append(result)
+
+
+def runtime_result(
+    *,
+    operation_id: str = "",
+    deployment_id: str = "",
+    step_id: str = "",
+    agent_id: str = "agent-1",
+    status: str = "Succeeded",
+    code: str = "OK",
+    message: str = "",
+    details: dict | None = None,
+):
+    from app.schemas.ws import RuntimeOperationResultPayload
+
+    return RuntimeOperationResultPayload(
+        operationId=operation_id,
+        deploymentId=deployment_id,
+        stepId=step_id,
+        agentId=agent_id,
+        status=status,
+        code=code,
+        message=message,
+        details=details or {},
+        startedAt=1780000000100,
+        finishedAt=1780000000200,
+        sentAt=1780000000210,
+    )
 
 
 class BlockingCommandExecutor:

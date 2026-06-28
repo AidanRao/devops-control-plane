@@ -91,7 +91,7 @@ class SsoRequestLoggingTests(unittest.TestCase):
         sso_auth.urlopen = raise_http_error
         try:
             with self.assertLogs("app.services.sso_auth", level="WARNING") as logs:
-                with self.assertRaises(_HTTPException):
+                with self.assertRaises(sso_auth.HTTPException):
                     sso_auth._request_json(
                         "https://sso.example.test/oauth/token",
                         method="POST",

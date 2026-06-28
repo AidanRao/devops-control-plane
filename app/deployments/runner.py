@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import shlex
 import uuid
-from typing import Awaitable, Callable, Optional, Protocol
+from typing import Callable, Protocol
 
 from ..schemas.rest import CreateCommandRequest
 from ..schemas.ws import CommandPushPayload
@@ -17,6 +18,8 @@ from .domain import (
     utcnow,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class CommandExecutor(Protocol):
     async def execute(
@@ -28,188 +31,205 @@ class CommandExecutor(Protocol):
         ...
 
 
-class DockerDeploymentRunner:
-    def __init__(
+class RuntimeOperationExecutor(Protocol):
+    async def execute(
         self,
-        executor: CommandExecutor,
-        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-    ) -> None:
-        self.executor = executor
-        self.sleep = sleep
+        *,
+        agent_id: str,
+        operation_id: str,
+        deployment_id: str,
+        step_id: str,
+        step_name: str,
+        operation_type: str,
+        spec: dict,
+        timeout_seconds: int,
+    ):
+        ...
 
-    async def run(self, deployment: Deployment, service: DockerService) -> None:
-        result = await self._execute_step(
+    async def ack(self, result) -> None:
+        ...
+
+
+class DockerDeploymentRunner:
+    def __init__(self, executor: RuntimeOperationExecutor) -> None:
+        self.executor = executor
+
+    async def run(
+        self,
+        deployment: Deployment,
+        service: DockerService,
+        record_progress: Callable[[Deployment], None] | None = None,
+    ) -> None:
+        result = await self._execute_operation(
             deployment,
             "Pull image",
-            f"docker pull {shlex.quote(deployment.resolved_image)}",
+            "image.pull",
+            self._image_pull_spec(deployment),
+            timeout_seconds=300,
+            record_progress=record_progress,
         )
-        if result.exit_code != 0:
-            deployment.status = "Failed"
+        if result.status != "Succeeded":
+            self._fail(deployment, record_progress)
             return
 
         network_names = [network.docker_name for network in service.networks]
         if network_names:
             for network_name in network_names:
-                result = await self._execute_step(
+                result = await self._execute_operation(
                     deployment,
                     f"Ensure Docker network: {network_name}",
-                    self._docker_network_command(network_name),
+                    "network.ensure",
+                    self._network_ensure_spec(network_name),
+                    record_progress=record_progress,
                 )
-                if result.exit_code != 0:
-                    deployment.status = "Failed"
+                if result.status != "Succeeded":
+                    self._fail(deployment, record_progress)
                     return
         else:
-            self._add_skipped_step(deployment, "Ensure Docker network")
+            self._add_skipped_step(deployment, "Ensure Docker network", record_progress)
 
-        result = await self._execute_step(
+        result = await self._execute_operation(
             deployment,
             "Inspect old container",
-            f"docker inspect {shlex.quote(deployment.container_name)}",
+            "container.inspect",
+            self._container_inspect_spec(deployment),
+            record_progress=record_progress,
         )
-        old_container_exists = result.exit_code == 0
+        if result.status != "Succeeded":
+            self._fail(deployment, record_progress)
+            return
+        old_container_exists = bool(result.details.get("exists"))
 
         if old_container_exists:
-            result = await self._execute_step(
+            result = await self._execute_operation(
                 deployment,
                 "Stop old container",
-                f"docker stop {shlex.quote(deployment.container_name)}",
+                "container.stop",
+                self._container_stop_spec(deployment),
+                record_progress=record_progress,
             )
-            if result.exit_code != 0:
-                deployment.status = "Failed"
+            if result.status != "Succeeded":
+                self._fail(deployment, record_progress)
                 return
-            result = await self._execute_step(
+            result = await self._execute_operation(
                 deployment,
                 "Remove old container",
-                f"docker rm {shlex.quote(deployment.container_name)}",
+                "container.remove",
+                self._container_remove_spec(deployment),
+                record_progress=record_progress,
             )
-            if result.exit_code != 0:
-                deployment.status = "Failed"
+            if result.status != "Succeeded":
+                self._fail(deployment, record_progress)
                 return
         else:
-            self._add_skipped_step(deployment, "Stop old container")
-            self._add_skipped_step(deployment, "Remove old container")
+            self._add_skipped_step(deployment, "Stop old container", record_progress)
+            self._add_skipped_step(deployment, "Remove old container", record_progress)
 
-        result = await self._execute_step(
+        result = await self._execute_operation(
             deployment,
             "Run new container",
-            self._docker_run_command(service, deployment.resolved_image),
+            "container.run",
+            self._container_run_spec(service, deployment.resolved_image),
+            record_progress=record_progress,
         )
-        if result.exit_code != 0:
-            deployment.status = "Failed"
+        if result.status != "Succeeded":
+            self._fail(deployment, record_progress)
             return
 
         for network_name in network_names[1:]:
-            result = await self._execute_step(
+            result = await self._execute_operation(
                 deployment,
                 f"Connect Docker network: {network_name}",
-                self._docker_network_connect_command(network_name, deployment.container_name),
+                "network.connect",
+                self._network_connect_spec(network_name, deployment.container_name),
+                record_progress=record_progress,
             )
-            if result.exit_code != 0:
-                deployment.status = "Failed"
+            if result.status != "Succeeded":
+                self._fail(deployment, record_progress)
                 return
 
-        result = await self._execute_step(
+        result = await self._execute_operation(
             deployment,
             "Verify container running",
-            "docker inspect --format '{{.State.Running}}' "
-            f"{shlex.quote(deployment.container_name)}",
+            "container.verifyRunning",
+            self._verify_running_spec(deployment),
+            record_progress=record_progress,
         )
-        if result.exit_code != 0 or result.stdout.strip().lower() != "true":
-            deployment.status = "Failed"
+        if result.status != "Succeeded" or not result.details.get("running", True):
+            self._fail(deployment, record_progress)
             return
 
         if service.health_check_port > 0:
-            deployment.status = "Succeeded" if await self._run_health_check(deployment, service) else "Failed"
-        else:
-            self._add_skipped_step(deployment, "HTTP health check")
-            deployment.status = "Succeeded"
-
-    async def _run_health_check(self, deployment: Deployment, service: DockerService) -> bool:
-        url = f"http://127.0.0.1:{int(service.health_check_port)}{service.health_check_path}"
-        timeout = int(service.health_check_timeout_seconds)
-        curl_command = (
-            f"docker exec {shlex.quote(deployment.container_name)} "
-            f"curl -fsS --max-time {timeout} "
-            f"{shlex.quote(url)}"
-        )
-        wget_command = (
-            f"docker exec {shlex.quote(deployment.container_name)} "
-            f"wget -q -O - -T {timeout} "
-            f"{shlex.quote(url)}"
-        )
-        command = (
-            f"{curl_command} || {wget_command}"
-        )
-        step = DeploymentStep(
-            id=str(uuid.uuid4()),
-            deployment_id=deployment.id,
-            name="HTTP health check",
-            command=command,
-            status="Running",
-            started_at=utcnow(),
-        )
-        deployment.steps.append(step)
-
-        last_result: Optional[CommandExecutionResult] = None
-        for attempt in range(service.health_check_retries):
-            last_result = await self.executor.execute(
-                deployment.target_agent_id,
-                command,
-                timeout_seconds=service.health_check_timeout_seconds,
+            result = await self._execute_operation(
+                deployment,
+                "HTTP health check",
+                "health.httpCheck",
+                self._health_check_spec(deployment, service),
+                timeout_seconds=(
+                    service.health_check_timeout_seconds * service.health_check_retries
+                    + service.health_check_interval_seconds * max(service.health_check_retries - 1, 0)
+                ),
+                record_progress=record_progress,
             )
-            if last_result.exit_code == 0:
-                self._finish_step(step, "Succeeded", last_result)
-                return True
-            if attempt < service.health_check_retries - 1:
-                await self.sleep(service.health_check_interval_seconds)
+            deployment.status = "Succeeded" if result.status == "Succeeded" else "Failed"
+        else:
+            self._add_skipped_step(deployment, "HTTP health check", record_progress)
+            deployment.status = "Succeeded"
+        if record_progress:
+            record_progress(deployment)
 
-        self._finish_step(
-            step,
-            "Failed",
-            last_result or CommandExecutionResult(exit_code=1, stderr="health check failed"),
-        )
-        return False
-
-    async def _execute_step(
+    async def _execute_operation(
         self,
         deployment: Deployment,
         name: str,
-        command: str,
+        operation_type: str,
+        spec: dict,
         timeout_seconds: int = 30,
-    ) -> CommandExecutionResult:
+        record_progress: Callable[[Deployment], None] | None = None,
+    ):
         step = DeploymentStep(
             id=str(uuid.uuid4()),
             deployment_id=deployment.id,
             name=name,
-            command=command,
             status="Running",
+            operation_id=str(uuid.uuid4()),
+            operation_type=operation_type,
+            operation_spec=spec,
             started_at=utcnow(),
         )
         deployment.steps.append(step)
         result = await self.executor.execute(
-            deployment.target_agent_id,
-            command,
+            agent_id=deployment.target_agent_id,
+            operation_id=step.operation_id,
+            deployment_id=deployment.id,
+            step_id=step.id,
+            step_name=name,
+            operation_type=operation_type,
+            spec=spec,
             timeout_seconds=timeout_seconds,
         )
-        status = "Succeeded" if result.exit_code == 0 else "Failed"
-        if name == "Inspect old container":
-            status = "Succeeded"
-        self._finish_step(step, status, result)
+        self._finish_step_from_runtime_result(step, result)
+        if record_progress:
+            record_progress(deployment)
+        await self._ack_result(result)
         return result
 
-    def _finish_step(
-        self,
-        step: DeploymentStep,
-        status: str,
-        result: CommandExecutionResult,
-    ) -> None:
-        step.status = status
-        step.stdout = result.stdout or ""
-        step.stderr = result.stderr or ""
-        step.exit_code = result.exit_code
+    def _finish_step_from_runtime_result(self, step: DeploymentStep, result) -> None:
+        step.status = result.status
+        step.result_code = result.code
+        step.result_message = result.message
+        step.result_details = dict(result.details or {})
+        step.stdout = result.message if result.status == "Succeeded" else ""
+        step.stderr = result.message if result.status != "Succeeded" else ""
+        step.exit_code = 0 if result.status == "Succeeded" else 1
         step.finished_at = utcnow()
 
-    def _add_skipped_step(self, deployment: Deployment, name: str) -> None:
+    def _add_skipped_step(
+        self,
+        deployment: Deployment,
+        name: str,
+        record_progress: Callable[[Deployment], None] | None = None,
+    ) -> None:
         now = utcnow()
         deployment.steps.append(
             DeploymentStep(
@@ -221,38 +241,97 @@ class DockerDeploymentRunner:
                 finished_at=now,
             )
         )
+        if record_progress:
+            record_progress(deployment)
 
-    def _docker_network_command(self, docker_name: str) -> str:
-        quoted = shlex.quote(docker_name)
-        return (
-            f"docker network inspect {quoted} || "
-            f"docker network create --driver bridge {quoted}"
-        )
+    def _fail(
+        self,
+        deployment: Deployment,
+        record_progress: Callable[[Deployment], None] | None = None,
+    ) -> None:
+        deployment.status = "Failed"
+        if record_progress:
+            record_progress(deployment)
 
-    def _docker_network_connect_command(self, docker_name: str, container_name: str) -> str:
-        return (
-            f"docker network connect {shlex.quote(docker_name)} "
-            f"{shlex.quote(container_name)}"
-        )
+    async def _ack_result(self, result) -> None:
+        try:
+            await self.executor.ack(result)
+        except Exception:
+            logger.exception(
+                "failed to send runtime operation ack: operation_id=%s",
+                getattr(result, "operationId", ""),
+            )
 
-    def _docker_run_command(self, service: DockerService, resolved_image: str) -> str:
-        parts = ["docker", "run", "-d", "--name", service.container_name]
-        if service.restart_policy:
-            parts.extend(["--restart", service.restart_policy])
-        if service.memory_limit_mb > 0:
-            parts.extend(["--memory", f"{int(service.memory_limit_mb)}m"])
-        if service.cpu_limit > 0:
-            parts.extend(["--cpus", str(service.cpu_limit)])
-        for port in service.ports:
-            parts.extend(["-p", port])
-        for key, value in service.env.items():
-            parts.extend(["-e", f"{key}={value}"])
-        for volume in service.volumes:
-            parts.extend(["-v", volume])
-        if service.networks:
-            parts.extend(["--network", service.networks[0].docker_name])
-        parts.append(resolved_image)
-        return " ".join(shlex.quote(part) for part in parts)
+    def _image_pull_spec(self, deployment: Deployment) -> dict:
+        return {"image": deployment.resolved_image}
+
+    def _network_ensure_spec(self, docker_name: str) -> dict:
+        return {"name": docker_name, "driver": "bridge"}
+
+    def _container_inspect_spec(self, deployment: Deployment) -> dict:
+        return {"containerName": deployment.container_name}
+
+    def _container_stop_spec(self, deployment: Deployment) -> dict:
+        return {"containerName": deployment.container_name, "timeoutSeconds": 10}
+
+    def _container_remove_spec(self, deployment: Deployment) -> dict:
+        return {"containerName": deployment.container_name, "force": False}
+
+    def _network_connect_spec(self, network_name: str, container_name: str) -> dict:
+        return {"networkName": network_name, "containerName": container_name}
+
+    def _verify_running_spec(self, deployment: Deployment) -> dict:
+        return {"containerName": deployment.container_name}
+
+    def _health_check_spec(self, deployment: Deployment, service: DockerService) -> dict:
+        return {
+            "containerName": deployment.container_name,
+            "url": f"http://127.0.0.1:{int(service.health_check_port)}{service.health_check_path}",
+            "timeoutSeconds": int(service.health_check_timeout_seconds),
+            "intervalSeconds": int(service.health_check_interval_seconds),
+            "retries": int(service.health_check_retries),
+        }
+
+    def _container_run_spec(self, service: DockerService, resolved_image: str) -> dict:
+        network_names = [network.docker_name for network in service.networks]
+        return {
+            "containerName": service.container_name,
+            "image": resolved_image,
+            "detach": True,
+            "restartPolicy": service.restart_policy,
+            "ports": [self._parse_port(port) for port in service.ports],
+            "env": dict(service.env),
+            "volumes": [self._parse_volume(volume) for volume in service.volumes],
+            "networks": network_names[:1],
+            "resources": {
+                "memoryLimitMb": int(service.memory_limit_mb),
+                "cpuLimit": float(service.cpu_limit),
+            },
+        }
+
+    def _parse_port(self, value: str) -> dict:
+        main = value
+        protocol = "tcp"
+        if "/" in value:
+            main, protocol = value.rsplit("/", 1)
+        port_parts = main.split(":")
+        if len(port_parts) >= 2:
+            host_port, container_port = port_parts[-2], port_parts[-1]
+        else:
+            host_port = port_parts[0]
+            container_port = port_parts[0]
+        return {
+            "hostPort": int(host_port),
+            "containerPort": int(container_port),
+            "protocol": protocol or "tcp",
+        }
+
+    def _parse_volume(self, value: str) -> dict:
+        parts = value.split(":")
+        source = parts[0]
+        target = parts[1] if len(parts) > 1 else ""
+        mode = parts[2] if len(parts) > 2 else "rw"
+        return {"source": source, "target": target, "mode": mode or "rw"}
 
 
 class DockerImageBuildRunner:

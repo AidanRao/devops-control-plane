@@ -520,7 +520,7 @@ class DeploymentService:
             self.repository.save_deployment(deployment)
             return deployment
         try:
-            await self.runner.run(deployment, service)
+            await self.runner.run(deployment, service, self.repository.save_deployment)
         except Exception:
             deployment.status = "Failed"
             raise

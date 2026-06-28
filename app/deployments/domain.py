@@ -76,6 +76,12 @@ class DeploymentStep:
     command: str = ""
     stdout: str = ""
     stderr: str = ""
+    operation_id: str = ""
+    operation_type: str = ""
+    operation_spec: Dict[str, object] = field(default_factory=dict)
+    result_code: str = ""
+    result_message: str = ""
+    result_details: Dict[str, object] = field(default_factory=dict)
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
     exit_code: Optional[int] = None

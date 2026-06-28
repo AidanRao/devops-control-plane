@@ -21,6 +21,9 @@ from ..schemas.ws import (
     ResponseFrame,
     ResultAckPayload,
     ResultChunkPayload,
+    RuntimeOperationAcceptedPayload,
+    RuntimeOperationProgressPayload,
+    RuntimeOperationResultPayload,
     TerminalSessionAttachParams,
     TerminalSessionClosePayload,
     TerminalSessionClosedPayload,
@@ -34,6 +37,7 @@ from ..schemas.ws import (
 )
 from ..services.commands import update_result
 from ..services.agent_registry import agent_registry
+from ..services.runtime_operations import runtime_operation_service
 from ..services.sso_auth import get_current_user
 from ..services.terminal_sessions import terminal_sessions
 from .manager import manager
@@ -176,7 +180,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     agent_registry.ensure_agent(device_id)
     await manager.register(device_id, websocket)
 
-    # 后续消息循环：处理 agent.tick 与 result.chunk 等事件。
+    # 后续消息循环：处理 agent.tick、result.chunk、runtime operation 等事件。
     try:
         while True:
             data: Any = await websocket.receive_json()
@@ -210,6 +214,7 @@ async def _handle_incoming_event(device_id: str, data: Any) -> None:
 
     - agent.tick: 更新心跳状态
     - result.chunk: 解析结果并写入内存 commands 状态，然后回发 result.ack。
+    - runtime.operation.*: 更新自动部署 runtime operation 的等待状态。
     - terminal.*: 更新 terminal session 状态，并向浏览器附着端转发事件。
     """
 
@@ -259,6 +264,30 @@ async def _handle_incoming_event(device_id: str, data: Any) -> None:
         )
         frame = EventFrame(event="result.ack", payload=ack.model_dump())
         await manager.send_json(device_id, frame.model_dump())
+        return
+
+    if event == "runtime.operation.accepted":
+        try:
+            accepted = RuntimeOperationAcceptedPayload.model_validate(payload)
+        except Exception:
+            return
+        await runtime_operation_service.handle_accepted(accepted)
+        return
+
+    if event == "runtime.operation.progress":
+        try:
+            progress = RuntimeOperationProgressPayload.model_validate(payload)
+        except Exception:
+            return
+        await runtime_operation_service.handle_progress(progress)
+        return
+
+    if event == "runtime.operation.result":
+        try:
+            result = RuntimeOperationResultPayload.model_validate(payload)
+        except Exception:
+            return
+        await runtime_operation_service.handle_result(result)
         return
 
     if event == "terminal.session.opened":

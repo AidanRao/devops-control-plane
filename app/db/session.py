@@ -99,6 +99,40 @@ def ensure_build_columns(target_engine) -> None:
             if column not in existing
         )
 
+    if "deployment_steps" in table_names:
+        existing = {column["name"] for column in inspector.get_columns("deployment_steps")}
+        deployment_step_additions = {
+            "operation_id": (
+                "ALTER TABLE deployment_steps ADD COLUMN "
+                "operation_id VARCHAR(64) NOT NULL DEFAULT ''"
+            ),
+            "operation_type": (
+                "ALTER TABLE deployment_steps ADD COLUMN "
+                "operation_type VARCHAR(120) NOT NULL DEFAULT ''"
+            ),
+            "operation_spec": (
+                "ALTER TABLE deployment_steps ADD COLUMN "
+                "operation_spec JSON NOT NULL DEFAULT '{}'"
+            ),
+            "result_code": (
+                "ALTER TABLE deployment_steps ADD COLUMN "
+                "result_code VARCHAR(80) NOT NULL DEFAULT ''"
+            ),
+            "result_message": (
+                "ALTER TABLE deployment_steps ADD COLUMN "
+                "result_message TEXT NOT NULL DEFAULT ''"
+            ),
+            "result_details": (
+                "ALTER TABLE deployment_steps ADD COLUMN "
+                "result_details JSON NOT NULL DEFAULT '{}'"
+            ),
+        }
+        statements.extend(
+            statement
+            for column, statement in deployment_step_additions.items()
+            if column not in existing
+        )
+
     with target_engine.begin() as connection:
         for statement in statements:
             connection.execute(text(statement))

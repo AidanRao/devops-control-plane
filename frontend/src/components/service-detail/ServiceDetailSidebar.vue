@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { DocumentCopy, Monitor, Setting, Delete } from '@element-plus/icons-vue'
+import { DocumentCopy } from '@element-plus/icons-vue'
 import { ElTag, ElButton, ElTable, ElTableColumn, ElMessage } from 'element-plus'
 import type { DockerService, ImageBuild } from '@/api/deployments'
 
@@ -15,15 +15,6 @@ const emit = defineEmits<{
   (e: 'delete-service'): void
   (e: 'view-all-builds'): void
 }>()
-
-function formatImageRepo(repo: string): string {
-  if (repo.length <= 50) return repo
-  const parts = repo.split('/')
-  if (parts.length > 2) {
-    return `${parts[0]}/.../${parts[parts.length - 1]}`
-  }
-  return repo.slice(0, 25) + '...' + repo.slice(-20)
-}
 
 function statusType(status: string): 'success' | 'warning' | 'danger' | 'info' {
   if (status === 'Succeeded') return 'success'
@@ -69,11 +60,14 @@ function hasHealthCheck() {
         <div class="info-item">
           <span class="info-label">镜像仓库</span>
           <div class="info-value-wrap">
-            <span class="info-value mono truncate">{{ service?.image_repository || '-' }}</span>
+            <span class="info-value mono wrap-anywhere">{{ service?.image_repository || '-' }}</span>
             <el-button
               v-if="service?.image_repository"
-              icon="Copy"
+              :icon="DocumentCopy"
+              class="copy-button"
               size="small"
+              text
+              aria-label="复制镜像仓库"
               @click="handleCopyImage"
             />
           </div>
@@ -84,7 +78,7 @@ function hasHealthCheck() {
         </div>
         <div class="info-item">
           <span class="info-label">代码仓库</span>
-          <span class="info-value mono truncate">{{ service?.git_repository || '-' }}</span>
+          <span class="info-value mono wrap-anywhere">{{ service?.git_repository || '-' }}</span>
         </div>
         <div class="info-item">
           <span class="info-label">分支</span>
@@ -97,40 +91,40 @@ function hasHealthCheck() {
       <div class="card-header">
         <span class="card-title">运行配置</span>
       </div>
-      <div class="config-list">
-        <div class="config-item" @click="emit('edit-config')">
-          <span class="config-label">环境变量</span>
-          <span class="config-value">{{ envCount() }} 个</span>
-          <span class="config-arrow">›</span>
+      <div class="sidebar-config-list">
+        <div class="sidebar-config-row" @click="emit('edit-config')">
+          <span class="sidebar-config-label">环境变量</span>
+          <span class="sidebar-config-value">{{ envCount() }} 个</span>
+          <span class="sidebar-config-arrow">›</span>
         </div>
-        <div class="config-item" @click="emit('edit-config')">
-          <span class="config-label">挂载卷</span>
-          <span class="config-value">{{ volumeCount() }} 个</span>
-          <span class="config-arrow">›</span>
+        <div class="sidebar-config-row" @click="emit('edit-config')">
+          <span class="sidebar-config-label">挂载卷</span>
+          <span class="sidebar-config-value">{{ volumeCount() }} 个</span>
+          <span class="sidebar-config-arrow">›</span>
         </div>
-        <div class="config-item" @click="emit('edit-config')">
-          <span class="config-label">网络模式</span>
-          <span class="config-value">
+        <div class="sidebar-config-row" @click="emit('edit-config')">
+          <span class="sidebar-config-label">网络模式</span>
+          <span class="sidebar-config-value">
             {{ service?.networks.length ? service.networks.map(network => network.name).join(', ') : '-' }}
           </span>
-          <span class="config-arrow">›</span>
+          <span class="sidebar-config-arrow">›</span>
         </div>
-        <div class="config-item" @click="emit('edit-config')">
-          <span class="config-label">资源限制</span>
-          <span class="config-value">
+        <div class="sidebar-config-row" @click="emit('edit-config')">
+          <span class="sidebar-config-label">资源限制</span>
+          <span class="sidebar-config-value">
             {{ service && (service.memory_limit_mb || service.cpu_limit) ? `${service.memory_limit_mb || '不限'} MB / ${service.cpu_limit || '不限'} CPU` : '-' }}
           </span>
-          <span class="config-arrow">›</span>
+          <span class="sidebar-config-arrow">›</span>
         </div>
-        <div class="config-item" @click="emit('edit-config')">
-          <span class="config-label">重启策略</span>
-          <span class="config-value">{{ service?.restart_policy || '-' }}</span>
-          <span class="config-arrow">›</span>
+        <div class="sidebar-config-row" @click="emit('edit-config')">
+          <span class="sidebar-config-label">重启策略</span>
+          <span class="sidebar-config-value">{{ service?.restart_policy || '-' }}</span>
+          <span class="sidebar-config-arrow">›</span>
         </div>
-        <div class="config-item" @click="emit('edit-config')">
-          <span class="config-label">健康检查</span>
-          <span class="config-value">{{ hasHealthCheck() ? '已配置' : '未配置' }}</span>
-          <span class="config-arrow">›</span>
+        <div class="sidebar-config-row" @click="emit('edit-config')">
+          <span class="sidebar-config-label">健康检查</span>
+          <span class="sidebar-config-value">{{ hasHealthCheck() ? '已配置' : '未配置' }}</span>
+          <span class="sidebar-config-arrow">›</span>
         </div>
       </div>
     </div>
@@ -160,10 +154,16 @@ function hasHealthCheck() {
   flex-direction: column;
   gap: 16px;
   width: 320px;
+  min-height: 0;
+  height: 100%;
   flex-shrink: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
 }
 
 .sidebar-card {
+  flex-shrink: 0;
   background: #ffffff;
   border: 1px solid #e5e7eb;
   border-radius: 8px;
@@ -199,37 +199,41 @@ function hasHealthCheck() {
 .info-grid {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .info-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
 }
 
 .info-label {
+  line-height: 1.45;
   font-size: 12px;
   color: #64748b;
 }
 
 .info-value {
+  min-width: 0;
+  line-height: 1.45;
   font-size: 13px;
   color: #1f2937;
 }
 
 .info-value-wrap {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24px;
+  align-items: start;
   gap: 6px;
-  flex-wrap: wrap;
+  min-width: 0;
 }
 
-.truncate {
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.wrap-anywhere {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.45;
 }
 
 .mono {
@@ -237,41 +241,55 @@ function hasHealthCheck() {
   font-size: 12px;
 }
 
-.config-list {
+.copy-button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.sidebar-config-list {
   display: flex;
   flex-direction: column;
 }
 
-.config-item {
-  display: flex;
+.sidebar-config-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) 16px;
   align-items: center;
-  justify-content: space-between;
-  padding: 10px 0;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0;
   border-bottom: 1px solid #f3f4f6;
   cursor: pointer;
   transition: background 0.15s;
 }
 
-.config-item:last-child {
+.sidebar-config-row:last-child {
   border-bottom: none;
 }
 
-.config-item:hover {
+.sidebar-config-row:hover {
   background: #f9fafb;
 }
 
-.config-label {
+.sidebar-config-label {
   font-size: 13px;
   color: #4b5563;
 }
 
-.config-value {
+.sidebar-config-value {
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 13px;
   color: #1f2937;
   font-weight: 500;
 }
 
-.config-arrow {
+.sidebar-config-arrow {
+  text-align: right;
   font-size: 14px;
   color: #9ca3af;
 }

@@ -150,7 +150,6 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_deployment_repositories_persist_project_service_and_steps(self) -> None:
-        from app.deployments.domain import CommandExecutionResult
         from app.deployments.repositories import (
             PostgresDeploymentRepository,
             PostgresProjectNetworkRepository,
@@ -186,15 +185,14 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
             network_repository=network_repo,
         )
         runner = DockerDeploymentRunner(
-            FakeCommandExecutor(
+            FakeRuntimeOperationExecutor(
                 [
-                    CommandExecutionResult(0, "pulled\n", ""),
-                    CommandExecutionResult(1, "", "not found\n"),
-                    CommandExecutionResult(0, "new-id\n", ""),
-                    CommandExecutionResult(0, "true\n", ""),
+                    runtime_result(details={"imageId": "sha256:pull"}),
+                    runtime_result(details={"exists": False}),
+                    runtime_result(details={"containerId": "new-id", "state": "running"}),
+                    runtime_result(details={"running": True}),
                 ]
-            ),
-            sleep=_no_sleep,
+            )
         )
         deployment_service = DeploymentService(
             deployment_repo,
@@ -255,6 +253,13 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
                     ")"
                 )
             )
+            connection.execute(
+                text(
+                    "CREATE TABLE deployment_steps ("
+                    "id VARCHAR(64) PRIMARY KEY"
+                    ")"
+                )
+            )
 
         ensure_build_columns(engine)
 
@@ -269,6 +274,16 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("multi_platform_build_enabled", build_columns)
         self.assertIn("build_platforms", build_columns)
         self.assertIn("build_timeout_minutes", build_columns)
+
+        deployment_step_columns = {
+            item["name"] for item in inspect(engine).get_columns("deployment_steps")
+        }
+        self.assertIn("operation_id", deployment_step_columns)
+        self.assertIn("operation_type", deployment_step_columns)
+        self.assertIn("operation_spec", deployment_step_columns)
+        self.assertIn("result_code", deployment_step_columns)
+        self.assertIn("result_message", deployment_step_columns)
+        self.assertIn("result_details", deployment_step_columns)
 
     async def test_image_build_repository_persists_build_and_steps(self) -> None:
         from app.deployments.domain import CommandExecutionResult
@@ -433,6 +448,59 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(build_repo.get_build(build.id))
 
 
+class DeploymentStepRuntimeFieldsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+
+        from app.db.schema import metadata
+        from app.deployments.repositories import PostgresDeploymentRepository
+
+        self.engine = create_engine("sqlite:///:memory:", future=True)
+        metadata.create_all(self.engine)
+        self.session_factory = sessionmaker(bind=self.engine, future=True)
+        self.repository = PostgresDeploymentRepository(self.session_factory)
+
+    def test_deployment_step_persists_runtime_operation_fields(self) -> None:
+        from app.deployments.domain import DeploymentStep
+
+        deployment = self.repository.create_deployment(
+            project_id="project-1",
+            service_id="service-1",
+            target_agent_id="agent-1",
+            container_name="billing-api",
+            image_tag="20260628",
+            resolved_image="registry.example.com/billing/api:20260628",
+            status="Running",
+        )
+        deployment.steps.append(
+            DeploymentStep(
+                id="step-1",
+                deployment_id=deployment.id,
+                name="Pull image",
+                status="Succeeded",
+                operation_id="op-1",
+                operation_type="image.pull",
+                operation_spec={"image": "registry.example.com/billing/api:20260628"},
+                result_code="OK",
+                result_message="",
+                result_details={"imageId": "sha256:abc"},
+            )
+        )
+
+        self.repository.save_deployment(deployment)
+        reloaded = self.repository.get_deployment(deployment.id)
+
+        self.assertEqual(reloaded.steps[0].operation_id, "op-1")
+        self.assertEqual(reloaded.steps[0].operation_type, "image.pull")
+        self.assertEqual(
+            reloaded.steps[0].operation_spec,
+            {"image": "registry.example.com/billing/api:20260628"},
+        )
+        self.assertEqual(reloaded.steps[0].result_code, "OK")
+        self.assertEqual(reloaded.steps[0].result_details, {"imageId": "sha256:abc"})
+
+
 class FakeCommandExecutor:
     def __init__(self, results):
         self.results = list(results)
@@ -443,5 +511,51 @@ class FakeCommandExecutor:
         return self.results.pop(0)
 
 
-async def _no_sleep(_seconds: float) -> None:
-    return None
+class FakeRuntimeOperationExecutor:
+    def __init__(self, results):
+        self.results = list(results)
+        self.acks = []
+
+    async def execute(
+        self,
+        *,
+        agent_id: str,
+        operation_id: str,
+        deployment_id: str,
+        step_id: str,
+        step_name: str,
+        operation_type: str,
+        spec: dict,
+        timeout_seconds: int,
+    ):
+        if not self.results:
+            raise AssertionError(f"unexpected runtime operation for {agent_id}: {operation_type}")
+        return self.results.pop(0)
+
+    async def ack(self, result):
+        self.acks.append(result)
+
+
+def runtime_result(
+    *,
+    agent_id: str = "agent-1",
+    status: str = "Succeeded",
+    code: str = "OK",
+    message: str = "",
+    details: dict | None = None,
+):
+    from app.schemas.ws import RuntimeOperationResultPayload
+
+    return RuntimeOperationResultPayload(
+        operationId="op-1",
+        deploymentId="dep-1",
+        stepId="step-1",
+        agentId=agent_id,
+        status=status,
+        code=code,
+        message=message,
+        details=details or {},
+        startedAt=1780000000100,
+        finishedAt=1780000000200,
+        sentAt=1780000000210,
+    )

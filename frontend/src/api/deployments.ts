@@ -102,6 +102,12 @@ export interface DeploymentStep {
   command: string
   stdout: string
   stderr: string
+  operation_id: string
+  operation_type: string
+  operation_spec: Record<string, unknown>
+  result_code: string
+  result_message: string
+  result_details: Record<string, unknown>
   started_at?: string | null
   finished_at?: string | null
   exit_code?: number | null
