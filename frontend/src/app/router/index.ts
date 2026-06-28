@@ -11,7 +11,7 @@ import ImageBuildDetail from '@/views/ImageBuildDetail.vue'
 import ImageRegistryList from '@/views/ImageRegistryList.vue'
 import ImageRepositoryDetail from '@/views/ImageRepositoryDetail.vue'
 
-const router = createRouter({
+export const router = createRouter({
   history: createWebHistory('/ui/'),
   routes: [
     {
@@ -83,5 +83,3 @@ const router = createRouter({
     },
   ],
 })
-
-export default router
