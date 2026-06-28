@@ -34,9 +34,11 @@ export interface ServiceConfigForm {
   multiPlatformBuildEnabled: boolean
   buildPlatforms: BuildPlatform[]
   buildTimeoutMinutes: number
-  networkId: string
-  networkName: string
-  networkDockerName: string
+  networkIds: string[]
+  networkNames: string[]
+  networkDockerNames: string[]
+  memoryLimitMb: number
+  cpuLimit: number
   restartPolicy: string
   healthCheckPort: number
   healthCheckPath: string
@@ -98,9 +100,11 @@ export function createServiceConfigForm(): ServiceConfigForm {
     multiPlatformBuildEnabled: false,
     buildPlatforms: [],
     buildTimeoutMinutes: 10,
-    networkId: '',
-    networkName: '',
-    networkDockerName: '',
+    networkIds: [],
+    networkNames: [],
+    networkDockerNames: [],
+    memoryLimitMb: 0,
+    cpuLimit: 0,
     restartPolicy: 'unless-stopped',
     healthCheckPort: 0,
     healthCheckPath: '/',
@@ -133,10 +137,17 @@ export function serviceConfigToForm(
     multiPlatformBuildEnabled: config?.multi_platform_build_enabled ?? false,
     buildPlatforms: [...(config?.build_platforms ?? [])],
     buildTimeoutMinutes: config?.build_timeout_minutes ?? 10,
-    networkId: config?.network_id ?? '',
-    networkName: config && 'network_name' in config ? config.network_name ?? '' : '',
-    networkDockerName:
-      config && 'network_docker_name' in config ? config.network_docker_name ?? '' : '',
+    networkIds: [...(config?.network_ids ?? [])],
+    networkNames:
+      config && 'networks' in config
+        ? (config.networks ?? []).map((network) => network.name)
+        : [],
+    networkDockerNames:
+      config && 'networks' in config
+        ? (config.networks ?? []).map((network) => network.docker_name)
+        : [],
+    memoryLimitMb: config?.memory_limit_mb ?? 0,
+    cpuLimit: config?.cpu_limit ?? 0,
     restartPolicy: config?.restart_policy ?? 'unless-stopped',
     healthCheckPort: config?.health_check_port ?? 0,
     healthCheckPath: config?.health_check_path ?? '/',
@@ -218,7 +229,9 @@ export function serviceConfigFormToPayload(form: ServiceConfigForm): ServicePayl
     ports: compactPorts(form),
     env: compactEnv(form),
     volumes: compactVolumes(form),
-    network_id: form.networkId.trim(),
+    network_ids: [...new Set(form.networkIds.map((id) => id.trim()).filter(Boolean))],
+    memory_limit_mb: Number(form.memoryLimitMb) || 0,
+    cpu_limit: Number(form.cpuLimit) || 0,
     restart_policy: form.restartPolicy.trim() || 'unless-stopped',
     health_check_port: Number(form.healthCheckPort) || 0,
     health_check_path: form.healthCheckPath.trim() || '/',
@@ -266,5 +279,12 @@ export function validateServicePayload(payload: ServicePayload) {
     ) {
       throw new Error('包含不支持的构建平台')
     }
+  }
+
+  if (Number(payload.memory_limit_mb) < 0) {
+    throw new Error('最大内存不能为负数')
+  }
+  if (Number(payload.cpu_limit) < 0) {
+    throw new Error('最大 CPU 不能为负数')
   }
 }

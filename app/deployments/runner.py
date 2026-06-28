@@ -47,15 +47,17 @@ class DockerDeploymentRunner:
             deployment.status = "Failed"
             return
 
-        if service.network_docker_name:
-            result = await self._execute_step(
-                deployment,
-                "Ensure Docker network",
-                self._docker_network_command(service.network_docker_name),
-            )
-            if result.exit_code != 0:
-                deployment.status = "Failed"
-                return
+        network_names = [network.docker_name for network in service.networks]
+        if network_names:
+            for network_name in network_names:
+                result = await self._execute_step(
+                    deployment,
+                    f"Ensure Docker network: {network_name}",
+                    self._docker_network_command(network_name),
+                )
+                if result.exit_code != 0:
+                    deployment.status = "Failed"
+                    return
         else:
             self._add_skipped_step(deployment, "Ensure Docker network")
 
@@ -95,6 +97,16 @@ class DockerDeploymentRunner:
         if result.exit_code != 0:
             deployment.status = "Failed"
             return
+
+        for network_name in network_names[1:]:
+            result = await self._execute_step(
+                deployment,
+                f"Connect Docker network: {network_name}",
+                self._docker_network_connect_command(network_name, deployment.container_name),
+            )
+            if result.exit_code != 0:
+                deployment.status = "Failed"
+                return
 
         result = await self._execute_step(
             deployment,
@@ -217,18 +229,28 @@ class DockerDeploymentRunner:
             f"docker network create --driver bridge {quoted}"
         )
 
+    def _docker_network_connect_command(self, docker_name: str, container_name: str) -> str:
+        return (
+            f"docker network connect {shlex.quote(docker_name)} "
+            f"{shlex.quote(container_name)}"
+        )
+
     def _docker_run_command(self, service: DockerService, resolved_image: str) -> str:
         parts = ["docker", "run", "-d", "--name", service.container_name]
         if service.restart_policy:
             parts.extend(["--restart", service.restart_policy])
+        if service.memory_limit_mb > 0:
+            parts.extend(["--memory", f"{int(service.memory_limit_mb)}m"])
+        if service.cpu_limit > 0:
+            parts.extend(["--cpus", str(service.cpu_limit)])
         for port in service.ports:
             parts.extend(["-p", port])
         for key, value in service.env.items():
             parts.extend(["-e", f"{key}={value}"])
         for volume in service.volumes:
             parts.extend(["-v", volume])
-        if service.network_docker_name:
-            parts.extend(["--network", service.network_docker_name])
+        if service.networks:
+            parts.extend(["--network", service.networks[0].docker_name])
         parts.append(resolved_image)
         return " ".join(shlex.quote(part) for part in parts)
 

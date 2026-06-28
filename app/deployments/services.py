@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional
+from typing import TYPE_CHECKING, Callable, Dict, List, Mapping, Optional
 
 import yaml
 
@@ -59,8 +59,10 @@ def parse_compose_service_config(
         "ports": _parse_compose_ports(service_config.get("ports")),
         "env": _parse_compose_environment(service_config.get("environment")),
         "volumes": _parse_compose_volumes(service_config.get("volumes")),
-        "network": _parse_compose_network(service_config),
+        "network_ids": [],
         "restart_policy": str(service_config.get("restart") or "unless-stopped").strip(),
+        "memory_limit_mb": 0,
+        "cpu_limit": 0,
         "health_check_port": 0,
         "health_check_path": "/",
         "health_check_timeout_seconds": 5,
@@ -130,21 +132,6 @@ def _parse_compose_volumes(value: object) -> List[str]:
         else:
             raise ValueError("docker compose volumes must contain strings or mappings")
     return [volume for volume in volumes if volume]
-
-
-def _parse_compose_network(service_config: Mapping[str, Any]) -> str:
-    network_mode = service_config.get("network_mode")
-    if isinstance(network_mode, str) and network_mode.strip():
-        return network_mode.strip()
-
-    networks = service_config.get("networks")
-    if isinstance(networks, str):
-        return networks.strip()
-    if isinstance(networks, list) and networks:
-        return str(networks[0]).strip()
-    if isinstance(networks, Mapping) and networks:
-        return str(next(iter(networks.keys()))).strip()
-    return ""
 
 
 class ProjectService:
@@ -313,7 +300,9 @@ class ServiceService:
             ports=list(values.get("ports") or []),
             env=dict(values.get("env") or {}),
             volumes=list(values.get("volumes") or []),
-            network_id=str(values.get("network_id") or "").strip(),
+            network_ids=[str(item).strip() for item in list(values.get("network_ids") or [])],
+            memory_limit_mb=int(values.get("memory_limit_mb") or 0),
+            cpu_limit=float(values.get("cpu_limit") or 0),
             restart_policy=str(values.get("restart_policy") or "unless-stopped").strip(),
             health_check_port=int(values.get("health_check_port") or 0),
             health_check_path=str(values.get("health_check_path") or "/").strip(),
@@ -336,7 +325,7 @@ class ServiceService:
         for key, value in values.items():
             if value is None:
                 continue
-            if key in {"ports", "volumes"}:
+            if key in {"ports", "volumes", "network_ids"}:
                 setattr(service, key, list(value or []))
             elif key == "env":
                 setattr(service, key, dict(value or {}))
@@ -357,7 +346,9 @@ class ServiceService:
         service.build_timeout_minutes = int(service.build_timeout_minutes or 10)
         if not service.multi_platform_build_enabled:
             service.build_platforms = []
-        service.network_id = str(service.network_id or "").strip()
+        service.network_ids = [str(item).strip() for item in list(service.network_ids or [])]
+        service.memory_limit_mb = int(service.memory_limit_mb or 0)
+        service.cpu_limit = float(service.cpu_limit or 0)
         service.restart_policy = service.restart_policy.strip() or "unless-stopped"
         service.health_check_path = self._normalize_health_check_path(service.health_check_path)
         self._validate_service(service)
@@ -422,17 +413,23 @@ class ServiceService:
             raise ValueError("health check interval must not be negative")
         if service.health_check_retries <= 0:
             raise ValueError("health check retries must be positive")
-        if service.network_id:
-            network = self.network_repository.get_network(service.network_id)
+        if service.memory_limit_mb < 0:
+            raise ValueError("memory limit must not be negative")
+        if service.cpu_limit < 0:
+            raise ValueError("cpu limit must not be negative")
+        cleaned_network_ids = [network_id for network_id in service.network_ids if network_id]
+        if len(cleaned_network_ids) != len(set(cleaned_network_ids)):
+            raise ValueError("duplicate project network")
+        networks: List[ProjectNetwork] = []
+        for network_id in cleaned_network_ids:
+            network = self.network_repository.get_network(network_id)
             if network is None:
                 raise KeyError("project network not found")
             if network.project_id != service.project_id:
                 raise ValueError("project network does not belong to project")
-            service.network_name = network.name
-            service.network_docker_name = network.docker_name
-        else:
-            service.network_name = ""
-            service.network_docker_name = ""
+            networks.append(network)
+        service.network_ids = cleaned_network_ids
+        service.networks = networks
 
     def _normalize_health_check_path(self, path: str) -> str:
         cleaned = str(path or "/").strip() or "/"

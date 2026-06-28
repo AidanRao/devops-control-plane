@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElInput, ElOption, ElSelect } from 'element-plus'
+import { ElButton, ElOption, ElSelect } from 'element-plus'
 import type { DockerService, ProjectNetwork } from '@/api/deployments'
 
 defineProps<{
@@ -8,8 +8,7 @@ defineProps<{
   editing: boolean
   saving: boolean
   form: {
-    networkId: string
-    restartPolicy: string
+    networkIds: string[]
   }
 }>()
 
@@ -23,7 +22,7 @@ const emit = defineEmits<{
 <template>
   <div class="config-section">
     <div class="config-section-header">
-      <h3 class="section-title">网络与策略</h3>
+      <h3 class="section-title">网络</h3>
       <ElButton v-if="!editing" size="small" @click="emit('edit')">编辑</ElButton>
       <template v-else>
         <ElButton size="small" @click="emit('cancel')">取消</ElButton>
@@ -34,17 +33,12 @@ const emit = defineEmits<{
       <div class="config-item">
         <span class="config-label">网络</span>
         <span class="config-value">
-          {{ service.network_name ? `${service.network_name} / ${service.network_docker_name}` : '-' }}
+          {{ service.networks.length ? service.networks.map(network => `${network.name} / ${network.docker_name}`).join(', ') : '-' }}
         </span>
-      </div>
-      <div class="config-item">
-        <span class="config-label">重启策略</span>
-        <span class="config-value">{{ service.restart_policy }}</span>
       </div>
     </div>
     <div v-else class="config-form-grid">
-      <ElSelect v-model="form.networkId" clearable placeholder="不使用项目网络">
-        <ElOption label="不使用项目网络" value="" />
+      <ElSelect v-model="form.networkIds" multiple clearable collapse-tags collapse-tags-tooltip placeholder="不使用项目网络">
         <ElOption
           v-for="network in networks"
           :key="network.id"
@@ -52,7 +46,6 @@ const emit = defineEmits<{
           :value="network.id"
         />
       </ElSelect>
-      <ElInput v-model="form.restartPolicy" placeholder="重启策略" />
     </div>
   </div>
 </template>

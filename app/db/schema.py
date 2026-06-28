@@ -6,6 +6,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
+    Float,
     Integer,
     MetaData,
     String,
@@ -185,7 +186,8 @@ services = Table(
     Column("ports", JSON, nullable=False, default=list),
     Column("env", JSON, nullable=False, default=dict),
     Column("volumes", JSON, nullable=False, default=list),
-    Column("network_id", String(64), ForeignKey("project_networks.id", ondelete="SET NULL"), nullable=True, index=True),
+    Column("memory_limit_mb", Integer, nullable=False, default=0),
+    Column("cpu_limit", Float, nullable=False, default=0),
     Column("restart_policy", String(80), nullable=False, default="unless-stopped"),
     Column("health_check_port", Integer, nullable=False, default=0),
     Column("health_check_path", Text, nullable=False, default="/"),
@@ -194,6 +196,14 @@ services = Table(
     Column("health_check_retries", Integer, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+service_networks = Table(
+    "service_networks",
+    metadata,
+    Column("service_id", String(64), ForeignKey("services.id", ondelete="CASCADE"), primary_key=True),
+    Column("network_id", String(64), ForeignKey("project_networks.id", ondelete="CASCADE"), primary_key=True),
+    Column("position", Integer, nullable=False, default=0),
 )
 
 deployments = Table(

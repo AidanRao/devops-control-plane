@@ -215,6 +215,8 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
             default_git_branch="release/2026.06",
             dockerfile_path="docker/api.Dockerfile",
             ports=["8080:80"],
+            memory_limit_mb=256,
+            cpu_limit=0.75,
         )
 
         deployment = deployment_service.start_deployment(project.id, service.id, "20260618")
@@ -225,7 +227,9 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reloaded.steps[0].name, "Pull image")
         reloaded_service = service_repo.get_service(service.id)
         self.assertEqual(reloaded_service.ports, ["8080:80"])
-        self.assertEqual(reloaded_service.network_id, service.network_id)
+        self.assertEqual(reloaded_service.network_ids, [])
+        self.assertEqual(reloaded_service.memory_limit_mb, 256)
+        self.assertEqual(reloaded_service.cpu_limit, 0.75)
         self.assertEqual(reloaded_service.default_git_branch, "release/2026.06")
         self.assertEqual(reloaded_service.dockerfile_path, "docker/api.Dockerfile")
 

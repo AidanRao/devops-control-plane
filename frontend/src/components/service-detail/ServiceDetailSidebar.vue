@@ -111,7 +111,14 @@ function hasHealthCheck() {
         <div class="config-item" @click="emit('edit-config')">
           <span class="config-label">网络模式</span>
           <span class="config-value">
-            {{ service?.network_name ? `${service.network_name} / ${service.network_docker_name}` : '-' }}
+            {{ service?.networks.length ? service.networks.map(network => network.name).join(', ') : '-' }}
+          </span>
+          <span class="config-arrow">›</span>
+        </div>
+        <div class="config-item" @click="emit('edit-config')">
+          <span class="config-label">资源限制</span>
+          <span class="config-value">
+            {{ service && (service.memory_limit_mb || service.cpu_limit) ? `${service.memory_limit_mb || '不限'} MB / ${service.cpu_limit || '不限'} CPU` : '-' }}
           </span>
           <span class="config-arrow">›</span>
         </div>

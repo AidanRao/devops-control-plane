@@ -51,9 +51,13 @@ def ensure_build_columns(target_engine) -> None:
                 "ALTER TABLE services ADD COLUMN "
                 "build_timeout_minutes INTEGER NOT NULL DEFAULT 10"
             ),
-            "network_id": (
+            "memory_limit_mb": (
                 "ALTER TABLE services ADD COLUMN "
-                "network_id VARCHAR(64)"
+                "memory_limit_mb INTEGER NOT NULL DEFAULT 0"
+            ),
+            "cpu_limit": (
+                "ALTER TABLE services ADD COLUMN "
+                "cpu_limit FLOAT NOT NULL DEFAULT 0"
             ),
         }
         statements.extend(
@@ -61,6 +65,17 @@ def ensure_build_columns(target_engine) -> None:
             for column, statement in service_additions.items()
             if column not in existing
         )
+        if "service_networks" not in table_names:
+            statements.append(
+                "CREATE TABLE service_networks ("
+                "service_id VARCHAR(64) NOT NULL, "
+                "network_id VARCHAR(64) NOT NULL, "
+                "position INTEGER NOT NULL DEFAULT 0, "
+                "PRIMARY KEY (service_id, network_id), "
+                "FOREIGN KEY(service_id) REFERENCES services (id) ON DELETE CASCADE, "
+                "FOREIGN KEY(network_id) REFERENCES project_networks (id) ON DELETE CASCADE"
+                ")"
+            )
 
     if "image_builds" in table_names:
         existing = {column["name"] for column in inspector.get_columns("image_builds")}

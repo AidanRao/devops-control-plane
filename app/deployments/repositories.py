@@ -12,6 +12,7 @@ from ..db.schema import (
     image_builds,
     project_networks,
     projects,
+    service_networks,
     services,
 )
 from .domain import (
@@ -271,7 +272,9 @@ class PostgresProjectNetworkRepository:
         with self.session_factory() as session:
             return int(
                 session.execute(
-                    select(func.count()).select_from(services).where(services.c.network_id == network_id)
+                    select(func.count())
+                    .select_from(service_networks)
+                    .where(service_networks.c.network_id == network_id)
                 ).scalar_one()
             )
 
@@ -292,43 +295,19 @@ class PostgresServiceRepository:
         self.session_factory = session_factory
 
     def list_services(self, project_id: Optional[str] = None) -> List[DockerService]:
-        stmt = (
-            select(
-                services,
-                project_networks.c.name.label("network_name"),
-                project_networks.c.docker_name.label("network_docker_name"),
-            )
-            .select_from(
-                services.outerjoin(
-                    project_networks,
-                    services.c.network_id == project_networks.c.id,
-                )
-            )
-            .order_by(services.c.created_at)
-        )
+        stmt = select(services).order_by(services.c.created_at)
         if project_id is not None:
             stmt = stmt.where(services.c.project_id == project_id)
         with self.session_factory() as session:
             rows = session.execute(stmt).mappings().all()
-            return [self._service(row) for row in rows]
+            return [self._service(row, self._service_networks(session, row["id"])) for row in rows]
 
     def get_service(self, service_id: str) -> Optional[DockerService]:
         with self.session_factory() as session:
             row = session.execute(
-                select(
-                    services,
-                    project_networks.c.name.label("network_name"),
-                    project_networks.c.docker_name.label("network_docker_name"),
-                )
-                .select_from(
-                    services.outerjoin(
-                        project_networks,
-                        services.c.network_id == project_networks.c.id,
-                    )
-                )
-                .where(services.c.id == service_id)
+                select(services).where(services.c.id == service_id)
             ).mappings().first()
-            return self._service(row) if row else None
+            return self._service(row, self._service_networks(session, service_id)) if row else None
 
     def save_service(self, service: DockerService) -> DockerService:
         service.updated_at = utcnow()
@@ -354,7 +333,8 @@ class PostgresServiceRepository:
                 "ports": service.ports,
                 "env": service.env,
                 "volumes": service.volumes,
-                "network_id": service.network_id or None,
+                "memory_limit_mb": int(service.memory_limit_mb or 0),
+                "cpu_limit": float(service.cpu_limit or 0),
                 "restart_policy": service.restart_policy,
                 "health_check_port": service.health_check_port,
                 "health_check_path": service.health_check_path,
@@ -378,6 +358,15 @@ class PostgresServiceRepository:
                     .where(services.c.id == service.id)
                     .values(**values)
                 )
+            session.execute(delete(service_networks).where(service_networks.c.service_id == service.id))
+            for position, network_id in enumerate(service.network_ids):
+                session.execute(
+                    service_networks.insert().values(
+                        service_id=service.id,
+                        network_id=network_id,
+                        position=position,
+                    )
+                )
         return service
 
     def delete_service(self, service_id: str) -> bool:
@@ -387,10 +376,36 @@ class PostgresServiceRepository:
             ).first()
             if not exists:
                 return False
+            session.execute(delete(service_networks).where(service_networks.c.service_id == service_id))
             session.execute(delete(services).where(services.c.id == service_id))
             return True
 
-    def _service(self, row) -> DockerService:
+    def _service_networks(self, session, service_id: str) -> List[ProjectNetwork]:
+        stmt = (
+            select(project_networks)
+            .select_from(
+                service_networks.join(
+                    project_networks,
+                    service_networks.c.network_id == project_networks.c.id,
+                )
+            )
+            .where(service_networks.c.service_id == service_id)
+            .order_by(service_networks.c.position)
+        )
+        return [self._network(row) for row in session.execute(stmt).mappings().all()]
+
+    def _network(self, row) -> ProjectNetwork:
+        return ProjectNetwork(
+            id=row["id"],
+            project_id=row["project_id"],
+            name=row["name"],
+            docker_name=row["docker_name"],
+            driver=row["driver"] or "bridge",
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    def _service(self, row, networks: List[ProjectNetwork]) -> DockerService:
         return DockerService(
             id=row["id"],
             project_id=row["project_id"],
@@ -410,9 +425,10 @@ class PostgresServiceRepository:
             ports=list(row["ports"] or []),
             env=dict(row["env"] or {}),
             volumes=list(row["volumes"] or []),
-            network_id=row.get("network_id") or "",
-            network_name=row.get("network_name") or "",
-            network_docker_name=row.get("network_docker_name") or "",
+            network_ids=[network.id for network in networks],
+            networks=networks,
+            memory_limit_mb=int(row.get("memory_limit_mb") or 0),
+            cpu_limit=float(row.get("cpu_limit") or 0),
             restart_policy=row["restart_policy"] or "unless-stopped",
             health_check_port=row["health_check_port"] or 0,
             health_check_path=row["health_check_path"] or "/",

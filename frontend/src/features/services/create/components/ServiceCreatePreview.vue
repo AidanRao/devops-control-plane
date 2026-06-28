@@ -32,7 +32,8 @@ async function copyCompose() {
         <div><dt>镜像仓库</dt><dd>{{ form.imageRepositoryName || '-' }}</dd></div>
         <div><dt>构建方式</dt><dd>{{ form.buildEnabled ? '从 Git 构建' : '使用已有镜像' }}</dd></div>
         <div><dt>端口</dt><dd>{{ form.ports.filter(row => row.host && row.container).map(row => `${row.host}:${row.container}`).join(', ') || '-' }}</dd></div>
-        <div><dt>网络</dt><dd>{{ form.networkName ? `${form.networkName} / ${form.networkDockerName}` : '-' }}</dd></div>
+        <div><dt>网络</dt><dd>{{ form.networkNames.length ? form.networkNames.join(', ') : '-' }}</dd></div>
+        <div><dt>资源</dt><dd>{{ form.memoryLimitMb || form.cpuLimit ? `${form.memoryLimitMb || '不限'} MB / ${form.cpuLimit || '不限'} CPU` : '-' }}</dd></div>
       </dl>
     </section>
 
@@ -42,7 +43,6 @@ async function copyCompose() {
         <ElButton :icon="DocumentCopy" size="small" @click="copyCompose">复制</ElButton>
       </div>
       <pre><code>{{ compose }}</code></pre>
-      <small>预览会根据当前表单实时生成，仅供参考。</small>
     </section>
   </aside>
 </template>

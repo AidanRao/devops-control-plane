@@ -49,6 +49,8 @@ export function validateWizardStep(form: ServiceConfigForm, step: number): strin
         return '卷挂载需要同时填写来源路径和容器路径'
       }
     }
+    if (Number(form.memoryLimitMb) < 0) return '最大内存不能为负数'
+    if (Number(form.cpuLimit) < 0) return '最大 CPU 不能为负数'
   }
 
   return ''
@@ -94,6 +96,12 @@ export function buildComposePreview(form: ServiceConfigForm): string {
   if (form.restartPolicy.trim()) {
     lines.push(`    restart: ${yamlString(form.restartPolicy.trim())}`)
   }
+  if (Number(form.memoryLimitMb) > 0) {
+    lines.push(`    mem_limit: ${yamlString(`${Number(form.memoryLimitMb)}m`)}`)
+  }
+  if (Number(form.cpuLimit) > 0) {
+    lines.push(`    cpus: ${yamlString(String(Number(form.cpuLimit)))}`)
+  }
 
   appendList(
     lines,
@@ -122,12 +130,17 @@ export function buildComposePreview(form: ServiceConfigForm): string {
       }),
   )
 
-  if (form.networkDockerName.trim()) {
+  const networkDockerNames = [...new Set(form.networkDockerNames.map((name) => name.trim()).filter(Boolean))]
+  if (networkDockerNames.length) {
     lines.push('    networks:')
-    lines.push(`      - ${yamlString(form.networkDockerName.trim())}`)
+    for (const networkDockerName of networkDockerNames) {
+      lines.push(`      - ${yamlString(networkDockerName)}`)
+    }
     lines.push('networks:')
-    lines.push(`  ${yamlString(form.networkDockerName.trim())}:`)
-    lines.push('    driver: "bridge"')
+    for (const networkDockerName of networkDockerNames) {
+      lines.push(`  ${yamlString(networkDockerName)}:`)
+      lines.push('    driver: "bridge"')
+    }
   }
 
   return `${lines.join('\n')}\n`

@@ -150,10 +150,12 @@ function removeVolume(id: number) {
   form.volumes = form.volumes.filter((row) => row.id !== id)
 }
 
-function syncSelectedNetwork() {
-  const selected = networks.value.find((network) => network.id === form.networkId)
-  form.networkName = selected?.name ?? ''
-  form.networkDockerName = selected?.docker_name ?? ''
+function syncSelectedNetworks() {
+  const selected = form.networkIds
+    .map((id) => networks.value.find((network) => network.id === id))
+    .filter((network): network is ProjectNetwork => Boolean(network))
+  form.networkNames = selected.map((network) => network.name)
+  form.networkDockerNames = selected.map((network) => network.docker_name)
 }
 
 function openComposePicker() {
@@ -306,7 +308,7 @@ async function submit() {
 watch(() => form.buildEnabled, (enabled) => {
   if (!enabled) resetPrecheck()
 })
-watch(() => form.networkId, syncSelectedNetwork)
+watch(() => form.networkIds, syncSelectedNetworks, { deep: true })
 
 onMounted(load)
 onBeforeUnmount(stopPrecheckPolling)

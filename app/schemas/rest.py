@@ -314,7 +314,9 @@ class ServicePayload(BaseModel):
     ports: List[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
     volumes: List[str] = Field(default_factory=list)
-    network_id: str = Field(default="", max_length=64)
+    network_ids: List[str] = Field(default_factory=list)
+    memory_limit_mb: int = Field(default=0, ge=0)
+    cpu_limit: float = Field(default=0, ge=0)
     restart_policy: str = Field(default="unless-stopped", max_length=80)
     health_check_port: int = Field(default=0, ge=0)
     health_check_path: str = Field(default="/", max_length=500)
@@ -340,8 +342,7 @@ class ServiceView(ServicePayload):
     id: str
     project_id: str
     image_repository: str = ""
-    network_name: str = ""
-    network_docker_name: str = ""
+    networks: List[ProjectNetworkView] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 

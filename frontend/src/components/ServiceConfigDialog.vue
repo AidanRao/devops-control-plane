@@ -259,8 +259,7 @@ watch(
       </section>
 
       <div class="form-grid form-grid--secondary">
-        <el-select v-model="form.networkId" clearable placeholder="Docker Network">
-          <el-option label="不使用项目网络" value="" />
+        <el-select v-model="form.networkIds" multiple clearable collapse-tags collapse-tags-tooltip placeholder="Docker Network">
           <el-option
             v-for="network in networks || []"
             :key="network.id"

@@ -50,9 +50,10 @@ export interface DockerService {
   ports: string[]
   env: Record<string, string>
   volumes: string[]
-  network_id: string
-  network_name: string
-  network_docker_name: string
+  network_ids: string[]
+  networks: ProjectNetwork[]
+  memory_limit_mb: number
+  cpu_limit: number
   restart_policy: string
   health_check_port: number
   health_check_path: string
@@ -80,7 +81,9 @@ export interface ServicePayload {
   ports: string[]
   env: Record<string, string>
   volumes: string[]
-  network_id: string
+  network_ids: string[]
+  memory_limit_mb: number
+  cpu_limit: number
   restart_policy: string
   health_check_port: number
   health_check_path: string

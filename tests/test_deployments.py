@@ -228,7 +228,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             container_name="gateway",
             image_repository_id=self.image_repository.id,
             ports=["8080:8088"],
-            network_id=network.id,
+            network_ids=[network.id],
             restart_policy="always",
         )
         return project, service
@@ -271,9 +271,10 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "docker network name already exists"):
             self.network_service.create_network(second.id, "Joinup Copy", "joinup")
 
-    def test_service_can_select_project_network(self) -> None:
+    def test_service_can_select_multiple_project_networks(self) -> None:
         project = self.project_service.create_project("Joinup")
-        network = self.network_service.create_network(project.id, "Joinup", "joinup")
+        public_network = self.network_service.create_network(project.id, "Public", "joinup-public")
+        private_network = self.network_service.create_network(project.id, "Private", "joinup-private")
 
         service = self.service_service.create_service(
             project_id=project.id,
@@ -281,12 +282,14 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             default_agent_id="agent-1",
             container_name="gateway",
             image_repository_id=self.image_repository.id,
-            network_id=network.id,
+            network_ids=[public_network.id, private_network.id],
         )
 
-        self.assertEqual(service.network_id, network.id)
-        self.assertEqual(service.network_name, "Joinup")
-        self.assertEqual(service.network_docker_name, "joinup")
+        self.assertEqual(service.network_ids, [public_network.id, private_network.id])
+        self.assertEqual(
+            [(network.name, network.docker_name) for network in service.networks],
+            [("Public", "joinup-public"), ("Private", "joinup-private")],
+        )
 
     def test_service_rejects_network_from_another_project(self) -> None:
         first = self.project_service.create_project("Joinup")
@@ -300,7 +303,21 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 default_agent_id="agent-1",
                 container_name="billing-api",
                 image_repository_id=self.image_repository.id,
-                network_id=network.id,
+                network_ids=[network.id],
+            )
+
+    def test_service_rejects_duplicate_network_ids(self) -> None:
+        project = self.project_service.create_project("Joinup")
+        network = self.network_service.create_network(project.id, "Joinup", "joinup")
+
+        with self.assertRaisesRegex(ValueError, "duplicate project network"):
+            self.service_service.create_service(
+                project_id=project.id,
+                name="gateway",
+                default_agent_id="agent-1",
+                container_name="gateway",
+                image_repository_id=self.image_repository.id,
+                network_ids=[network.id, network.id],
             )
 
     def test_service_requires_known_default_agent(self) -> None:
@@ -856,7 +873,7 @@ services:
         self.assertEqual(deployment.status, "Succeeded")
         self.assertEqual([step.name for step in deployment.steps[:3]], [
             "Pull image",
-            "Ensure Docker network",
+            "Ensure Docker network: joinup",
             "Inspect old container",
         ])
         self.assertEqual(
@@ -864,6 +881,54 @@ services:
             "docker network inspect joinup || docker network create --driver bridge joinup",
         )
         self.assertIn("--network joinup", deployment.steps[5].command)
+
+    async def test_deployment_connects_additional_project_networks_and_resource_limits(self):
+        project = self.project_service.create_project("Joinup")
+        public_network = self.network_service.create_network(project.id, "Public", "joinup-public")
+        private_network = self.network_service.create_network(project.id, "Private", "joinup-private")
+        service = self.service_service.create_service(
+            project_id=project.id,
+            name="gateway",
+            default_agent_id="agent-1",
+            container_name="gateway",
+            image_repository_id=self.image_repository.id,
+            network_ids=[public_network.id, private_network.id],
+            memory_limit_mb=512,
+            cpu_limit=1.5,
+        )
+        self.executor.results = [
+            FakeCommandResult(0, "pulled\n", ""),
+            FakeCommandResult(0, "joinup-public\n", ""),
+            FakeCommandResult(0, "joinup-private\n", ""),
+            FakeCommandResult(1, "", "not found\n"),
+            FakeCommandResult(0, "new-id\n", ""),
+            FakeCommandResult(0, "connected\n", ""),
+            FakeCommandResult(0, "true\n", ""),
+        ]
+
+        deployment = self.deployment_service.start_deployment(project.id, service.id, "latest")
+        deployment = await self.deployment_service.run_deployment_job(deployment.id)
+
+        self.assertEqual(deployment.status, "Succeeded")
+        self.assertEqual([step.name for step in deployment.steps], [
+            "Pull image",
+            "Ensure Docker network: joinup-public",
+            "Ensure Docker network: joinup-private",
+            "Inspect old container",
+            "Stop old container",
+            "Remove old container",
+            "Run new container",
+            "Connect Docker network: joinup-private",
+            "Verify container running",
+            "HTTP health check",
+        ])
+        self.assertIn("--network joinup-public", deployment.steps[6].command)
+        self.assertIn("--memory 512m", deployment.steps[6].command)
+        self.assertIn("--cpus 1.5", deployment.steps[6].command)
+        self.assertEqual(
+            deployment.steps[7].command,
+            "docker network connect joinup-private gateway",
+        )
 
     async def test_network_failure_does_not_remove_old_container(self):
         project, service = self.create_networked_service()
@@ -878,7 +943,7 @@ services:
         self.assertEqual(deployment.status, "Failed")
         self.assertEqual([step.name for step in deployment.steps], [
             "Pull image",
-            "Ensure Docker network",
+            "Ensure Docker network: joinup",
         ])
         self.assertNotIn("docker stop gateway", self.executor.commands)
         self.assertNotIn("docker rm gateway", self.executor.commands)

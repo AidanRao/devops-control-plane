@@ -121,8 +121,15 @@ const emit = defineEmits<{
       <div class="service-create-field-grid">
         <label class="service-create-field">
           <span>Docker Network</span>
-          <ElSelect v-model="form.networkId" clearable :disabled="disabled" placeholder="不使用项目网络">
-            <ElOption label="不使用项目网络" value="" />
+          <ElSelect
+            v-model="form.networkIds"
+            multiple
+            clearable
+            collapse-tags
+            collapse-tags-tooltip
+            :disabled="disabled"
+            placeholder="不使用项目网络"
+          >
             <ElOption
               v-for="network in networks"
               :key="network.id"
@@ -131,6 +138,22 @@ const emit = defineEmits<{
             />
           </ElSelect>
           <small>仅支持同一 Agent 内的 Docker bridge 网络互通</small>
+        </label>
+      </div>
+    </div>
+
+    <div class="service-runtime-group">
+      <div class="service-runtime-group__head">
+        <div><strong>资源与策略</strong><span>0 表示不限制</span></div>
+      </div>
+      <div class="service-create-field-grid">
+        <label class="service-create-field">
+          <span>最大内存（MB）</span>
+          <ElInputNumber v-model="form.memoryLimitMb" :min="0" :disabled="disabled" controls-position="right" />
+        </label>
+        <label class="service-create-field">
+          <span>最大 CPU</span>
+          <ElInputNumber v-model="form.cpuLimit" :min="0" :step="0.1" :disabled="disabled" controls-position="right" />
         </label>
         <label class="service-create-field">
           <span>重启策略</span>

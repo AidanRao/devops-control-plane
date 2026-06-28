@@ -4,10 +4,8 @@ import type { AgentInfo } from '@/api/agents'
 import BasicInfoSection from '@/components/service-config/BasicInfoSection.vue'
 import NetworkSection from '@/components/service-config/NetworkSection.vue'
 import BuildSection from '@/components/service-config/BuildSection.vue'
-import PortsSection from '@/components/service-config/PortsSection.vue'
-import EnvSection from '@/components/service-config/EnvSection.vue'
-import VolumesSection from '@/components/service-config/VolumesSection.vue'
-import HealthCheckSection from '@/components/service-config/HealthCheckSection.vue'
+import RuntimeSection from '@/components/service-config/RuntimeSection.vue'
+import ContainerDataSection from '@/components/service-config/ContainerDataSection.vue'
 import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
 
 defineProps<{
@@ -54,6 +52,15 @@ const emit = defineEmits<{
       @cancel="emit('cancelEdit')"
       @save="emit('save')"
     />
+    <RuntimeSection
+      :service="service"
+      :editing="editingSection === 'runtime'"
+      :saving="saving"
+      :form="configForm"
+      @edit="emit('startEdit', 'runtime')"
+      @cancel="emit('cancelEdit')"
+      @save="emit('save')"
+    />
     <BuildSection
       :service="service"
       :agents="agents"
@@ -64,47 +71,20 @@ const emit = defineEmits<{
       @cancel="emit('cancelEdit')"
       @save="emit('save')"
     />
-    <PortsSection
+    <ContainerDataSection
       :service="service"
-      :editing="editingSection === 'ports'"
+      :editing="editingSection === 'data'"
       :saving="saving"
       :form="configForm"
-      @edit="emit('startEdit', 'ports')"
+      @edit="emit('startEdit', 'data')"
       @cancel="emit('cancelEdit')"
       @save="emit('save')"
       @add-port="emit('addPort')"
       @remove-port="emit('removePort', $event)"
-    />
-    <EnvSection
-      :service="service"
-      :editing="editingSection === 'env'"
-      :saving="saving"
-      :form="configForm"
-      @edit="emit('startEdit', 'env')"
-      @cancel="emit('cancelEdit')"
-      @save="emit('save')"
       @add-env="emit('addEnv')"
       @remove-env="emit('removeEnv', $event)"
-    />
-    <VolumesSection
-      :service="service"
-      :editing="editingSection === 'volumes'"
-      :saving="saving"
-      :form="configForm"
-      @edit="emit('startEdit', 'volumes')"
-      @cancel="emit('cancelEdit')"
-      @save="emit('save')"
       @add-volume="emit('addVolume')"
       @remove-volume="emit('removeVolume', $event)"
-    />
-    <HealthCheckSection
-      :service="service"
-      :editing="editingSection === 'healthcheck'"
-      :saving="saving"
-      :form="configForm"
-      @edit="emit('startEdit', 'healthcheck')"
-      @cancel="emit('cancelEdit')"
-      @save="emit('save')"
     />
   </div>
 </template>

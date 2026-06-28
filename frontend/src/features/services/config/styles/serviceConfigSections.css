@@ -87,6 +87,19 @@
   gap: 8px;
 }
 
+.service-detail-page .config-data-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.service-detail-page .config-subtitle {
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+}
+
 .service-detail-page .config-entry-header {
   display: grid;
   grid-template-columns: 1fr 1fr 40px;

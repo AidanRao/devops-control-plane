@@ -107,34 +107,39 @@ describe('service creation wizard', () => {
     })
   })
 
-  it('serializes selected project network id', () => {
+  it('serializes selected project network ids and resource limits', () => {
     const form = createServiceConfigForm()
     Object.assign(form, {
       name: 'gateway',
       containerName: 'gateway',
       defaultAgentId: 'agent-1',
       imageRepositoryId: 'repo-1',
-      networkId: 'network-1',
+      networkIds: ['network-1', 'network-2'],
+      memoryLimitMb: 512,
+      cpuLimit: 1.5,
     })
 
     expect(serviceConfigFormToPayload(form)).toMatchObject({
-      network_id: 'network-1',
+      network_ids: ['network-1', 'network-2'],
+      memory_limit_mb: 512,
+      cpu_limit: 1.5,
     })
   })
 
-  it('renders selected network in compose preview', () => {
+  it('renders selected networks in compose preview', () => {
     const form = createServiceConfigForm()
     Object.assign(form, {
       name: 'gateway',
       imageRepositoryName: 'registry.example.com/joinup/gateway',
-      networkId: 'network-1',
-      networkDockerName: 'joinup',
+      networkIds: ['network-1', 'network-2'],
+      networkDockerNames: ['joinup-public', 'joinup-private'],
     })
 
     const preview = buildComposePreview(form)
 
     expect(preview).toContain('networks:')
-    expect(preview).toContain('"joinup":')
+    expect(preview).toContain('"joinup-public":')
+    expect(preview).toContain('"joinup-private":')
   })
 
   it.each([0, 61])('rejects build timeout %s', (minutes) => {
@@ -157,8 +162,10 @@ describe('service creation wizard', () => {
       name: 'api',
       containerName: 'billing-api',
       imageRepositoryName: 'registry.example.com/billing/api',
-      networkId: 'network-1',
-      networkDockerName: 'backend',
+      networkIds: ['network-1'],
+      networkDockerNames: ['backend'],
+      memoryLimitMb: 256,
+      cpuLimit: 0.5,
     })
     form.ports.push({ id: 1, host: '8080', container: '80' })
 
@@ -166,13 +173,15 @@ describe('service creation wizard', () => {
     expect(preview).toContain('"api":')
     expect(preview).toContain('registry.example.com/billing/api:latest')
     expect(preview).toContain('- "8080:80"')
+    expect(preview).toContain('mem_limit: "256m"')
+    expect(preview).toContain('cpus: "0.5"')
   })
 
   it('quotes compose keys that may contain YAML punctuation', () => {
     const form = createServiceConfigForm()
     form.name = 'api:worker'
-    form.networkId = 'network-1'
-    form.networkDockerName = 'team:backend'
+    form.networkIds = ['network-1']
+    form.networkDockerNames = ['team:backend']
     form.env.push({ id: 1, key: 'APP:MODE', value: 'prod' })
 
     const preview = buildComposePreview(form)

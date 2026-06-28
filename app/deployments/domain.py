@@ -53,9 +53,10 @@ class DockerService:
     ports: List[str] = field(default_factory=list)
     env: Dict[str, str] = field(default_factory=dict)
     volumes: List[str] = field(default_factory=list)
-    network_id: str = ""
-    network_name: str = ""
-    network_docker_name: str = ""
+    network_ids: List[str] = field(default_factory=list)
+    networks: List[ProjectNetwork] = field(default_factory=list)
+    memory_limit_mb: int = 0
+    cpu_limit: float = 0
     restart_policy: str = "unless-stopped"
     health_check_port: int = 0
     health_check_path: str = "/"
