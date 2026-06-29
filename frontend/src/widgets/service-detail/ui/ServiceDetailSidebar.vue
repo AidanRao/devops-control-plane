@@ -34,6 +34,16 @@ async function handleCopyImage() {
   }
 }
 
+async function handleCopyGitRepo() {
+  if (!props.service?.git_repository) return
+  try {
+    await navigator.clipboard.writeText(props.service.git_repository)
+    ElMessage.success('代码仓库地址已复制')
+  } catch {
+    ElMessage.error('复制失败')
+  }
+}
+
 function envCount() {
   return props.service ? Object.keys(props.service.env).length : 0
 }
@@ -75,15 +85,30 @@ function hasHealthCheck() {
         </div>
         <div class="info-item">
           <span class="info-label">镜像标签</span>
-          <el-tag size="small" type="primary">{{ service?.build_enabled ? 'latest' : '-' }}</el-tag>
+          <div class="tag-wrap">
+            <el-tag size="small" type="primary">{{ service?.build_enabled ? 'latest' : '-' }}</el-tag>
+          </div>
         </div>
         <div class="info-item">
           <span class="info-label">代码仓库</span>
-          <span class="info-value mono wrap-anywhere">{{ service?.git_repository || '-' }}</span>
+          <div class="info-value-wrap">
+            <span class="info-value mono wrap-anywhere">{{ service?.git_repository || '-' }}</span>
+            <el-button
+              v-if="service?.git_repository"
+              :icon="DocumentCopy"
+              class="copy-button"
+              size="small"
+              text
+              aria-label="复制代码仓库"
+              @click="handleCopyGitRepo"
+            />
+          </div>
         </div>
         <div class="info-item">
           <span class="info-label">分支</span>
-          <span class="info-value">{{ service?.build_enabled ? 'main' : '-' }}</span>
+          <div class="tag-wrap">
+            <el-tag size="small" type="primary">{{ service?.build_enabled ? 'main' : '-' }}</el-tag>
+          </div>
         </div>
       </div>
     </div>
@@ -154,13 +179,9 @@ function hasHealthCheck() {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  width: 320px;
+  width: 100%;
   min-height: 0;
-  height: 100%;
   flex-shrink: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-right: 2px;
 }
 
 .sidebar-card {
@@ -246,6 +267,11 @@ function hasHealthCheck() {
   width: 24px;
   height: 24px;
   padding: 0;
+}
+
+.tag-wrap {
+  display: inline-flex;
+  align-items: center;
 }
 
 .sidebar-config-list {

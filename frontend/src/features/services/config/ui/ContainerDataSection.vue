@@ -29,8 +29,8 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="config-section">
-    <div class="config-section-header">
+  <div class="rounded-lg border border-slate-200 bg-white p-5">
+    <div class="mb-4 flex items-center justify-between gap-3">
       <h3 class="section-title">端口与数据</h3>
       <ElButton v-if="!editing" size="small" @click="emit('edit')">编辑</ElButton>
       <template v-else>
@@ -41,30 +41,30 @@ const emit = defineEmits<{
         <ElButton type="primary" size="small" :loading="saving" @click="emit('save')">保存</ElButton>
       </template>
     </div>
-    <div v-if="!editing" class="config-grid">
-      <div class="config-item">
-        <span class="config-label">端口映射</span>
-        <span class="config-value">{{ service.ports.length ? service.ports.join(', ') : '-' }}</span>
+    <div v-if="!editing" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
+        <span class="text-xs text-slate-500">端口映射</span>
+        <span class="text-[13px] text-slate-800">{{ service.ports.length ? service.ports.join(', ') : '-' }}</span>
       </div>
-      <div class="config-item">
-        <span class="config-label">环境变量</span>
-        <span class="config-value">{{ Object.keys(service.env).length }} 项</span>
+      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
+        <span class="text-xs text-slate-500">环境变量</span>
+        <span class="text-[13px] text-slate-800">{{ Object.keys(service.env).length }} 项</span>
       </div>
-      <div class="config-item">
-        <span class="config-label">卷挂载</span>
-        <span class="config-value">{{ service.volumes.length }} 项</span>
+      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
+        <span class="text-xs text-slate-500">卷挂载</span>
+        <span class="text-[13px] text-slate-800">{{ service.volumes.length }} 项</span>
       </div>
     </div>
-    <div v-else class="config-data-editor">
+    <div v-else class="flex flex-col gap-[18px]">
       <section>
-        <div class="config-subtitle">端口映射</div>
-        <div v-if="form.ports.length" class="config-entry-table">
-          <div class="config-entry-header">
+        <div class="mb-2 text-[13px] font-semibold text-slate-700">端口映射</div>
+        <div v-if="form.ports.length" class="flex flex-col gap-2">
+          <div class="grid grid-cols-1 rounded-md bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-500 md:grid-cols-[1fr_1fr_40px]">
             <span>主机端口</span>
             <span>容器端口</span>
             <span />
           </div>
-          <div v-for="row in form.ports" :key="row.id" class="config-entry-row">
+          <div v-for="row in form.ports" :key="row.id" class="grid grid-cols-1 items-center gap-2 md:grid-cols-[1fr_1fr_40px]">
             <ElInput v-model="row.host" placeholder="8080" />
             <ElInput v-model="row.container" placeholder="80" />
             <ElButton :icon="Delete" circle size="small" @click="emit('removePort', row.id)" />
@@ -74,14 +74,14 @@ const emit = defineEmits<{
       </section>
 
       <section>
-        <div class="config-subtitle">环境变量</div>
-        <div v-if="form.env.length" class="config-entry-table">
-          <div class="config-entry-header">
+        <div class="mb-2 text-[13px] font-semibold text-slate-700">环境变量</div>
+        <div v-if="form.env.length" class="flex flex-col gap-2">
+          <div class="grid grid-cols-1 rounded-md bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-500 md:grid-cols-[1fr_1fr_40px]">
             <span>名称</span>
             <span>值</span>
             <span />
           </div>
-          <div v-for="row in form.env" :key="row.id" class="config-entry-row">
+          <div v-for="row in form.env" :key="row.id" class="grid grid-cols-1 items-center gap-2 md:grid-cols-[1fr_1fr_40px]">
             <ElInput v-model="row.key" placeholder="APP_ENV" />
             <ElInput v-model="row.value" placeholder="prod" />
             <ElButton :icon="Delete" circle size="small" @click="emit('removeEnv', row.id)" />
@@ -91,15 +91,15 @@ const emit = defineEmits<{
       </section>
 
       <section>
-        <div class="config-subtitle">卷挂载</div>
-        <div v-if="form.volumes.length" class="config-entry-table">
-          <div class="config-entry-header config-entry-header--volumes">
+        <div class="mb-2 text-[13px] font-semibold text-slate-700">卷挂载</div>
+        <div v-if="form.volumes.length" class="flex flex-col gap-2">
+          <div class="grid grid-cols-1 rounded-md bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-500 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1.1fr)_minmax(72px,0.5fr)_40px]">
             <span>来源路径</span>
             <span>容器路径</span>
             <span>选项</span>
             <span />
           </div>
-          <div v-for="row in form.volumes" :key="row.id" class="config-entry-row config-entry-row--volumes">
+          <div v-for="row in form.volumes" :key="row.id" class="grid grid-cols-1 items-center gap-2 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1.1fr)_minmax(72px,0.5fr)_40px]">
             <ElInput v-model="row.source" placeholder="/data/app" />
             <ElInput v-model="row.target" placeholder="/app/data" />
             <ElInput v-model="row.mode" placeholder="ro" />

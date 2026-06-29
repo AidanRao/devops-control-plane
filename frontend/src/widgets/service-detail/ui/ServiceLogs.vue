@@ -5,7 +5,6 @@ import { ElInput, ElButton } from 'element-plus'
 
 export interface LogEntry {
   line: number
-  timestamp: string
   message: string
   coloredMessage: string
 }
@@ -13,6 +12,7 @@ export interface LogEntry {
 const props = defineProps<{
   logs: string
   loading: boolean
+  fill?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -68,18 +68,8 @@ const parsedLogs = computed<LogEntry[]>(() => {
   const lines = props.logs.split('\n').filter(line => line.trim())
   return lines.map((line, index) => {
     const cleanLine = stripAnsi(line)
-    const match = cleanLine.match(/^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+(\w+)\s+(.*)$/)
-    if (match) {
-      return {
-        line: index + 1,
-        timestamp: match[1],
-        message: match[2] + ' ' + match[3],
-        coloredMessage: parseAnsi(match[2] + ' ' + match[3]),
-      }
-    }
     return {
       line: index + 1,
-      timestamp: '',
       message: cleanLine,
       coloredMessage: parseAnsi(line),
     }
@@ -91,8 +81,7 @@ const filteredLogs = computed(() => {
   if (searchQuery.value) {
     const query = searchQuery.value.toLowerCase()
     result = result.filter(log => 
-      log.message.toLowerCase().includes(query) ||
-      log.timestamp.toLowerCase().includes(query)
+      log.message.toLowerCase().includes(query)
     )
   }
   return result
@@ -126,7 +115,7 @@ watch(() => props.logs, () => {
 </script>
 
 <template>
-  <div class="logs-wrapper" :class="{ fullscreen: showFullscreen }">
+  <div class="logs-wrapper" :class="{ fullscreen: showFullscreen, 'logs-wrapper--fill': props.fill }">
     <div class="logs-header">
       <div class="logs-title">日志</div>
       <div class="logs-toolbar">
@@ -136,14 +125,14 @@ watch(() => props.logs, () => {
             placeholder="搜索日志内容（支持正则）"
             size="small"
             :prefix-icon="Search"
-            class="search-input"
+            class="search-input rounded-full"
           />
         </div>
         <div class="toolbar-right">
-          <ElButton :icon="Delete" size="small" @click="handleClear">清屏</ElButton>
-          <ElButton :icon="Download" size="small" @click="handleDownload">下载日志</ElButton>
-          <ElButton :icon="FullScreen" size="small" @click="toggleFullscreen">全屏查看</ElButton>
-          <ElButton type="primary" size="small" :loading="loading" @click="emit('refresh')">刷新</ElButton>
+          <ElButton :icon="Delete" size="small" class="rounded-full" @click="handleClear">清屏</ElButton>
+          <ElButton :icon="Download" size="small" class="rounded-full" @click="handleDownload">下载日志</ElButton>
+          <ElButton :icon="FullScreen" size="small" class="rounded-full" @click="toggleFullscreen">全屏查看</ElButton>
+          <ElButton type="primary" size="small" class="rounded-full" :loading="loading" @click="emit('refresh')">刷新</ElButton>
         </div>
       </div>
     </div>
@@ -158,7 +147,6 @@ watch(() => props.logs, () => {
         class="log-line"
       >
         <span class="log-line-number">{{ log.line }}</span>
-        <span class="log-timestamp">{{ log.timestamp }}</span>
         <span class="log-message" v-html="log.coloredMessage"></span>
       </div>
     </div>
@@ -175,6 +163,12 @@ watch(() => props.logs, () => {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+.logs-wrapper--fill {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
 }
 
 .logs-wrapper.fullscreen {
@@ -242,6 +236,11 @@ watch(() => props.logs, () => {
   line-height: 1.6;
 }
 
+.logs-wrapper--fill .logs-container {
+  min-height: 0;
+  max-height: none;
+}
+
 .empty-logs {
   text-align: center;
   padding: 40px;
@@ -261,12 +260,6 @@ watch(() => props.logs, () => {
   width: 40px;
   flex-shrink: 0;
   text-align: right;
-}
-
-.log-timestamp {
-  color: #9ca3af;
-  width: 170px;
-  flex-shrink: 0;
 }
 
 .log-message {
@@ -304,10 +297,6 @@ watch(() => props.logs, () => {
 
   .search-input {
     width: 100%;
-  }
-
-  .log-timestamp {
-    width: 140px;
   }
 }
 </style>

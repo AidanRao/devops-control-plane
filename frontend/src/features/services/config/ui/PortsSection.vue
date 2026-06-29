@@ -23,8 +23,8 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="config-section">
-    <div class="config-section-header">
+  <div class="rounded-lg border border-slate-200 bg-white p-5">
+    <div class="mb-4 flex items-center justify-between gap-3">
       <h3 class="section-title">端口映射</h3>
       <ElButton v-if="!editing" size="small" @click="emit('edit')">编辑</ElButton>
       <template v-else>
@@ -34,21 +34,21 @@ const emit = defineEmits<{
       </template>
     </div>
     <div v-if="!editing">
-      <div v-if="service.ports.length" class="config-list">
-        <div v-for="port in service.ports" :key="port" class="config-list-item">
-          <span class="mono">{{ port }}</span>
+      <div v-if="service.ports.length" class="flex flex-col gap-2">
+        <div v-for="port in service.ports" :key="port" class="flex items-center justify-between rounded-md bg-slate-50 px-3 py-2 text-[13px]">
+          <span class="font-mono text-slate-800">{{ port }}</span>
         </div>
       </div>
       <div v-else class="empty-state">未配置端口映射</div>
     </div>
     <div v-else>
-      <div v-if="form.ports.length" class="config-entry-table">
-        <div class="config-entry-header">
+      <div v-if="form.ports.length" class="flex flex-col gap-2">
+        <div class="grid grid-cols-1 rounded-md bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-500 md:grid-cols-[1fr_1fr_40px]">
           <span>主机端口</span>
           <span>容器端口</span>
           <span />
         </div>
-        <div v-for="row in form.ports" :key="row.id" class="config-entry-row">
+        <div v-for="row in form.ports" :key="row.id" class="grid grid-cols-1 items-center gap-2 md:grid-cols-[1fr_1fr_40px]">
           <ElInput v-model="row.host" placeholder="8080" />
           <ElInput v-model="row.container" placeholder="80" />
           <ElButton :icon="Delete" circle size="small" @click="emit('removePort', row.id)" />

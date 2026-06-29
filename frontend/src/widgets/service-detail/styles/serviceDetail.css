@@ -38,17 +38,32 @@
 
 .service-detail-page .content-tabs .el-tabs__content {
   flex: 1;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   min-height: 0;
 }
 
 .service-detail-page .content-tabs .el-tab-pane {
+  flex: 1;
   min-height: 0;
+  overflow-y: auto;
+}
+
+.service-detail-page .overview-tab-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 20px;
+  align-items: start;
+  padding: 20px 0;
+}
+
+.service-detail-page .overview-main {
+  min-width: 0;
 }
 
 .service-detail-page .overview-content,
 .service-detail-page .deploy-content,
-.service-detail-page .logs-content,
 .service-detail-page .builds-content,
 .service-detail-page .monitor-content,
 .service-detail-page .config-content {
@@ -56,6 +71,23 @@
   flex-direction: column;
   gap: 20px;
   padding: 20px 0;
+}
+
+.service-detail-page .service-detail-logs-pane,
+.service-detail-page .logs-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.service-detail-page .logs-content {
+  padding: 16px 0 0;
+}
+
+.service-detail-page .overview-tab-layout .overview-content {
+  padding: 0;
 }
 
 .service-detail-page .section-title {
@@ -284,6 +316,10 @@
 @media (max-width: 1024px) {
   .service-detail-page .page-content {
     flex-direction: column;
+  }
+
+  .service-detail-page .overview-tab-layout {
+    grid-template-columns: 1fr;
   }
 
   .service-detail-page .facts-grid {

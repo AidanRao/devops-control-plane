@@ -34,7 +34,6 @@ import LogsTab from '@/widgets/service-detail/ui/tabs/LogsTab.vue'
 import MonitorTab from '@/widgets/service-detail/ui/tabs/MonitorTab.vue'
 import OverviewTab from '@/widgets/service-detail/ui/tabs/OverviewTab.vue'
 import '@/widgets/service-detail/styles/serviceDetail.css'
-import '@/features/services/config/styles/serviceConfigSections.css'
 import {
   applyServiceConfigForm,
   createEnvRow,
@@ -424,17 +423,29 @@ watch(() => [props.projectId, props.serviceId], () => {
       <div class="tabs-wrapper">
         <ElTabs v-model="activeTab" class="content-tabs">
           <ElTabPane label="概览" name="overview">
-            <OverviewTab
-              :service="service"
-              :deployments="deployments"
-              :container-logs="containerLogs"
-              :logs-loading="logsLoading"
-              :runtime-status-label="runtimeStatusLabel"
-              :runtime-status-desc="runtimeStatusDesc"
-              @view-logs="handleViewLogs"
-              @configure-access="handleConfigureAccess"
-              @refresh-logs="refreshContainerLogs"
-            />
+            <div class="overview-tab-layout">
+              <div class="overview-main">
+                <OverviewTab
+                  :service="service"
+                  :deployments="deployments"
+                  :container-logs="containerLogs"
+                  :logs-loading="logsLoading"
+                  :runtime-status-label="runtimeStatusLabel"
+                  :runtime-status-desc="runtimeStatusDesc"
+                  @view-logs="handleViewLogs"
+                  @configure-access="handleConfigureAccess"
+                  @refresh-logs="refreshContainerLogs"
+                />
+              </div>
+              <ServiceDetailSidebar
+                :service="service"
+                :image-builds="imageBuilds"
+                @edit-config="() => { activeTab = 'config' }"
+                @view-all-builds="handleViewAllBuilds"
+                @access-service="handleAccessService"
+                @delete-service="handleDeleteService"
+              />
+            </div>
           </ElTabPane>
           <ElTabPane label="发布" name="deploy">
             <DeployTab
@@ -451,7 +462,7 @@ watch(() => [props.projectId, props.serviceId], () => {
               @load-branches="loadImageBuildBranches"
             />
           </ElTabPane>
-          <ElTabPane label="日志" name="logs">
+          <ElTabPane label="日志" name="logs" class="service-detail-logs-pane">
             <LogsTab
               :container-logs="containerLogs"
               :logs-loading="logsLoading"
@@ -498,16 +509,6 @@ watch(() => [props.projectId, props.serviceId], () => {
           </ElTabPane>
         </ElTabs>
       </div>
-
-      <ServiceDetailSidebar
-        v-if="activeTab === 'overview'"
-        :service="service"
-        :image-builds="imageBuilds"
-        @edit-config="() => { activeTab = 'config' }"
-        @view-all-builds="handleViewAllBuilds"
-        @access-service="handleAccessService"
-        @delete-service="handleDeleteService"
-      />
     </div>
 
     <ElDialog

@@ -35,9 +35,11 @@ describe('ServiceDetailSidebar layout contract', () => {
     expect(componentSource).not.toContain('padding-top: 2px')
   })
 
-  it('makes the right sidebar independently scrollable', () => {
+  it('lets the overview tab own scrolling for the preview column', () => {
+    expect(componentSource).toContain('width: 100%')
     expect(componentSource).toContain('min-height: 0')
-    expect(componentSource).toContain('overflow-y: auto')
-    expect(componentSource).toContain('overscroll-behavior: contain')
+    expect(componentSource).not.toContain('height: 100%')
+    expect(componentSource).not.toContain('overflow-y: auto')
+    expect(componentSource).not.toContain('overscroll-behavior: contain')
   })
 })

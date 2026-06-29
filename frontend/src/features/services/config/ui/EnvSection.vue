@@ -23,8 +23,8 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="config-section">
-    <div class="config-section-header">
+  <div class="rounded-lg border border-slate-200 bg-white p-5">
+    <div class="mb-4 flex items-center justify-between gap-3">
       <h3 class="section-title">环境变量</h3>
       <ElButton v-if="!editing" size="small" @click="emit('edit')">编辑</ElButton>
       <template v-else>
@@ -34,22 +34,22 @@ const emit = defineEmits<{
       </template>
     </div>
     <div v-if="!editing">
-      <div v-if="Object.keys(service.env).length" class="config-list">
-        <div v-for="(value, key) in service.env" :key="key" class="config-list-item">
-          <span class="config-list-key">{{ key }}</span>
-          <span class="config-list-value">{{ value }}</span>
+      <div v-if="Object.keys(service.env).length" class="flex flex-col gap-2">
+        <div v-for="(value, key) in service.env" :key="key" class="flex items-center justify-between rounded-md bg-slate-50 px-3 py-2 text-[13px]">
+          <span class="font-medium text-slate-800">{{ key }}</span>
+          <span class="font-mono text-slate-500">{{ value }}</span>
         </div>
       </div>
       <div v-else class="empty-state">未配置环境变量</div>
     </div>
     <div v-else>
-      <div v-if="form.env.length" class="config-entry-table">
-        <div class="config-entry-header">
+      <div v-if="form.env.length" class="flex flex-col gap-2">
+        <div class="grid grid-cols-1 rounded-md bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-500 md:grid-cols-[1fr_1fr_40px]">
           <span>名称</span>
           <span>值</span>
           <span />
         </div>
-        <div v-for="row in form.env" :key="row.id" class="config-entry-row">
+        <div v-for="row in form.env" :key="row.id" class="grid grid-cols-1 items-center gap-2 md:grid-cols-[1fr_1fr_40px]">
           <ElInput v-model="row.key" placeholder="APP_ENV" />
           <ElInput v-model="row.value" placeholder="prod" />
           <ElButton :icon="Delete" circle size="small" @click="emit('removeEnv', row.id)" />

@@ -31,8 +31,8 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="config-section">
-    <div class="config-section-header">
+  <div class="rounded-lg border border-slate-200 bg-white p-5">
+    <div class="mb-4 flex items-center justify-between gap-3">
       <h3 class="section-title">基本信息</h3>
       <ElButton v-if="!editing" size="small" @click="emit('edit')">编辑</ElButton>
       <template v-else>
@@ -40,25 +40,25 @@ const emit = defineEmits<{
         <ElButton type="primary" size="small" :loading="saving" @click="emit('save')">保存</ElButton>
       </template>
     </div>
-    <div v-if="!editing" class="config-grid">
-      <div class="config-item">
-        <span class="config-label">服务名称</span>
-        <span class="config-value">{{ service.name }}</span>
+    <div v-if="!editing" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
+        <span class="text-xs text-slate-500">服务名称</span>
+        <span class="text-[13px] text-slate-800">{{ service.name }}</span>
       </div>
-      <div class="config-item">
-        <span class="config-label">默认 Agent</span>
-        <span class="config-value">{{ agents.find(a => a.device_id === service.default_agent_id)?.remark || service.default_agent_id }}</span>
+      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
+        <span class="text-xs text-slate-500">默认 Agent</span>
+        <span class="text-[13px] text-slate-800">{{ agents.find(a => a.device_id === service.default_agent_id)?.remark || service.default_agent_id }}</span>
       </div>
-      <div class="config-item">
-        <span class="config-label">容器名称</span>
-        <span class="config-value">{{ service.container_name }}</span>
+      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
+        <span class="text-xs text-slate-500">容器名称</span>
+        <span class="text-[13px] text-slate-800">{{ service.container_name }}</span>
       </div>
-      <div class="config-item">
-        <span class="config-label">镜像仓库</span>
-        <span class="config-value mono">{{ service.image_repository }}</span>
+      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
+        <span class="text-xs text-slate-500">镜像仓库</span>
+        <span class="font-mono text-[13px] text-slate-800">{{ service.image_repository }}</span>
       </div>
     </div>
-    <div v-else class="config-form-grid">
+    <div v-else class="grid grid-cols-1 gap-3 md:grid-cols-2">
       <ElInput v-model="form.name" placeholder="服务名称" />
       <ElSelect v-model="form.defaultAgentId" filterable placeholder="默认 Agent">
         <el-option v-for="agent in agents" :key="agent.device_id" :label="agent.remark || agent.device_id" :value="agent.device_id" />

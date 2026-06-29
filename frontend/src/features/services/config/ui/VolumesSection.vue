@@ -23,8 +23,8 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="config-section">
-    <div class="config-section-header">
+  <div class="rounded-lg border border-slate-200 bg-white p-5">
+    <div class="mb-4 flex items-center justify-between gap-3">
       <h3 class="section-title">卷挂载</h3>
       <ElButton v-if="!editing" size="small" @click="emit('edit')">编辑</ElButton>
       <template v-else>
@@ -34,22 +34,22 @@ const emit = defineEmits<{
       </template>
     </div>
     <div v-if="!editing">
-      <div v-if="service.volumes.length" class="config-list">
-        <div v-for="volume in service.volumes" :key="volume" class="config-list-item">
-          <span class="mono">{{ volume }}</span>
+      <div v-if="service.volumes.length" class="flex flex-col gap-2">
+        <div v-for="volume in service.volumes" :key="volume" class="flex items-center justify-between rounded-md bg-slate-50 px-3 py-2 text-[13px]">
+          <span class="font-mono text-slate-800">{{ volume }}</span>
         </div>
       </div>
       <div v-else class="empty-state">未配置卷挂载</div>
     </div>
     <div v-else>
-      <div v-if="form.volumes.length" class="config-entry-table">
-        <div class="config-entry-header config-entry-header--volumes">
+      <div v-if="form.volumes.length" class="flex flex-col gap-2">
+        <div class="grid grid-cols-1 rounded-md bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-500 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1.1fr)_minmax(72px,0.5fr)_40px]">
           <span>来源路径</span>
           <span>容器路径</span>
           <span>选项</span>
           <span />
         </div>
-        <div v-for="row in form.volumes" :key="row.id" class="config-entry-row config-entry-row--volumes">
+        <div v-for="row in form.volumes" :key="row.id" class="grid grid-cols-1 items-center gap-2 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1.1fr)_minmax(72px,0.5fr)_40px]">
           <ElInput v-model="row.source" placeholder="/data/app" />
           <ElInput v-model="row.target" placeholder="/app/data" />
           <ElInput v-model="row.mode" placeholder="ro" />

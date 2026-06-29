@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import tailwindcss from '@tailwindcss/vite'
 import path from 'node:path'
 
 // 后端端口与 .env 中 PORT 保持一致
@@ -8,7 +9,7 @@ const BACKEND_TARGET = `http://127.0.0.1:${BACKEND_PORT}`
 
 // https://vitejs.dev/config/
 export default defineConfig(({ command }) => ({
-  plugins: [vue()],
+  plugins: [vue(), tailwindcss()],
   // dev server 入口与 Vue Router 的 /ui/ base 对齐；生产构建资源仍由 /static/ 托管。
   base: command === 'serve' ? '/ui/' : '/static/',
   resolve: {

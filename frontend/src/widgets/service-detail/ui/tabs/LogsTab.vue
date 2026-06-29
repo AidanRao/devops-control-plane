@@ -17,6 +17,7 @@ const emit = defineEmits<{
     <ServiceLogs
       :logs="containerLogs?.logs || ''"
       :loading="logsLoading"
+      :fill="true"
       @refresh="emit('refresh')"
     />
   </div>
