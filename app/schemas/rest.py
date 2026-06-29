@@ -161,6 +161,7 @@ class ProjectPayload(BaseModel):
 class ProjectView(BaseModel):
     id: str
     name: str
+    slug: str
     description: str = ""
     created_at: datetime
     updated_at: datetime
@@ -170,14 +171,33 @@ class ProjectsResponse(BaseModel):
     items: List[ProjectView] = Field(default_factory=list)
 
 
+class ProjectEnvironmentPayload(BaseModel):
+    name: str = Field(..., max_length=80)
+
+
+class ProjectEnvironmentView(BaseModel):
+    id: str
+    project_id: str
+    name: str
+    is_default: bool = False
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProjectEnvironmentsResponse(BaseModel):
+    items: List[ProjectEnvironmentView] = Field(default_factory=list)
+
+
 class ProjectNetworkPayload(BaseModel):
     name: str = Field(..., max_length=100)
-    docker_name: str = Field(..., max_length=200)
+    docker_name: str = Field(default="", max_length=200)
 
 
 class ProjectNetworkView(ProjectNetworkPayload):
     id: str
     project_id: str
+    environment_name: str = "dev"
+    docker_name: str = ""
     driver: str = "bridge"
     created_at: datetime
     updated_at: datetime
@@ -334,6 +354,30 @@ class ServicePayload(BaseModel):
         return self
 
 
+class ServiceEnvironmentPayload(BaseModel):
+    agent_id: str = Field(..., max_length=200)
+    container_base_name: str = Field(..., max_length=200)
+    ports: List[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+    volumes: List[str] = Field(default_factory=list)
+    network_ids: List[str] = Field(default_factory=list)
+    memory_limit_mb: int = Field(default=0, ge=0)
+    cpu_limit: float = Field(default=0, ge=0)
+    restart_policy: str = Field(default="unless-stopped", max_length=80)
+
+
+class ServiceEnvironmentView(ServiceEnvironmentPayload):
+    id: str
+    project_id: str
+    service_id: str
+    environment_name: str
+    container_name: str
+    enabled: bool = True
+    networks: List[ProjectNetworkView] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
 class ComposeServiceConfigRequest(BaseModel):
     content: str = Field(..., min_length=1)
 
@@ -343,6 +387,9 @@ class ServiceView(ServicePayload):
     project_id: str
     image_repository: str = ""
     networks: List[ProjectNetworkView] = Field(default_factory=list)
+    default_environment_name: str = "dev"
+    project_environments: List[ProjectEnvironmentView] = Field(default_factory=list)
+    environments: List[ServiceEnvironmentView] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -409,6 +456,7 @@ class ContainerActionResponse(BaseModel):
 
 
 class CreateDeploymentRequest(BaseModel):
+    environment_name: str = Field(..., max_length=80)
     image_tag: str = Field(..., max_length=200)
 
 
@@ -444,6 +492,7 @@ class DeploymentView(BaseModel):
     id: str
     project_id: str
     service_id: str
+    environment_name: str
     target_agent_id: str
     container_name: str
     image_tag: str

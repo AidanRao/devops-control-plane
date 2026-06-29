@@ -50,6 +50,9 @@ from ..schemas.rest import (
     ImageTagsResponse,
     ImageTagView,
     ListTerminalSessionsResponse,
+    ProjectEnvironmentPayload,
+    ProjectEnvironmentView,
+    ProjectEnvironmentsResponse,
     ProjectNetworkPayload,
     ProjectNetworkView,
     ProjectNetworksResponse,
@@ -57,6 +60,8 @@ from ..schemas.rest import (
     ProjectsResponse,
     ProjectView,
     ServicePayload,
+    ServiceEnvironmentPayload,
+    ServiceEnvironmentView,
     ServicesResponse,
     ServiceView,
     TerminalSessionSnapshot,
@@ -77,6 +82,7 @@ from ..deployments import (
     image_build_service,
     image_registry_service,
     project_network_service,
+    project_environment_service,
     project_service,
     service_service,
 )
@@ -104,9 +110,21 @@ def _project_view(project) -> ProjectView:
     return ProjectView(
         id=project.id,
         name=project.name,
+        slug=project.slug,
         description=project.description,
         created_at=project.created_at,
         updated_at=project.updated_at,
+    )
+
+
+def _project_environment_view(environment) -> ProjectEnvironmentView:
+    return ProjectEnvironmentView(
+        id=environment.id,
+        project_id=environment.project_id,
+        name=environment.name,
+        is_default=environment.is_default,
+        created_at=environment.created_at,
+        updated_at=environment.updated_at,
     )
 
 
@@ -114,11 +132,35 @@ def _project_network_view(network) -> ProjectNetworkView:
     return ProjectNetworkView(
         id=network.id,
         project_id=network.project_id,
+        environment_name=network.environment_name,
         name=network.name,
         docker_name=network.docker_name,
         driver=network.driver,
         created_at=network.created_at,
         updated_at=network.updated_at,
+    )
+
+
+def _service_environment_view(environment) -> ServiceEnvironmentView:
+    return ServiceEnvironmentView(
+        id=environment.id,
+        project_id=environment.project_id,
+        service_id=environment.service_id,
+        environment_name=environment.environment_name,
+        agent_id=environment.agent_id,
+        container_base_name=environment.container_base_name,
+        container_name=environment.container_name,
+        ports=environment.ports,
+        env=environment.env,
+        volumes=environment.volumes,
+        network_ids=environment.network_ids,
+        networks=[_project_network_view(network) for network in environment.networks],
+        memory_limit_mb=environment.memory_limit_mb,
+        cpu_limit=environment.cpu_limit,
+        restart_policy=environment.restart_policy,
+        enabled=environment.enabled,
+        created_at=environment.created_at,
+        updated_at=environment.updated_at,
     )
 
 
@@ -148,6 +190,15 @@ def _service_view(service) -> ServiceView:
         memory_limit_mb=service.memory_limit_mb,
         cpu_limit=service.cpu_limit,
         restart_policy=service.restart_policy,
+        default_environment_name=service.default_environment_name,
+        project_environments=[
+            _project_environment_view(environment)
+            for environment in service.project_environments
+        ],
+        environments=[
+            _service_environment_view(environment)
+            for environment in service.environments
+        ],
         health_check_port=service.health_check_port,
         health_check_path=service.health_check_path,
         health_check_timeout_seconds=service.health_check_timeout_seconds,
@@ -281,6 +332,7 @@ def _deployment_view(deployment) -> DeploymentView:
         id=deployment.id,
         project_id=deployment.project_id,
         service_id=deployment.service_id,
+        environment_name=deployment.environment_name,
         target_agent_id=deployment.target_agent_id,
         container_name=deployment.container_name,
         image_tag=deployment.image_tag,
@@ -537,6 +589,52 @@ async def delete_project_endpoint(project_id: str) -> dict:
     return {"ok": True}
 
 
+@router.get("/projects/{project_id}/environments", response_model=ProjectEnvironmentsResponse)
+async def list_project_environments_endpoint(project_id: str) -> ProjectEnvironmentsResponse:
+    try:
+        return ProjectEnvironmentsResponse(
+            items=[
+                _project_environment_view(item)
+                for item in project_environment_service.list_environments(project_id)
+            ]
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.post("/projects/{project_id}/environments", response_model=ProjectEnvironmentView)
+async def create_project_environment_endpoint(
+    project_id: str,
+    body: ProjectEnvironmentPayload,
+) -> ProjectEnvironmentView:
+    try:
+        return _project_environment_view(
+            project_environment_service.create_environment(project_id, body.name)
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.post("/projects/{project_id}/environments/{name}/set-default", response_model=ProjectEnvironmentView)
+async def set_default_project_environment_endpoint(project_id: str, name: str) -> ProjectEnvironmentView:
+    try:
+        return _project_environment_view(
+            project_environment_service.set_default_environment(project_id, name)
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.delete("/projects/{project_id}/environments/{name}")
+async def delete_project_environment_endpoint(project_id: str, name: str) -> dict:
+    try:
+        if not project_environment_service.delete_environment(project_id, name):
+            raise HTTPException(status_code=404, detail="project environment not found")
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+    return {"ok": True}
+
+
 @router.get("/projects/{project_id}/networks", response_model=ProjectNetworksResponse)
 async def list_project_networks_endpoint(project_id: str) -> ProjectNetworksResponse:
     try:
@@ -550,15 +648,19 @@ async def list_project_networks_endpoint(project_id: str) -> ProjectNetworksResp
         raise _map_domain_error(exc)
 
 
-@router.post("/projects/{project_id}/networks", response_model=ProjectNetworkView)
+@router.post("/projects/{project_id}/networks", response_model=ProjectNetworksResponse)
 async def create_project_network_endpoint(
     project_id: str,
     body: ProjectNetworkPayload,
-) -> ProjectNetworkView:
+) -> ProjectNetworksResponse:
     try:
-        return _project_network_view(
-            project_network_service.create_network(project_id, body.name, body.docker_name)
+        result = project_network_service.create_network(
+            project_id,
+            body.name,
+            body.docker_name or None,
         )
+        items = result if isinstance(result, list) else [result]
+        return ProjectNetworksResponse(items=[_project_network_view(item) for item in items])
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
 
@@ -836,6 +938,56 @@ async def delete_service_endpoint(project_id: str, service_id: str) -> dict:
     return {"ok": True}
 
 
+@router.post(
+    "/projects/{project_id}/services/{service_id}/environments/{name}/enable",
+    response_model=ServiceEnvironmentView,
+)
+async def enable_service_environment_endpoint(
+    project_id: str,
+    service_id: str,
+    name: str,
+) -> ServiceEnvironmentView:
+    try:
+        return _service_environment_view(
+            service_service.enable_environment(project_id, service_id, name)
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.put(
+    "/projects/{project_id}/services/{service_id}/environments/{name}",
+    response_model=ServiceEnvironmentView,
+)
+async def update_service_environment_endpoint(
+    project_id: str,
+    service_id: str,
+    name: str,
+    body: ServiceEnvironmentPayload,
+) -> ServiceEnvironmentView:
+    try:
+        return _service_environment_view(
+            service_service.update_environment(
+                project_id,
+                service_id,
+                name,
+                **body.model_dump(),
+            )
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+
+
+@router.delete("/projects/{project_id}/services/{service_id}/environments/{name}")
+async def delete_service_environment_endpoint(project_id: str, service_id: str, name: str) -> dict:
+    try:
+        if not service_service.delete_environment(project_id, service_id, name):
+            raise HTTPException(status_code=404, detail="service environment not found")
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc)
+    return {"ok": True}
+
+
 @router.get(
     "/projects/{project_id}/services/{service_id}/container",
     response_model=ContainerStatusView,
@@ -969,6 +1121,7 @@ async def create_deployment_endpoint(
         deployment = deployment_service.start_deployment(
             project_id,
             service_id,
+            body.environment_name,
             body.image_tag,
         )
     except (KeyError, ValueError) as exc:
@@ -981,11 +1134,15 @@ async def create_deployment_endpoint(
     "/projects/{project_id}/services/{service_id}/deployments",
     response_model=DeploymentsResponse,
 )
-async def list_deployments_endpoint(project_id: str, service_id: str) -> DeploymentsResponse:
+async def list_deployments_endpoint(
+    project_id: str,
+    service_id: str,
+    env: str | None = None,
+) -> DeploymentsResponse:
     return DeploymentsResponse(
         items=[
             _deployment_view(item)
-            for item in deployment_service.list_deployments(project_id, service_id)
+            for item in deployment_service.list_deployments(project_id, service_id, env)
         ]
     )
 

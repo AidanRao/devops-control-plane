@@ -391,6 +391,19 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "service environment is not enabled"):
             runtime._require_service_environment(project.id, service.id, "prod")
 
+    def test_create_deployment_request_requires_environment_name(self) -> None:
+        from pydantic import ValidationError
+
+        from app.schemas.rest import CreateDeploymentRequest
+
+        with self.assertRaises(ValidationError):
+            CreateDeploymentRequest.model_validate({"image_tag": "v1"})
+
+        request = CreateDeploymentRequest.model_validate(
+            {"environment_name": "dev", "image_tag": "v1"}
+        )
+        self.assertEqual(request.environment_name, "dev")
+
     def test_project_crud_updates_and_deletes_project(self) -> None:
         project = self.project_service.create_project("Billing", "core billing")
 

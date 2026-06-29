@@ -585,6 +585,63 @@ class ServiceService:
         self._validate_service_environment(copy)
         return self.service_environment_repository.save_environment(copy)
 
+    def update_environment(
+        self,
+        project_id: str,
+        service_id: str,
+        environment_name: str,
+        **values: object,
+    ) -> ServiceEnvironment:
+        project = self._require_project(project_id)
+        service = self.repository.get_service(service_id)
+        if service is None or service.project_id != project_id:
+            raise KeyError("service not found")
+        environment = self.service_environment_repository.get_environment(
+            service_id,
+            slugify_name(environment_name),
+        )
+        if environment is None:
+            raise KeyError("service environment not found")
+        for key, value in values.items():
+            if value is None:
+                continue
+            if key == "agent_id":
+                environment.agent_id = str(value or "").strip()
+            elif key == "container_base_name":
+                environment.container_base_name = str(value or "").strip()
+            elif key in {"ports", "volumes", "network_ids"}:
+                setattr(environment, key, list(value or []))
+            elif key == "env":
+                environment.env = dict(value or {})
+            elif key == "memory_limit_mb":
+                environment.memory_limit_mb = int(value or 0)
+            elif key == "cpu_limit":
+                environment.cpu_limit = float(value or 0)
+            elif key == "restart_policy":
+                environment.restart_policy = str(value or "unless-stopped").strip()
+        environment.container_name = make_container_name(
+            project.slug,
+            environment.environment_name,
+            environment.container_base_name,
+        )
+        self._validate_service_environment(environment)
+        return self.service_environment_repository.save_environment(environment)
+
+    def delete_environment(self, project_id: str, service_id: str, environment_name: str) -> bool:
+        service = self.repository.get_service(service_id)
+        if service is None or service.project_id != project_id:
+            return False
+        environment = self.service_environment_repository.get_environment(
+            service_id,
+            slugify_name(environment_name),
+        )
+        if environment is None:
+            return False
+        default_environment = self.environment_repository.get_default_environment(project_id)
+        if default_environment is not None and environment.environment_name == default_environment.name:
+            raise ValueError("default service environment cannot be deleted")
+        return self.service_environment_repository.delete_environment(environment.id)
+
     def _require_project(self, project_id: str) -> Project:
         project = self.project_repository.get_project(project_id)
         if project is None:
