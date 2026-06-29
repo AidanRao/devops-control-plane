@@ -57,13 +57,15 @@ image_build_repository = PostgresImageBuildRepository(SessionLocal)
 image_registry_repository = PostgresImageRegistryRepository(SessionLocal)
 
 project_service = ProjectService(project_repository, project_environment_repository)
-project_environment_service = ProjectEnvironmentService(
-    project_environment_repository,
-    project_repository,
-)
 project_network_service = ProjectNetworkService(
     project_network_repository,
     project_repository,
+    project_environment_repository,
+)
+project_environment_service = ProjectEnvironmentService(
+    project_environment_repository,
+    project_repository,
+    on_environment_created=project_network_service.ensure_environment_networks,
 )
 image_registry_service = ImageRegistryService(
     image_registry_repository,

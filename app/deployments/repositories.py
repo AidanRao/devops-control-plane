@@ -67,7 +67,21 @@ class ProjectNetworkRepository(Protocol):
     def list_networks(self, project_id: str) -> List[ProjectNetwork]:
         ...
 
+    def list_logical_names(self, project_id: str) -> List[str]:
+        ...
+
+    def list_networks_for_environment(self, project_id: str, environment_name: str) -> List[ProjectNetwork]:
+        ...
+
     def get_network(self, network_id: str) -> Optional[ProjectNetwork]:
+        ...
+
+    def find_by_logical_name(
+        self,
+        project_id: str,
+        environment_name: str,
+        name: str,
+    ) -> Optional[ProjectNetwork]:
         ...
 
     def find_by_docker_name(self, docker_name: str) -> Optional[ProjectNetwork]:
@@ -348,7 +362,28 @@ class PostgresProjectNetworkRepository:
         stmt = (
             select(project_networks)
             .where(project_networks.c.project_id == project_id)
-            .order_by(project_networks.c.created_at)
+            .order_by(project_networks.c.name, project_networks.c.environment_name)
+        )
+        with self.session_factory() as session:
+            rows = session.execute(stmt).mappings().all()
+            return [self._network(row) for row in rows]
+
+    def list_logical_names(self, project_id: str) -> List[str]:
+        with self.session_factory() as session:
+            rows = session.execute(
+                select(project_networks.c.name)
+                .where(project_networks.c.project_id == project_id)
+                .distinct()
+                .order_by(project_networks.c.name)
+            ).all()
+            return [row[0] for row in rows]
+
+    def list_networks_for_environment(self, project_id: str, environment_name: str) -> List[ProjectNetwork]:
+        stmt = (
+            select(project_networks)
+            .where(project_networks.c.project_id == project_id)
+            .where(project_networks.c.environment_name == environment_name)
+            .order_by(project_networks.c.name)
         )
         with self.session_factory() as session:
             rows = session.execute(stmt).mappings().all()
@@ -358,6 +393,21 @@ class PostgresProjectNetworkRepository:
         with self.session_factory() as session:
             row = session.execute(
                 select(project_networks).where(project_networks.c.id == network_id)
+            ).mappings().first()
+            return self._network(row) if row else None
+
+    def find_by_logical_name(
+        self,
+        project_id: str,
+        environment_name: str,
+        name: str,
+    ) -> Optional[ProjectNetwork]:
+        with self.session_factory() as session:
+            row = session.execute(
+                select(project_networks)
+                .where(project_networks.c.project_id == project_id)
+                .where(project_networks.c.environment_name == environment_name)
+                .where(project_networks.c.name == name)
             ).mappings().first()
             return self._network(row) if row else None
 
@@ -376,6 +426,7 @@ class PostgresProjectNetworkRepository:
             ).scalar_one_or_none()
             values = {
                 "project_id": network.project_id,
+                "environment_name": network.environment_name,
                 "name": network.name,
                 "docker_name": network.docker_name,
                 "driver": network.driver,
@@ -424,6 +475,7 @@ class PostgresProjectNetworkRepository:
             project_id=row["project_id"],
             name=row["name"],
             docker_name=row["docker_name"],
+            environment_name=row.get("environment_name") or "dev",
             driver=row["driver"] or "bridge",
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -540,6 +592,7 @@ class PostgresServiceRepository:
             project_id=row["project_id"],
             name=row["name"],
             docker_name=row["docker_name"],
+            environment_name=row.get("environment_name") or "dev",
             driver=row["driver"] or "bridge",
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -715,6 +768,7 @@ class PostgresServiceEnvironmentRepository:
             project_id=row["project_id"],
             name=row["name"],
             docker_name=row["docker_name"],
+            environment_name=row.get("environment_name") or "dev",
             driver=row["driver"] or "bridge",
             created_at=row["created_at"],
             updated_at=row["updated_at"],

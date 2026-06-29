@@ -230,9 +230,11 @@ class ProjectEnvironmentService:
         self,
         repository: ProjectEnvironmentRepository,
         project_repository: ProjectRepository,
+        on_environment_created: Callable[[str, str], None] | None = None,
     ) -> None:
         self.repository = repository
         self.project_repository = project_repository
+        self.on_environment_created = on_environment_created
 
     def list_environments(self, project_id: str) -> List[ProjectEnvironment]:
         self._require_project(project_id)
@@ -250,7 +252,7 @@ class ProjectEnvironmentService:
         clean_name = slugify_name(name)
         if self.repository.get_environment(project_id, clean_name) is not None:
             raise ValueError("project environment already exists")
-        return self.repository.save_environment(
+        saved = self.repository.save_environment(
             ProjectEnvironment(
                 id=str(uuid.uuid4()),
                 project_id=project_id,
@@ -258,6 +260,9 @@ class ProjectEnvironmentService:
                 is_default=False,
             )
         )
+        if self.on_environment_created is not None:
+            self.on_environment_created(project_id, saved.name)
+        return saved
 
     def set_default_environment(self, project_id: str, name: str) -> ProjectEnvironment:
         self._require_project(project_id)
@@ -285,9 +290,11 @@ class ProjectNetworkService:
         self,
         repository: ProjectNetworkRepository,
         project_repository: ProjectRepository,
+        environment_repository: ProjectEnvironmentRepository | None = None,
     ) -> None:
         self.repository = repository
         self.project_repository = project_repository
+        self.environment_repository = environment_repository
 
     def list_networks(self, project_id: str) -> List[ProjectNetwork]:
         self._require_project(project_id)
@@ -299,13 +306,64 @@ class ProjectNetworkService:
             return None
         return network
 
-    def create_network(self, project_id: str, name: str, docker_name: str) -> ProjectNetwork:
+    def create_network(self, project_id: str, name: str, docker_name: str | None = None):
+        project = self._require_project(project_id)
+        if docker_name is not None:
+            network = ProjectNetwork(
+                id=str(uuid.uuid4()),
+                project_id=project_id,
+                name=self._clean_name(name),
+                docker_name=self._clean_docker_name(docker_name),
+                environment_name="dev",
+                driver="bridge",
+            )
+            self._ensure_docker_name_available(network.docker_name)
+            return self.repository.save_network(network)
+        if self.environment_repository is None:
+            raise ValueError("project environment repository is required")
+        clean_name = slugify_name(name)
+        environments = self.environment_repository.list_environments(project_id)
+        if not environments:
+            raise ValueError("project environment is required")
+        created: List[ProjectNetwork] = []
+        for environment in environments:
+            if self.repository.find_by_logical_name(project_id, environment.name, clean_name) is not None:
+                raise ValueError("project network already exists")
+            network = ProjectNetwork(
+                id=str(uuid.uuid4()),
+                project_id=project_id,
+                environment_name=environment.name,
+                name=clean_name,
+                docker_name=make_network_docker_name(project.slug, environment.name, clean_name),
+                driver="bridge",
+            )
+            created.append(self.repository.save_network(network))
+        return created
+
+    def ensure_environment_networks(self, project_id: str, environment_name: str) -> None:
+        project = self._require_project(project_id)
+        for name in self.repository.list_logical_names(project_id):
+            if self.repository.find_by_logical_name(project_id, environment_name, name) is not None:
+                continue
+            self.repository.save_network(
+                ProjectNetwork(
+                    id=str(uuid.uuid4()),
+                    project_id=project_id,
+                    environment_name=environment_name,
+                    name=name,
+                    docker_name=make_network_docker_name(project.slug, environment_name, name),
+                    driver="bridge",
+                )
+            )
+
+    def create_legacy_network(self, project_id: str, name: str, docker_name: str) -> ProjectNetwork:
         self._require_project(project_id)
         network = ProjectNetwork(
             id=str(uuid.uuid4()),
             project_id=project_id,
             name=self._clean_name(name),
             docker_name=self._clean_docker_name(docker_name),
+            environment_name="dev",
             driver="bridge",
         )
         self._ensure_docker_name_available(network.docker_name)
@@ -338,9 +396,11 @@ class ProjectNetworkService:
             raise ValueError("project network is used by service")
         return self.repository.delete_network(network.id)
 
-    def _require_project(self, project_id: str) -> None:
-        if self.project_repository.get_project(project_id) is None:
+    def _require_project(self, project_id: str) -> Project:
+        project = self.project_repository.get_project(project_id)
+        if project is None:
             raise KeyError("project not found")
+        return project
 
     def _clean_name(self, value: str) -> str:
         clean = str(value or "").strip()

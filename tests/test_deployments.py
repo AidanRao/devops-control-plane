@@ -163,12 +163,17 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             self.image_namespace.id,
             "api",
         )
+        self.project_service = ProjectService(self.project_repo, self.environment_repo)
+        self.network_service = ProjectNetworkService(
+            self.network_repo,
+            self.project_repo,
+            self.environment_repo,
+        )
         self.environment_service = ProjectEnvironmentService(
             self.environment_repo,
             self.project_repo,
+            on_environment_created=self.network_service.ensure_environment_networks,
         )
-        self.project_service = ProjectService(self.project_repo, self.environment_repo)
-        self.network_service = ProjectNetworkService(self.network_repo, self.project_repo)
         self.service_service = ServiceService(
             self.service_repo,
             self.project_repo,
@@ -312,6 +317,32 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(prod.container_base_name, "billing-api")
         self.assertEqual(prod.container_name, "billing_prod_billing_api")
         self.assertEqual(prod.ports, ["8080:80"])
+
+    def test_logical_network_creates_environment_networks(self) -> None:
+        project = self.project_service.create_project("Billing")
+        self.environment_service.create_environment(project.id, "prod")
+
+        networks = self.network_service.create_network(project.id, "backend")
+
+        self.assertEqual(
+            [(item.environment_name, item.name, item.docker_name) for item in networks],
+            [
+                ("dev", "backend", "billing_dev_backend"),
+                ("prod", "backend", "billing_prod_backend"),
+            ],
+        )
+
+    def test_new_environment_gets_existing_logical_networks(self) -> None:
+        project = self.project_service.create_project("Billing")
+        self.network_service.create_network(project.id, "backend")
+
+        self.environment_service.create_environment(project.id, "prod")
+
+        networks = self.network_service.list_networks(project.id)
+        self.assertIn(
+            ("prod", "backend", "billing_prod_backend"),
+            [(item.environment_name, item.name, item.docker_name) for item in networks],
+        )
 
     def test_project_crud_updates_and_deletes_project(self) -> None:
         project = self.project_service.create_project("Billing", "core billing")
