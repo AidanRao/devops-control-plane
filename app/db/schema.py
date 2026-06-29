@@ -219,6 +219,36 @@ service_networks = Table(
     Column("position", Integer, nullable=False, default=0),
 )
 
+service_environments = Table(
+    "service_environments",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("project_id", String(64), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("service_id", String(64), ForeignKey("services.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("environment_name", String(80), nullable=False),
+    Column("agent_id", String(200), nullable=False),
+    Column("container_base_name", String(200), nullable=False),
+    Column("container_name", String(300), nullable=False),
+    Column("ports", JSON, nullable=False, default=list),
+    Column("env", JSON, nullable=False, default=dict),
+    Column("volumes", JSON, nullable=False, default=list),
+    Column("memory_limit_mb", Integer, nullable=False, default=0),
+    Column("cpu_limit", Float, nullable=False, default=0),
+    Column("restart_policy", String(80), nullable=False, default="unless-stopped"),
+    Column("enabled", Boolean, nullable=False, default=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("service_id", "environment_name"),
+)
+
+service_environment_networks = Table(
+    "service_environment_networks",
+    metadata,
+    Column("service_environment_id", String(64), ForeignKey("service_environments.id", ondelete="CASCADE"), primary_key=True),
+    Column("network_id", String(64), ForeignKey("project_networks.id", ondelete="CASCADE"), primary_key=True),
+    Column("position", Integer, nullable=False, default=0),
+)
+
 deployments = Table(
     "deployments",
     metadata,

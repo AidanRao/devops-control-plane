@@ -12,6 +12,7 @@ from .repositories import (
     PostgresProjectEnvironmentRepository,
     PostgresProjectNetworkRepository,
     PostgresProjectRepository,
+    PostgresServiceEnvironmentRepository,
     PostgresServiceRepository,
 )
 from .runner import AgentCommandExecutor, DockerDeploymentRunner, DockerImageBuildRunner
@@ -50,6 +51,7 @@ project_repository = PostgresProjectRepository(SessionLocal)
 project_environment_repository = PostgresProjectEnvironmentRepository(SessionLocal)
 project_network_repository = PostgresProjectNetworkRepository(SessionLocal)
 service_repository = PostgresServiceRepository(SessionLocal)
+service_environment_repository = PostgresServiceEnvironmentRepository(SessionLocal)
 deployment_repository = PostgresDeploymentRepository(SessionLocal)
 image_build_repository = PostgresImageBuildRepository(SessionLocal)
 image_registry_repository = PostgresImageRegistryRepository(SessionLocal)
@@ -74,6 +76,8 @@ image_registry_sync_scheduler = ImageRegistrySyncScheduler(
 service_service = ServiceService(
     service_repository,
     project_repository,
+    project_environment_repository,
+    service_environment_repository,
     agent_exists=_agent_exists,
     image_registry_service=image_registry_service,
     network_repository=project_network_repository,

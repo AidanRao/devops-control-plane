@@ -15,6 +15,7 @@ from .domain import (
     Project,
     ProjectEnvironment,
     ProjectNetwork,
+    ServiceEnvironment,
     utcnow,
 )
 from .repositories import (
@@ -23,6 +24,7 @@ from .repositories import (
     ProjectNetworkRepository,
     ProjectRepository,
     ProjectEnvironmentRepository,
+    ServiceEnvironmentRepository,
     ServiceRepository,
 )
 
@@ -362,34 +364,42 @@ class ServiceService:
         self,
         repository: ServiceRepository,
         project_repository: ProjectRepository,
+        environment_repository: ProjectEnvironmentRepository,
+        service_environment_repository: ServiceEnvironmentRepository,
         agent_exists: Callable[[str], bool],
         image_registry_service: ImageRegistryService,
         network_repository: ProjectNetworkRepository,
     ) -> None:
         self.repository = repository
         self.project_repository = project_repository
+        self.environment_repository = environment_repository
+        self.service_environment_repository = service_environment_repository
         self.agent_exists = agent_exists
         self.image_registry_service = image_registry_service
         self.network_repository = network_repository
 
     def list_services(self, project_id: str) -> List[DockerService]:
         self._require_project(project_id)
-        return [self._attach_image_repository(service) for service in self.repository.list_services(project_id)]
+        return [self._attach_service_details(service) for service in self.repository.list_services(project_id)]
 
     def get_service(self, project_id: str, service_id: str) -> Optional[DockerService]:
         service = self.repository.get_service(service_id)
         if service is None or service.project_id != project_id:
             return None
-        return self._attach_image_repository(service)
+        return self._attach_service_details(service)
 
     def create_service(self, project_id: str, **values: object) -> DockerService:
-        self._require_project(project_id)
+        project = self._require_project(project_id)
+        agent_id = str(values.get("agent_id") or values.get("default_agent_id") or "").strip()
+        container_base_name = str(
+            values.get("container_base_name") or values.get("container_name") or values.get("name") or ""
+        ).strip()
         service = DockerService(
             id=str(uuid.uuid4()),
             project_id=project_id,
             name=str(values.get("name") or "").strip(),
-            default_agent_id=str(values.get("default_agent_id") or "").strip(),
-            container_name=str(values.get("container_name") or "").strip(),
+            default_agent_id=agent_id,
+            container_name=container_base_name,
             image_repository_id=str(values.get("image_repository_id") or "").strip(),
             build_enabled=bool(values.get("build_enabled") or False),
             build_agent_id=str(values.get("build_agent_id") or "").strip(),
@@ -416,7 +426,19 @@ class ServiceService:
             health_check_retries=int(values.get("health_check_retries") or 5),
         )
         self._validate_service(service)
-        return self._attach_image_repository(self.repository.save_service(service))
+        saved = self.repository.save_service(service)
+        default_environment = self.environment_repository.get_default_environment(project_id)
+        if default_environment is None:
+            raise ValueError("project default environment is required")
+        self.service_environment_repository.save_environment(
+            self._build_service_environment(
+                project=project,
+                service=saved,
+                environment_name=default_environment.name,
+                values={**values, "agent_id": agent_id, "container_base_name": container_base_name},
+            )
+        )
+        return self._attach_service_details(saved)
 
     def update_service(
         self,
@@ -457,7 +479,7 @@ class ServiceService:
         service.restart_policy = service.restart_policy.strip() or "unless-stopped"
         service.health_check_path = self._normalize_health_check_path(service.health_check_path)
         self._validate_service(service)
-        return self._attach_image_repository(self.repository.save_service(service))
+        return self._attach_service_details(self.repository.save_service(service))
 
     def delete_service(self, project_id: str, service_id: str) -> bool:
         service = self.get_service(project_id, service_id)
@@ -465,9 +487,104 @@ class ServiceService:
             return False
         return self.repository.delete_service(service_id)
 
-    def _require_project(self, project_id: str) -> None:
-        if self.project_repository.get_project(project_id) is None:
+    def enable_environment(self, project_id: str, service_id: str, environment_name: str) -> ServiceEnvironment:
+        project = self._require_project(project_id)
+        service = self.repository.get_service(service_id)
+        if service is None or service.project_id != project_id:
+            raise KeyError("service not found")
+        target_environment = self.environment_repository.get_environment(project_id, slugify_name(environment_name))
+        if target_environment is None:
+            raise KeyError("project environment not found")
+        existing = self.service_environment_repository.get_environment(service_id, target_environment.name)
+        if existing is not None:
+            existing.enabled = True
+            return self.service_environment_repository.save_environment(existing)
+        default_environment = self.environment_repository.get_default_environment(project_id)
+        if default_environment is None:
+            raise ValueError("project default environment is required")
+        source = self.service_environment_repository.get_environment(service_id, default_environment.name)
+        if source is None:
+            raise ValueError("service default environment is required")
+        copy = ServiceEnvironment(
+            id=str(uuid.uuid4()),
+            project_id=project_id,
+            service_id=service_id,
+            environment_name=target_environment.name,
+            agent_id=source.agent_id,
+            container_base_name=source.container_base_name,
+            container_name=make_container_name(project.slug, target_environment.name, source.container_base_name),
+            ports=list(source.ports),
+            env=dict(source.env),
+            volumes=list(source.volumes),
+            network_ids=[],
+            memory_limit_mb=source.memory_limit_mb,
+            cpu_limit=source.cpu_limit,
+            restart_policy=source.restart_policy,
+            enabled=True,
+        )
+        self._validate_service_environment(copy)
+        return self.service_environment_repository.save_environment(copy)
+
+    def _require_project(self, project_id: str) -> Project:
+        project = self.project_repository.get_project(project_id)
+        if project is None:
             raise KeyError("project not found")
+        return project
+
+    def _build_service_environment(
+        self,
+        project: Project,
+        service: DockerService,
+        environment_name: str,
+        values: Mapping[str, object],
+    ) -> ServiceEnvironment:
+        container_base_name = str(values.get("container_base_name") or service.container_name or service.name).strip()
+        environment = ServiceEnvironment(
+            id=str(uuid.uuid4()),
+            project_id=project.id,
+            service_id=service.id,
+            environment_name=environment_name,
+            agent_id=str(values.get("agent_id") or service.default_agent_id or "").strip(),
+            container_base_name=container_base_name,
+            container_name=make_container_name(project.slug, environment_name, container_base_name),
+            ports=list(values.get("ports") or []),
+            env=dict(values.get("env") or {}),
+            volumes=list(values.get("volumes") or []),
+            network_ids=[str(item).strip() for item in list(values.get("network_ids") or [])],
+            memory_limit_mb=int(values.get("memory_limit_mb") or 0),
+            cpu_limit=float(values.get("cpu_limit") or 0),
+            restart_policy=str(values.get("restart_policy") or "unless-stopped").strip(),
+            enabled=True,
+        )
+        self._validate_service_environment(environment)
+        return environment
+
+    def _validate_service_environment(self, environment: ServiceEnvironment) -> None:
+        if not environment.environment_name:
+            raise ValueError("environment name is required")
+        if not environment.agent_id:
+            raise ValueError("agent is required")
+        if not self.agent_exists(environment.agent_id):
+            raise ValueError("unknown agent")
+        if not environment.container_base_name:
+            raise ValueError("container base name is required")
+        if environment.memory_limit_mb < 0:
+            raise ValueError("memory limit must not be negative")
+        if environment.cpu_limit < 0:
+            raise ValueError("cpu limit must not be negative")
+        cleaned_network_ids = [network_id for network_id in environment.network_ids if network_id]
+        if len(cleaned_network_ids) != len(set(cleaned_network_ids)):
+            raise ValueError("duplicate project network")
+        networks: List[ProjectNetwork] = []
+        for network_id in cleaned_network_ids:
+            network = self.network_repository.get_network(network_id)
+            if network is None:
+                raise KeyError("project network not found")
+            if network.project_id != environment.project_id:
+                raise ValueError("project network does not belong to project")
+            networks.append(network)
+        environment.network_ids = cleaned_network_ids
+        environment.networks = networks
 
     def _validate_service(self, service: DockerService) -> None:
         if not service.name:
@@ -544,6 +661,14 @@ class ServiceService:
         service.image_repository = self.image_registry_service.resolve_repository_full_name(
             service.image_repository_id
         )
+        return service
+
+    def _attach_service_details(self, service: DockerService) -> DockerService:
+        self._attach_image_repository(service)
+        service.environments = self.service_environment_repository.list_environments(service.id)
+        service.project_environments = self.environment_repository.list_environments(service.project_id)
+        default_environment = self.environment_repository.get_default_environment(service.project_id)
+        service.default_environment_name = default_environment.name if default_environment else "dev"
         return service
 
 

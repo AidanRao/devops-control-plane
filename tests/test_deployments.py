@@ -120,6 +120,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             PostgresProjectEnvironmentRepository,
             PostgresProjectNetworkRepository,
             PostgresProjectRepository,
+            PostgresServiceEnvironmentRepository,
             PostgresServiceRepository,
         )
         from app.deployments.runner import DockerDeploymentRunner, DockerImageBuildRunner
@@ -141,6 +142,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.environment_repo = PostgresProjectEnvironmentRepository(self.session_factory)
         self.network_repo = PostgresProjectNetworkRepository(self.session_factory)
         self.service_repo = PostgresServiceRepository(self.session_factory)
+        self.service_environment_repo = PostgresServiceEnvironmentRepository(self.session_factory)
         self.deployment_repo = PostgresDeploymentRepository(self.session_factory)
         self.image_build_repo = PostgresImageBuildRepository(self.session_factory)
         self.image_registry_repo = PostgresImageRegistryRepository(self.session_factory)
@@ -170,6 +172,8 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.service_service = ServiceService(
             self.service_repo,
             self.project_repo,
+            self.environment_repo,
+            self.service_environment_repo,
             agent_exists=lambda agent_id: agent_id == "agent-1",
             image_registry_service=self.image_registry_service,
             network_repository=self.network_repo,
@@ -273,6 +277,41 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaisesRegex(ValueError, "project environment already exists"):
             self.environment_service.create_environment(project.id, "prod")
+
+    def test_create_service_creates_default_environment_config(self) -> None:
+        project = self.project_service.create_project("Billing")
+        service = self.service_service.create_service(
+            project_id=project.id,
+            name="api",
+            agent_id="agent-1",
+            container_base_name="api",
+            image_repository_id=self.image_repository.id,
+            ports=["8080:80"],
+            env={"APP_ENV": "dev"},
+            restart_policy="always",
+        )
+
+        self.assertEqual(service.default_environment_name, "dev")
+        self.assertEqual(len(service.environments), 1)
+        environment = service.environments[0]
+        self.assertEqual(environment.environment_name, "dev")
+        self.assertEqual(environment.agent_id, "agent-1")
+        self.assertEqual(environment.container_base_name, "api")
+        self.assertEqual(environment.container_name, "billing_dev_api")
+        self.assertEqual(environment.ports, ["8080:80"])
+        self.assertEqual(environment.env, {"APP_ENV": "dev"})
+
+    def test_enable_non_default_environment_copies_default_config(self) -> None:
+        project, service = self.create_service()
+        self.environment_service.create_environment(project.id, "prod")
+
+        prod = self.service_service.enable_environment(project.id, service.id, "prod")
+
+        self.assertEqual(prod.environment_name, "prod")
+        self.assertEqual(prod.agent_id, "agent-1")
+        self.assertEqual(prod.container_base_name, "billing-api")
+        self.assertEqual(prod.container_name, "billing_prod_billing_api")
+        self.assertEqual(prod.ports, ["8080:80"])
 
     def test_project_crud_updates_and_deletes_project(self) -> None:
         project = self.project_service.create_project("Billing", "core billing")
