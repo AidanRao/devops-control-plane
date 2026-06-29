@@ -10,6 +10,7 @@ from ..db.schema import (
     deployments,
     image_build_steps,
     image_builds,
+    project_environments,
     project_networks,
     projects,
     service_networks,
@@ -22,6 +23,7 @@ from .domain import (
     ImageBuild,
     ImageBuildStep,
     Project,
+    ProjectEnvironment,
     ProjectNetwork,
     utcnow,
 )
@@ -38,6 +40,23 @@ class ProjectRepository(Protocol):
         ...
 
     def delete_project(self, project_id: str) -> bool:
+        ...
+
+
+class ProjectEnvironmentRepository(Protocol):
+    def list_environments(self, project_id: str) -> List[ProjectEnvironment]:
+        ...
+
+    def get_environment(self, project_id: str, name: str) -> Optional[ProjectEnvironment]:
+        ...
+
+    def get_default_environment(self, project_id: str) -> Optional[ProjectEnvironment]:
+        ...
+
+    def save_environment(self, environment: ProjectEnvironment) -> ProjectEnvironment:
+        ...
+
+    def delete_environment(self, project_id: str, name: str) -> bool:
         ...
 
 
@@ -173,6 +192,7 @@ class PostgresProjectRepository:
                 projects.insert().values(
                     id=project.id,
                     name=project.name,
+                    slug=project.slug,
                     description=project.description,
                     created_at=project.created_at,
                     updated_at=project.updated_at,
@@ -194,7 +214,104 @@ class PostgresProjectRepository:
         return Project(
             id=row["id"],
             name=row["name"],
+            slug=row["slug"],
             description=row["description"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+
+class PostgresProjectEnvironmentRepository:
+    def __init__(self, session_factory) -> None:
+        self.session_factory = session_factory
+
+    def list_environments(self, project_id: str) -> List[ProjectEnvironment]:
+        stmt = (
+            select(project_environments)
+            .where(project_environments.c.project_id == project_id)
+            .order_by(project_environments.c.is_default.desc(), project_environments.c.name)
+        )
+        with self.session_factory() as session:
+            rows = session.execute(stmt).mappings().all()
+            return [self._environment(row) for row in rows]
+
+    def get_environment(self, project_id: str, name: str) -> Optional[ProjectEnvironment]:
+        with self.session_factory() as session:
+            row = session.execute(
+                select(project_environments)
+                .where(project_environments.c.project_id == project_id)
+                .where(project_environments.c.name == name)
+            ).mappings().first()
+            return self._environment(row) if row else None
+
+    def get_default_environment(self, project_id: str) -> Optional[ProjectEnvironment]:
+        with self.session_factory() as session:
+            row = session.execute(
+                select(project_environments)
+                .where(project_environments.c.project_id == project_id)
+                .where(project_environments.c.is_default.is_(True))
+            ).mappings().first()
+            return self._environment(row) if row else None
+
+    def save_environment(self, environment: ProjectEnvironment) -> ProjectEnvironment:
+        environment.updated_at = utcnow()
+        with self.session_factory.begin() as session:
+            existing_created_at = session.execute(
+                select(project_environments.c.created_at).where(
+                    project_environments.c.id == environment.id
+                )
+            ).scalar_one_or_none()
+            if environment.is_default:
+                session.execute(
+                    project_environments.update()
+                    .where(project_environments.c.project_id == environment.project_id)
+                    .values(is_default=False)
+                )
+            values = {
+                "project_id": environment.project_id,
+                "name": environment.name,
+                "is_default": environment.is_default,
+                "updated_at": environment.updated_at,
+            }
+            if existing_created_at is None:
+                session.execute(
+                    project_environments.insert().values(
+                        id=environment.id,
+                        created_at=environment.created_at,
+                        **values,
+                    )
+                )
+            else:
+                environment.created_at = existing_created_at
+                session.execute(
+                    project_environments.update()
+                    .where(project_environments.c.id == environment.id)
+                    .values(**values)
+                )
+        return environment
+
+    def delete_environment(self, project_id: str, name: str) -> bool:
+        with self.session_factory.begin() as session:
+            exists = session.execute(
+                select(project_environments.c.id)
+                .where(project_environments.c.project_id == project_id)
+                .where(project_environments.c.name == name)
+            ).first()
+            if not exists:
+                return False
+            session.execute(
+                delete(project_environments)
+                .where(project_environments.c.project_id == project_id)
+                .where(project_environments.c.name == name)
+            )
+            return True
+
+    def _environment(self, row) -> ProjectEnvironment:
+        return ProjectEnvironment(
+            id=row["id"],
+            project_id=row["project_id"],
+            name=row["name"],
+            is_default=bool(row["is_default"]),
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )

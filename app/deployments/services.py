@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+import re
 from typing import TYPE_CHECKING, Callable, Dict, List, Mapping, Optional
 
 import yaml
@@ -12,6 +13,7 @@ from .domain import (
     ImageBuild,
     ImageBuildPage,
     Project,
+    ProjectEnvironment,
     ProjectNetwork,
     utcnow,
 )
@@ -20,11 +22,40 @@ from .repositories import (
     ImageBuildRepository,
     ProjectNetworkRepository,
     ProjectRepository,
+    ProjectEnvironmentRepository,
     ServiceRepository,
 )
 
 if TYPE_CHECKING:
     from ..image_registries.services import ImageRegistryService
+
+
+def slugify_name(value: str) -> str:
+    cleaned = re.sub(r"[^a-z0-9-]+", "-", str(value or "").strip().lower())
+    cleaned = re.sub(r"-+", "-", cleaned).strip("-")
+    if not cleaned:
+        raise ValueError("name must contain letters or numbers")
+    return cleaned
+
+
+def make_container_name(project_slug: str, environment_name: str, container_base_name: str) -> str:
+    return "_".join(
+        [
+            slugify_name(project_slug).replace("-", "_"),
+            slugify_name(environment_name).replace("-", "_"),
+            slugify_name(container_base_name).replace("-", "_"),
+        ]
+    )
+
+
+def make_network_docker_name(project_slug: str, environment_name: str, network_name: str) -> str:
+    return "_".join(
+        [
+            slugify_name(project_slug).replace("-", "_"),
+            slugify_name(environment_name).replace("-", "_"),
+            slugify_name(network_name).replace("-", "_"),
+        ]
+    )
 
 
 def parse_compose_service_config(
@@ -135,8 +166,13 @@ def _parse_compose_volumes(value: object) -> List[str]:
 
 
 class ProjectService:
-    def __init__(self, repository: ProjectRepository) -> None:
+    def __init__(
+        self,
+        repository: ProjectRepository,
+        environment_repository: ProjectEnvironmentRepository,
+    ) -> None:
         self.repository = repository
+        self.environment_repository = environment_repository
 
     def list_projects(self) -> List[Project]:
         return self.repository.list_projects()
@@ -148,8 +184,22 @@ class ProjectService:
         clean_name = name.strip()
         if not clean_name:
             raise ValueError("project name is required")
-        project = Project(id=str(uuid.uuid4()), name=clean_name, description=description.strip())
-        return self.repository.save_project(project)
+        project = Project(
+            id=str(uuid.uuid4()),
+            name=clean_name,
+            slug=slugify_name(clean_name),
+            description=description.strip(),
+        )
+        saved = self.repository.save_project(project)
+        self.environment_repository.save_environment(
+            ProjectEnvironment(
+                id=str(uuid.uuid4()),
+                project_id=saved.id,
+                name="dev",
+                is_default=True,
+            )
+        )
+        return saved
 
     def update_project(
         self,
@@ -171,6 +221,61 @@ class ProjectService:
 
     def delete_project(self, project_id: str) -> bool:
         return self.repository.delete_project(project_id)
+
+
+class ProjectEnvironmentService:
+    def __init__(
+        self,
+        repository: ProjectEnvironmentRepository,
+        project_repository: ProjectRepository,
+    ) -> None:
+        self.repository = repository
+        self.project_repository = project_repository
+
+    def list_environments(self, project_id: str) -> List[ProjectEnvironment]:
+        self._require_project(project_id)
+        return self.repository.list_environments(project_id)
+
+    def get_default_environment(self, project_id: str) -> ProjectEnvironment:
+        self._require_project(project_id)
+        environment = self.repository.get_default_environment(project_id)
+        if environment is None:
+            raise ValueError("project default environment is required")
+        return environment
+
+    def create_environment(self, project_id: str, name: str) -> ProjectEnvironment:
+        self._require_project(project_id)
+        clean_name = slugify_name(name)
+        if self.repository.get_environment(project_id, clean_name) is not None:
+            raise ValueError("project environment already exists")
+        return self.repository.save_environment(
+            ProjectEnvironment(
+                id=str(uuid.uuid4()),
+                project_id=project_id,
+                name=clean_name,
+                is_default=False,
+            )
+        )
+
+    def set_default_environment(self, project_id: str, name: str) -> ProjectEnvironment:
+        self._require_project(project_id)
+        environment = self.repository.get_environment(project_id, slugify_name(name))
+        if environment is None:
+            raise KeyError("project environment not found")
+        environment.is_default = True
+        return self.repository.save_environment(environment)
+
+    def delete_environment(self, project_id: str, name: str) -> bool:
+        environment = self.repository.get_environment(project_id, slugify_name(name))
+        if environment is None:
+            return False
+        if environment.is_default:
+            raise ValueError("default environment cannot be deleted")
+        return self.repository.delete_environment(project_id, environment.name)
+
+    def _require_project(self, project_id: str) -> None:
+        if self.project_repository.get_project(project_id) is None:
+            raise KeyError("project not found")
 
 
 class ProjectNetworkService:

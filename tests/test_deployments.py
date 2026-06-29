@@ -117,6 +117,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         from app.deployments.repositories import (
             PostgresDeploymentRepository,
             PostgresImageBuildRepository,
+            PostgresProjectEnvironmentRepository,
             PostgresProjectNetworkRepository,
             PostgresProjectRepository,
             PostgresServiceRepository,
@@ -125,6 +126,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         from app.deployments.services import (
             DeploymentService,
             ImageBuildService,
+            ProjectEnvironmentService,
             ProjectNetworkService,
             ProjectService,
             ServiceService,
@@ -136,6 +138,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         metadata.create_all(self.engine)
         self.session_factory = sessionmaker(bind=self.engine, future=True)
         self.project_repo = PostgresProjectRepository(self.session_factory)
+        self.environment_repo = PostgresProjectEnvironmentRepository(self.session_factory)
         self.network_repo = PostgresProjectNetworkRepository(self.session_factory)
         self.service_repo = PostgresServiceRepository(self.session_factory)
         self.deployment_repo = PostgresDeploymentRepository(self.session_factory)
@@ -158,7 +161,11 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             self.image_namespace.id,
             "api",
         )
-        self.project_service = ProjectService(self.project_repo)
+        self.environment_service = ProjectEnvironmentService(
+            self.environment_repo,
+            self.project_repo,
+        )
+        self.project_service = ProjectService(self.project_repo, self.environment_repo)
         self.network_service = ProjectNetworkService(self.network_repo, self.project_repo)
         self.service_service = ServiceService(
             self.service_repo,
@@ -250,6 +257,22 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             build_context_dir="services/api",
         )
         return project, service
+
+    def test_project_creation_creates_default_dev_environment_and_slug(self) -> None:
+        project = self.project_service.create_project("Billing API", "core billing")
+
+        environments = self.environment_service.list_environments(project.id)
+
+        self.assertEqual(project.slug, "billing-api")
+        self.assertEqual([item.name for item in environments], ["dev"])
+        self.assertTrue(environments[0].is_default)
+
+    def test_project_environment_name_is_project_unique(self) -> None:
+        project = self.project_service.create_project("Billing")
+        self.environment_service.create_environment(project.id, "prod")
+
+        with self.assertRaisesRegex(ValueError, "project environment already exists"):
+            self.environment_service.create_environment(project.id, "prod")
 
     def test_project_crud_updates_and_deletes_project(self) -> None:
         project = self.project_service.create_project("Billing", "core billing")

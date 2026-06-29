@@ -16,7 +16,18 @@ SUPPORTED_BUILD_PLATFORMS = ("linux/amd64", "linux/arm64")
 class Project:
     id: str
     name: str
+    slug: str = ""
     description: str = ""
+    created_at: datetime = field(default_factory=utcnow)
+    updated_at: datetime = field(default_factory=utcnow)
+
+
+@dataclass
+class ProjectEnvironment:
+    id: str
+    project_id: str
+    name: str
+    is_default: bool = False
     created_at: datetime = field(default_factory=utcnow)
     updated_at: datetime = field(default_factory=utcnow)
 

@@ -9,6 +9,7 @@ from ..services.runtime_operations import runtime_operation_service
 from .repositories import (
     PostgresDeploymentRepository,
     PostgresImageBuildRepository,
+    PostgresProjectEnvironmentRepository,
     PostgresProjectNetworkRepository,
     PostgresProjectRepository,
     PostgresServiceRepository,
@@ -17,6 +18,7 @@ from .runner import AgentCommandExecutor, DockerDeploymentRunner, DockerImageBui
 from .services import (
     DeploymentService,
     ImageBuildService,
+    ProjectEnvironmentService,
     ProjectNetworkService,
     ProjectService,
     ServiceService,
@@ -45,13 +47,18 @@ def _agent_online(agent_id: str) -> bool:
 
 
 project_repository = PostgresProjectRepository(SessionLocal)
+project_environment_repository = PostgresProjectEnvironmentRepository(SessionLocal)
 project_network_repository = PostgresProjectNetworkRepository(SessionLocal)
 service_repository = PostgresServiceRepository(SessionLocal)
 deployment_repository = PostgresDeploymentRepository(SessionLocal)
 image_build_repository = PostgresImageBuildRepository(SessionLocal)
 image_registry_repository = PostgresImageRegistryRepository(SessionLocal)
 
-project_service = ProjectService(project_repository)
+project_service = ProjectService(project_repository, project_environment_repository)
+project_environment_service = ProjectEnvironmentService(
+    project_environment_repository,
+    project_repository,
+)
 project_network_service = ProjectNetworkService(
     project_network_repository,
     project_repository,
