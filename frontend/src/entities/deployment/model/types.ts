@@ -21,6 +21,7 @@ export interface Deployment {
   id: string
   project_id: string
   service_id: string
+  environment_name: string
   target_agent_id: string
   container_name: string
   image_tag: string

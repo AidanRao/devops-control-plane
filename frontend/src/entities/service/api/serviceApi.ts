@@ -6,8 +6,14 @@ import type {
   ContainerStatus,
   DockerService,
   ParsedComposeServiceConfig,
+  ServiceEnvironment,
+  ServiceEnvironmentPayload,
   ServicePayload,
 } from '../model/types'
+
+function envOptions(environmentName?: string) {
+  return environmentName ? { params: { env: environmentName } } : undefined
+}
 
 export async function fetchServices(projectId: string): Promise<DockerService[]> {
   const { data } = await http.get<ItemsResponse<DockerService>>(
@@ -60,9 +66,11 @@ export async function fetchService(projectId: string, serviceId: string): Promis
 export async function fetchContainerStatus(
   projectId: string,
   serviceId: string,
+  environmentName?: string,
 ): Promise<ContainerStatus> {
   const { data } = await http.get<ContainerStatus>(
     `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/container`,
+    envOptions(environmentName),
   )
   return data
 }
@@ -70,9 +78,11 @@ export async function fetchContainerStatus(
 export async function fetchContainerResourceHistory(
   projectId: string,
   serviceId: string,
+  environmentName?: string,
 ): Promise<ContainerResourceHistory> {
   const { data } = await http.get<ContainerResourceHistory>(
     `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/container/resources/history`,
+    envOptions(environmentName),
   )
   return data
 }
@@ -80,9 +90,11 @@ export async function fetchContainerResourceHistory(
 export async function fetchContainerLogs(
   projectId: string,
   serviceId: string,
+  environmentName?: string,
 ): Promise<ContainerLogs> {
   const { data } = await http.get<ContainerLogs>(
     `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/container/logs`,
+    envOptions(environmentName),
   )
   return data
 }
@@ -90,9 +102,12 @@ export async function fetchContainerLogs(
 export async function stopServiceContainer(
   projectId: string,
   serviceId: string,
+  environmentName?: string,
 ): Promise<ContainerActionResponse> {
   const { data } = await http.post<ContainerActionResponse>(
     `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/container/stop`,
+    undefined,
+    envOptions(environmentName),
   )
   return data
 }
@@ -100,9 +115,12 @@ export async function stopServiceContainer(
 export async function startServiceContainer(
   projectId: string,
   serviceId: string,
+  environmentName?: string,
 ): Promise<ContainerActionResponse> {
   const { data } = await http.post<ContainerActionResponse>(
     `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/container/start`,
+    undefined,
+    envOptions(environmentName),
   )
   return data
 }
@@ -110,9 +128,12 @@ export async function startServiceContainer(
 export async function restartServiceContainer(
   projectId: string,
   serviceId: string,
+  environmentName?: string,
 ): Promise<ContainerActionResponse> {
   const { data } = await http.post<ContainerActionResponse>(
     `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/container/restart`,
+    undefined,
+    envOptions(environmentName),
   )
   return data
 }
@@ -120,9 +141,46 @@ export async function restartServiceContainer(
 export async function deleteServiceContainer(
   projectId: string,
   serviceId: string,
+  environmentName?: string,
 ): Promise<ContainerActionResponse> {
   const { data } = await http.post<ContainerActionResponse>(
     `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/container/delete`,
+    undefined,
+    envOptions(environmentName),
   )
   return data
+}
+
+export async function enableServiceEnvironment(
+  projectId: string,
+  serviceId: string,
+  environmentName: string,
+): Promise<ServiceEnvironment> {
+  const { data } = await http.post<ServiceEnvironment>(
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/environments/${encodeURIComponent(environmentName)}/enable`,
+  )
+  return data
+}
+
+export async function updateServiceEnvironment(
+  projectId: string,
+  serviceId: string,
+  environmentName: string,
+  payload: ServiceEnvironmentPayload,
+): Promise<ServiceEnvironment> {
+  const { data } = await http.put<ServiceEnvironment>(
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/environments/${encodeURIComponent(environmentName)}`,
+    payload,
+  )
+  return data
+}
+
+export async function deleteServiceEnvironment(
+  projectId: string,
+  serviceId: string,
+  environmentName: string,
+): Promise<void> {
+  await http.delete(
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/environments/${encodeURIComponent(environmentName)}`,
+  )
 }

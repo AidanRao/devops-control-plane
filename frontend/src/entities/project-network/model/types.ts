@@ -1,6 +1,7 @@
 export interface ProjectNetwork {
   id: string
   project_id: string
+  environment_name: string
   name: string
   docker_name: string
   driver: 'bridge'
@@ -10,5 +11,5 @@ export interface ProjectNetwork {
 
 export interface ProjectNetworkPayload {
   name: string
-  docker_name: string
+  docker_name?: string
 }

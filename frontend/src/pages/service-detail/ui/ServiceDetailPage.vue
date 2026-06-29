@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTabs } from 'element-plus'
+import { ElButton, ElDialog, ElInput, ElMessage, ElOption, ElSelect, ElTabPane, ElTabs } from 'element-plus'
 import {
   fetchContainerLogs,
   fetchContainerResourceHistory,
@@ -84,6 +84,7 @@ const stopping = ref(false)
 const restarting = ref(false)
 const deleteDialogVisible = ref(false)
 const imageTag = ref('')
+const deployEnvironmentName = ref('')
 const buildBranch = ref('main')
 const buildTag = ref('')
 const deployDialogVisible = ref(false)
@@ -152,6 +153,8 @@ const resolvedPreview = computed(() => {
   return `${service.value.image_repository}:${imageTag.value.trim()}`
 })
 
+const enabledServiceEnvironments = computed(() => service.value?.environments.filter((item) => item.enabled) ?? [])
+
 const runtimeStatusLabel = computed(() => {
   if (containerStatus.value) return containerStatus.value.exists ? containerStatus.value.status : 'Not Found'
   if (containerLoading.value) return 'Loading'
@@ -181,6 +184,7 @@ async function load() {
     ])
     project.value = projectData
     service.value = serviceData
+    deployEnvironmentName.value = serviceData.default_environment_name || serviceData.environments[0]?.environment_name || 'dev'
     buildBranch.value = serviceData.default_git_branch || 'main'
     deployments.value = deploymentData
     imageBuilds.value = imageBuildData.items
@@ -296,6 +300,11 @@ async function restartContainer() {
 }
 
 async function submitDeployment() {
+  const environmentName = deployEnvironmentName.value.trim()
+  if (!environmentName) {
+    ElMessage.warning('请选择发布环境')
+    return
+  }
   const tag = imageTag.value.trim()
   if (!tag) {
     ElMessage.warning('镜像 tag 不能为空')
@@ -307,7 +316,7 @@ async function submitDeployment() {
   }
   deploying.value = true
   try {
-    const deployment = await createDeployment(props.projectId, props.serviceId, tag)
+    const deployment = await createDeployment(props.projectId, props.serviceId, environmentName, tag)
     imageTag.value = ''
     deployDialogVisible.value = false
     await load()
@@ -519,6 +528,19 @@ watch(() => [props.projectId, props.serviceId], () => {
       :close-on-click-modal="false"
     >
       <div class="deploy-dialog-content">
+        <ElSelect
+          v-model="deployEnvironmentName"
+          placeholder="选择发布环境"
+          :disabled="deploying"
+          style="width: 100%"
+        >
+          <ElOption
+            v-for="environment in enabledServiceEnvironments"
+            :key="environment.environment_name"
+            :label="environment.environment_name"
+            :value="environment.environment_name"
+          />
+        </ElSelect>
         <ElInput
           v-model="imageTag"
           placeholder="输入镜像 tag"

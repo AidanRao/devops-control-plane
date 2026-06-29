@@ -11,12 +11,12 @@ export async function fetchProjectNetworks(projectId: string): Promise<ProjectNe
 export async function createProjectNetwork(
   projectId: string,
   payload: ProjectNetworkPayload,
-): Promise<ProjectNetwork> {
-  const { data } = await http.post<ProjectNetwork>(
+): Promise<ProjectNetwork[]> {
+  const { data } = await http.post<ItemsResponse<ProjectNetwork>>(
     `/api/projects/${encodeURIComponent(projectId)}/networks`,
     payload,
   )
-  return data
+  return data?.items ?? []
 }
 
 export async function updateProjectNetwork(

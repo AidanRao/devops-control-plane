@@ -1,4 +1,5 @@
 import type { ProjectNetwork } from '@/entities/project-network'
+import type { ProjectEnvironment } from '@/entities/project'
 
 export type BuildPlatform = 'linux/amd64' | 'linux/arm64'
 
@@ -24,6 +25,9 @@ export interface DockerService {
   volumes: string[]
   network_ids: string[]
   networks: ProjectNetwork[]
+  default_environment_name: string
+  project_environments: ProjectEnvironment[]
+  environments: ServiceEnvironment[]
   memory_limit_mb: number
   cpu_limit: number
   restart_policy: string
@@ -32,6 +36,30 @@ export interface DockerService {
   health_check_timeout_seconds: number
   health_check_interval_seconds: number
   health_check_retries: number
+  created_at: string
+  updated_at: string
+}
+
+export interface ServiceEnvironmentPayload {
+  agent_id: string
+  container_base_name: string
+  ports: string[]
+  env: Record<string, string>
+  volumes: string[]
+  network_ids: string[]
+  memory_limit_mb: number
+  cpu_limit: number
+  restart_policy: string
+}
+
+export interface ServiceEnvironment extends ServiceEnvironmentPayload {
+  id: string
+  project_id: string
+  service_id: string
+  environment_name: string
+  container_name: string
+  enabled: boolean
+  networks: ProjectNetwork[]
   created_at: string
   updated_at: string
 }
