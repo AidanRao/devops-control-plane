@@ -118,15 +118,17 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
 
     def test_project_network_repository_persists_networks(self) -> None:
         from app.deployments.repositories import (
+            PostgresProjectEnvironmentRepository,
             PostgresProjectNetworkRepository,
             PostgresProjectRepository,
         )
         from app.deployments.services import ProjectNetworkService, ProjectService
 
         project_repo = PostgresProjectRepository(self.session_factory)
+        environment_repo = PostgresProjectEnvironmentRepository(self.session_factory)
         network_repo = PostgresProjectNetworkRepository(self.session_factory)
-        project = ProjectService(project_repo).create_project("Joinup")
-        network_service = ProjectNetworkService(network_repo, project_repo)
+        project = ProjectService(project_repo, environment_repo).create_project("Joinup")
+        network_service = ProjectNetworkService(network_repo, project_repo, environment_repo)
 
         network = network_service.create_network(
             project.id,
@@ -154,6 +156,8 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
             PostgresDeploymentRepository,
             PostgresProjectNetworkRepository,
             PostgresProjectRepository,
+            PostgresProjectEnvironmentRepository,
+            PostgresServiceEnvironmentRepository,
             PostgresServiceRepository,
         )
         from app.deployments.runner import DockerDeploymentRunner
@@ -162,8 +166,10 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         from app.image_registries.repositories import PostgresImageRegistryRepository
 
         project_repo = PostgresProjectRepository(self.session_factory)
+        environment_repo = PostgresProjectEnvironmentRepository(self.session_factory)
         network_repo = PostgresProjectNetworkRepository(self.session_factory)
         service_repo = PostgresServiceRepository(self.session_factory)
+        service_environment_repo = PostgresServiceEnvironmentRepository(self.session_factory)
         deployment_repo = PostgresDeploymentRepository(self.session_factory)
         image_registry_service = ImageRegistryService(
             PostgresImageRegistryRepository(self.session_factory),
@@ -176,10 +182,12 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         )
         namespace = image_registry_service.create_namespace(registry.id, "billing")
         image_repository = image_registry_service.create_repository(namespace.id, "api")
-        project_service = ProjectService(project_repo)
+        project_service = ProjectService(project_repo, environment_repo)
         service_service = ServiceService(
             service_repo,
             project_repo,
+            environment_repo,
+            service_environment_repo,
             agent_exists=lambda agent_id: agent_id == "agent-1",
             image_registry_service=image_registry_service,
             network_repository=network_repo,
@@ -197,6 +205,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         deployment_service = DeploymentService(
             deployment_repo,
             service_repo,
+            service_environment_repo,
             project_repo,
             runner,
             agent_online=lambda agent_id: agent_id == "agent-1",
@@ -291,6 +300,8 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
             PostgresImageBuildRepository,
             PostgresProjectNetworkRepository,
             PostgresProjectRepository,
+            PostgresProjectEnvironmentRepository,
+            PostgresServiceEnvironmentRepository,
             PostgresServiceRepository,
         )
         from app.deployments.runner import DockerImageBuildRunner
@@ -299,8 +310,10 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         from app.image_registries.repositories import PostgresImageRegistryRepository
 
         project_repo = PostgresProjectRepository(self.session_factory)
+        environment_repo = PostgresProjectEnvironmentRepository(self.session_factory)
         network_repo = PostgresProjectNetworkRepository(self.session_factory)
         service_repo = PostgresServiceRepository(self.session_factory)
+        service_environment_repo = PostgresServiceEnvironmentRepository(self.session_factory)
         build_repo = PostgresImageBuildRepository(self.session_factory)
         image_registry_service = ImageRegistryService(
             PostgresImageRegistryRepository(self.session_factory),
@@ -313,10 +326,12 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         )
         namespace = image_registry_service.create_namespace(registry.id, "billing")
         image_repository = image_registry_service.create_repository(namespace.id, "api")
-        project_service = ProjectService(project_repo)
+        project_service = ProjectService(project_repo, environment_repo)
         service_service = ServiceService(
             service_repo,
             project_repo,
+            environment_repo,
+            service_environment_repo,
             agent_exists=lambda agent_id: agent_id == "agent-1",
             image_registry_service=image_registry_service,
             network_repository=network_repo,
@@ -373,6 +388,8 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
             PostgresImageBuildRepository,
             PostgresProjectNetworkRepository,
             PostgresProjectRepository,
+            PostgresProjectEnvironmentRepository,
+            PostgresServiceEnvironmentRepository,
             PostgresServiceRepository,
         )
         from app.deployments.services import ProjectService, ServiceService
@@ -388,8 +405,10 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         metadata.create_all(engine)
         session_factory = sessionmaker(bind=engine, future=True)
         project_repo = PostgresProjectRepository(session_factory)
+        environment_repo = PostgresProjectEnvironmentRepository(session_factory)
         network_repo = PostgresProjectNetworkRepository(session_factory)
         service_repo = PostgresServiceRepository(session_factory)
+        service_environment_repo = PostgresServiceEnvironmentRepository(session_factory)
         deployment_repo = PostgresDeploymentRepository(session_factory)
         build_repo = PostgresImageBuildRepository(session_factory)
         image_registry_service = ImageRegistryService(
@@ -403,10 +422,12 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         )
         namespace = image_registry_service.create_namespace(registry.id, "billing")
         image_repository = image_registry_service.create_repository(namespace.id, "api")
-        project_service = ProjectService(project_repo)
+        project_service = ProjectService(project_repo, environment_repo)
         service_service = ServiceService(
             service_repo,
             project_repo,
+            environment_repo,
+            service_environment_repo,
             agent_exists=lambda agent_id: agent_id == "agent-1",
             image_registry_service=image_registry_service,
             network_repository=network_repo,
@@ -422,6 +443,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         deployment = deployment_repo.create_deployment(
             project_id=project.id,
             service_id=service.id,
+            environment_name="dev",
             target_agent_id="agent-1",
             container_name=service.container_name,
             image_tag="20260624",
@@ -467,6 +489,7 @@ class DeploymentStepRuntimeFieldsTests(unittest.TestCase):
         deployment = self.repository.create_deployment(
             project_id="project-1",
             service_id="service-1",
+            environment_name="dev",
             target_agent_id="agent-1",
             container_name="billing-api",
             image_tag="20260628",
