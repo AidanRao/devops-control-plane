@@ -28,13 +28,11 @@ import { fetchProject, type Project } from '@/entities/project'
 import { fetchProjectNetworks, type ProjectNetwork } from '@/entities/project-network'
 import { fetchAgents, type AgentInfo } from '@/entities/agent'
 import ServiceHeader from '@/widgets/service-detail/ui/ServiceHeader.vue'
-import ServiceDetailSidebar from '@/widgets/service-detail/ui/ServiceDetailSidebar.vue'
 import BuildsTab from '@/widgets/service-detail/ui/tabs/BuildsTab.vue'
 import ConfigTab from '@/widgets/service-detail/ui/tabs/ConfigTab.vue'
 import DeployTab from '@/widgets/service-detail/ui/tabs/DeployTab.vue'
-import LogsTab from '@/widgets/service-detail/ui/tabs/LogsTab.vue'
-import MonitorTab from '@/widgets/service-detail/ui/tabs/MonitorTab.vue'
 import OverviewTab from '@/widgets/service-detail/ui/tabs/OverviewTab.vue'
+import RuntimeTab from '@/widgets/service-detail/ui/tabs/RuntimeTab.vue'
 import '@/widgets/service-detail/styles/serviceDetail.css'
 import {
   applyServiceConfigForm,
@@ -75,6 +73,7 @@ const buildingImage = ref(false)
 const branchesLoading = ref(false)
 const savingService = ref(false)
 const containerStatus = ref<ContainerStatus | null>(null)
+const environmentStatuses = ref<Record<string, ContainerStatus | null>>({})
 const containerResourceHistory = ref<ContainerResourceHistory | null>(null)
 const containerLogs = ref<ContainerLogs | null>(null)
 const containerLoading = ref(false)
@@ -90,11 +89,10 @@ const imageTag = ref('')
 const deployEnvironmentName = ref('')
 const buildBranch = ref('main')
 const buildTag = ref('')
-const deployDialogVisible = ref(false)
 const editingSection = ref('') // 当前正在编辑的区块名称，空字符串表示未编辑
 
 const configForm = reactive(createServiceConfigForm())
-const environmentScopedSections = new Set(['network', 'runtime', 'data'])
+const environmentScopedSections = new Set(['environment-basic', 'network', 'runtime', 'ports', 'env', 'volumes'])
 
 const enabledServiceEnvironments = computed(() => service.value?.environments.filter((item) => item.enabled) ?? [])
 
@@ -221,11 +219,6 @@ async function submitConfigUpdate() {
   }
 }
 
-const resolvedPreview = computed(() => {
-  if (!service.value || !imageTag.value.trim()) return ''
-  return `${service.value.image_repository}:${imageTag.value.trim()}`
-})
-
 const runtimeStatusLabel = computed(() => {
   if (containerStatus.value) return containerStatus.value.exists ? containerStatus.value.status : 'Not Found'
   if (containerLoading.value) return 'Loading'
@@ -256,7 +249,7 @@ async function load() {
     service.value = serviceData
     deployEnvironmentName.value = selectedEnvironmentName.value
     buildBranch.value = serviceData.default_git_branch || 'main'
-    deployments.value = await fetchDeployments(props.projectId, props.serviceId, selectedEnvironmentName.value)
+    deployments.value = await fetchDeployments(props.projectId, props.serviceId)
     imageBuilds.value = imageBuildData.items
     imageBuildPage.value = imageBuildData.page
     imageBuildTotal.value = imageBuildData.total
@@ -273,6 +266,7 @@ async function load() {
 
     await Promise.all([
       branchesTask,
+      refreshAllEnvironmentStatuses(),
       refreshRuntime(false),
     ])
   } finally {
@@ -290,8 +284,22 @@ async function loadImageBuilds(page = imageBuildPage.value) {
 async function refreshEnvironmentData(showMessage = false) {
   if (!service.value) return
   deployEnvironmentName.value = selectedEnvironmentName.value
-  deployments.value = await fetchDeployments(props.projectId, props.serviceId, selectedEnvironmentName.value)
   await refreshRuntime(showMessage)
+}
+
+async function refreshAllEnvironmentStatuses() {
+  if (!service.value) return
+  const entries = await Promise.all(
+    enabledServiceEnvironments.value.map(async (environment) => {
+      try {
+        const status = await fetchContainerStatus(props.projectId, props.serviceId, environment.environment_name)
+        return [environment.environment_name, status] as const
+      } catch {
+        return [environment.environment_name, null] as const
+      }
+    }),
+  )
+  environmentStatuses.value = Object.fromEntries(entries)
 }
 
 async function refreshContainerStatus(showMessage = true) {
@@ -400,7 +408,6 @@ async function submitDeployment() {
     const deployment = await createDeployment(props.projectId, props.serviceId, environmentName, tag)
     selectedEnvironmentName.value = environmentName
     imageTag.value = ''
-    deployDialogVisible.value = false
     await load()
     await router.push({ name: 'deployment-detail', params: { deploymentId: deployment.id } })
   } catch (e: any) {
@@ -508,7 +515,7 @@ watch(() => route.query.env, () => {
       :can-restart="canRestart"
       :can-stop="canStop"
       @back="goBack"
-      @deploy="deployDialogVisible = true"
+      @deploy="() => { activeTab = 'deploy' }"
       @restart="restartContainer"
       @stop="stopContainer"
       @edit-config="() => { activeTab = 'config' }"
@@ -516,102 +523,82 @@ watch(() => route.query.env, () => {
 
     <div class="page-content">
       <div class="tabs-wrapper">
-        <div v-if="service" class="environment-toolbar">
-          <span>环境</span>
-          <ElSelect v-model="selectedEnvironmentName" size="small" style="width: 140px">
-            <ElOption
-              v-for="environment in enabledServiceEnvironments"
-              :key="environment.environment_name"
-              :label="environment.environment_name"
-              :value="environment.environment_name"
-            />
-          </ElSelect>
-        </div>
         <ElTabs v-model="activeTab" class="content-tabs">
           <ElTabPane label="概览" name="overview">
-            <div class="overview-tab-layout">
-              <div class="overview-main">
-                <OverviewTab
-                  :service="service"
-                  :deployments="deployments"
-                  :container-logs="containerLogs"
-                  :logs-loading="logsLoading"
-                  :runtime-status-label="runtimeStatusLabel"
-                  :runtime-status-desc="runtimeStatusDesc"
-                  @view-logs="handleViewLogs"
-                  @configure-access="handleConfigureAccess"
-                  @refresh-logs="refreshContainerLogs"
-                />
-              </div>
-              <ServiceDetailSidebar
-                :service="service"
-                :image-builds="imageBuilds"
-                @edit-config="() => { activeTab = 'config' }"
-                @view-all-builds="handleViewAllBuilds"
-                @access-service="handleAccessService"
-                @delete-service="handleDeleteService"
-              />
-            </div>
+            <OverviewTab
+              :service="service"
+              :deployments="deployments"
+              :image-builds="imageBuilds"
+              :environment-statuses="environmentStatuses"
+            />
           </ElTabPane>
           <ElTabPane label="发布" name="deploy">
             <DeployTab
               :service="service"
+              :deployments="deployments"
+              :environments="enabledServiceEnvironments"
+              v-model:environment-name="deployEnvironmentName"
               v-model:image-tag="imageTag"
               :deploying="deploying"
               @deploy="submitDeployment"
             />
           </ElTabPane>
           <ElTabPane label="构建" name="builds">
-            <div v-if="service?.build_enabled" class="deploy-section">
-              <h3 class="section-title">构建镜像</h3>
-              <div class="build-form">
-                <ElSelect
-                  v-model="buildBranch"
-                  placeholder="选择分支"
-                  :loading="branchesLoading"
-                  :disabled="buildingImage"
-                >
-                  <ElOption v-for="branch in imageBuildBranches" :key="branch" :label="branch" :value="branch" />
-                </ElSelect>
-                <ElInput
-                  v-model="buildTag"
-                  placeholder="镜像 tag"
-                  :disabled="buildingImage"
-                  @keyup.enter="submitImageBuild"
-                />
-                <ElButton :loading="branchesLoading" :disabled="buildingImage" @click="() => loadImageBuildBranches()">刷新分支</ElButton>
-                <ElButton type="primary" :loading="buildingImage" @click="submitImageBuild">构建并推送</ElButton>
-              </div>
-              <div class="deploy-preview">
-                {{ service && buildTag.trim() ? `${service.image_repository}:${buildTag.trim()}` : service?.image_repository || '-' }}
-              </div>
-            </div>
             <BuildsTab
+              :service="service"
               :image-builds="imageBuilds"
               :page="imageBuildPage"
               :page-size="IMAGE_BUILD_PAGE_SIZE"
               :total="imageBuildTotal"
+              v-model:build-branch="buildBranch"
+              v-model:build-tag="buildTag"
+              :image-build-branches="imageBuildBranches"
+              :building-image="buildingImage"
+              :branches-loading="branchesLoading"
+              @build="submitImageBuild"
+              @load-branches="loadImageBuildBranches"
               @page-change="loadImageBuilds"
+              @rollback="() => ElMessage.info('回滚功能开发中')"
             />
           </ElTabPane>
           <ElTabPane label="运行情况" name="runtime" class="service-detail-logs-pane">
-            <MonitorTab
+            <RuntimeTab
+              :environments="enabledServiceEnvironments"
+              v-model:environment-name="selectedEnvironmentName"
               :container-status="containerStatus"
               :container-error="containerError"
               :resource-history="containerResourceHistory"
               :history-loading="resourceHistoryLoading"
               :history-error="resourceHistoryError"
-              @refresh-history="refreshContainerResourceHistory"
-            />
-            <LogsTab
               :container-logs="containerLogs"
               :logs-loading="logsLoading"
-              @refresh="refreshContainerLogs"
+              :stopping="stopping"
+              :restarting="restarting"
+              :can-stop="canStop"
+              :can-restart="canRestart"
+              @refresh-runtime="refreshRuntime"
+              @refresh-history="refreshContainerResourceHistory"
+              @refresh-logs="refreshContainerLogs"
+              @stop="stopContainer"
+              @restart="restartContainer"
             />
           </ElTabPane>
           <ElTabPane label="配置" name="config">
+            <div v-if="service" class="environment-toolbar">
+              <span>配置环境</span>
+              <ElSelect v-model="selectedEnvironmentName" size="small" style="width: 140px">
+                <ElOption
+                  v-for="environment in enabledServiceEnvironments"
+                  :key="environment.environment_name"
+                  :label="environment.environment_name"
+                  :value="environment.environment_name"
+                />
+              </ElSelect>
+            </div>
             <ConfigTab
-              :service="runtimeServiceView"
+              :service="service"
+              :environment-service="runtimeServiceView"
+              :environment-name="selectedEnvironmentName"
               :agents="agents"
               :networks="environmentNetworks"
               :editing-section="editingSection"
@@ -631,41 +618,6 @@ watch(() => route.query.env, () => {
         </ElTabs>
       </div>
     </div>
-
-    <ElDialog
-      class="service-detail-deploy-dialog"
-      v-model="deployDialogVisible"
-      title="发布新版本"
-      width="480px"
-      :close-on-click-modal="false"
-    >
-      <div class="deploy-dialog-content">
-        <ElSelect
-          v-model="deployEnvironmentName"
-          placeholder="选择发布环境"
-          :disabled="deploying"
-          style="width: 100%"
-        >
-          <ElOption
-            v-for="environment in enabledServiceEnvironments"
-            :key="environment.environment_name"
-            :label="environment.environment_name"
-            :value="environment.environment_name"
-          />
-        </ElSelect>
-        <ElInput
-          v-model="imageTag"
-          placeholder="输入镜像 tag"
-          :disabled="deploying"
-          @keyup.enter="submitDeployment"
-        />
-        <div class="dialog-preview">{{ resolvedPreview || service?.image_repository || '-' }}</div>
-      </div>
-      <template #footer>
-        <ElButton @click="deployDialogVisible = false">取消</ElButton>
-        <ElButton type="primary" :loading="deploying" @click="submitDeployment">确认发布</ElButton>
-      </template>
-    </ElDialog>
 
     <ElDialog
       v-model="deleteDialogVisible"

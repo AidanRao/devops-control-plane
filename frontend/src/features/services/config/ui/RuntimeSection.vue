@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElInput, ElInputNumber, ElOption, ElSelect } from 'element-plus'
+import { ElButton, ElInputNumber, ElOption, ElSelect } from 'element-plus'
 import type { DockerService } from '@/entities/service'
 
 defineProps<{
@@ -48,18 +48,6 @@ const emit = defineEmits<{
         <span class="text-xs text-slate-500">重启策略</span>
         <span class="text-[13px] text-slate-800">{{ service.restart_policy }}</span>
       </div>
-      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">健康检查</span>
-        <span class="text-[13px] text-slate-800">{{ service.health_check_port ? `${service.health_check_path} :${service.health_check_port}` : '跳过' }}</span>
-      </div>
-      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">检查间隔</span>
-        <span class="text-[13px] text-slate-800">{{ service.health_check_interval_seconds }} 秒</span>
-      </div>
-      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">失败重试</span>
-        <span class="text-[13px] text-slate-800">{{ service.health_check_retries }} 次</span>
-      </div>
     </div>
     <div v-else class="grid grid-cols-1 gap-3 md:grid-cols-2">
       <ElInputNumber v-model="form.memoryLimitMb" :min="0" controls-position="right" placeholder="最大内存 MB" />
@@ -70,11 +58,6 @@ const emit = defineEmits<{
         <ElOption label="on-failure" value="on-failure" />
         <ElOption label="no" value="no" />
       </ElSelect>
-      <ElInput v-model.number="form.healthCheckPort" type="number" placeholder="健康检查端口，0 为跳过" />
-      <ElInput v-model="form.healthCheckPath" placeholder="健康检查路径，例如 /health" />
-      <ElInput v-model.number="form.healthCheckTimeoutSeconds" type="number" placeholder="超时秒数" />
-      <ElInput v-model.number="form.healthCheckIntervalSeconds" type="number" placeholder="间隔秒数" />
-      <ElInput v-model.number="form.healthCheckRetries" type="number" placeholder="重试次数" />
     </div>
   </div>
 </template>
