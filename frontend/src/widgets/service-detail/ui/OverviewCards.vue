@@ -52,7 +52,7 @@ function formatRepo(repo: string): string {
         <div class="card-label">镜像</div>
         <div class="card-value">{{ imageName }}</div>
         <div class="card-desc mono truncate">{{ formatRepo(imageRepository) }}</div>
-        <ElTag size="small" type="primary" class="image-tag">{{ imageTag }}</ElTag>
+        <ElTag v-if="imageTag" size="small" type="primary" class="image-tag">{{ imageTag }}</ElTag>
       </div>
     </div>
 

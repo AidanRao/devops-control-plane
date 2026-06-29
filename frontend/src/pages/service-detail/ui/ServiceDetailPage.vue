@@ -52,7 +52,7 @@ const router = useRouter()
 const route = useRoute()
 const IMAGE_BUILD_PAGE_SIZE = 10
 
-const validTabs = ['overview', 'deploy', 'logs', 'builds', 'monitor', 'config']
+const validTabs = ['overview', 'deploy', 'builds', 'runtime', 'config']
 const activeTab = computed({
   get: () => (validTabs.includes(route.query.tab as string) ? (route.query.tab as string) : 'overview'),
   set: (value: string) => {
@@ -461,7 +461,7 @@ function goBack() {
 }
 
 function handleViewLogs() {
-  activeTab.value = 'logs'
+  activeTab.value = 'runtime'
 }
 
 function handleConfigureAccess() {
@@ -557,25 +557,35 @@ watch(() => route.query.env, () => {
             <DeployTab
               :service="service"
               v-model:image-tag="imageTag"
-              v-model:build-branch="buildBranch"
-              v-model:build-tag="buildTag"
-              :image-build-branches="imageBuildBranches"
               :deploying="deploying"
-              :building-image="buildingImage"
-              :branches-loading="branchesLoading"
               @deploy="submitDeployment"
-              @build="submitImageBuild"
-              @load-branches="loadImageBuildBranches"
             />
           </ElTabPane>
-          <ElTabPane label="日志" name="logs" class="service-detail-logs-pane">
-            <LogsTab
-              :container-logs="containerLogs"
-              :logs-loading="logsLoading"
-              @refresh="refreshContainerLogs"
-            />
-          </ElTabPane>
-          <ElTabPane label="构建历史" name="builds">
+          <ElTabPane label="构建" name="builds">
+            <div v-if="service?.build_enabled" class="deploy-section">
+              <h3 class="section-title">构建镜像</h3>
+              <div class="build-form">
+                <ElSelect
+                  v-model="buildBranch"
+                  placeholder="选择分支"
+                  :loading="branchesLoading"
+                  :disabled="buildingImage"
+                >
+                  <ElOption v-for="branch in imageBuildBranches" :key="branch" :label="branch" :value="branch" />
+                </ElSelect>
+                <ElInput
+                  v-model="buildTag"
+                  placeholder="镜像 tag"
+                  :disabled="buildingImage"
+                  @keyup.enter="submitImageBuild"
+                />
+                <ElButton :loading="branchesLoading" :disabled="buildingImage" @click="() => loadImageBuildBranches()">刷新分支</ElButton>
+                <ElButton type="primary" :loading="buildingImage" @click="submitImageBuild">构建并推送</ElButton>
+              </div>
+              <div class="deploy-preview">
+                {{ service && buildTag.trim() ? `${service.image_repository}:${buildTag.trim()}` : service?.image_repository || '-' }}
+              </div>
+            </div>
             <BuildsTab
               :image-builds="imageBuilds"
               :page="imageBuildPage"
@@ -584,7 +594,7 @@ watch(() => route.query.env, () => {
               @page-change="loadImageBuilds"
             />
           </ElTabPane>
-          <ElTabPane label="资源监控" name="monitor">
+          <ElTabPane label="运行情况" name="runtime" class="service-detail-logs-pane">
             <MonitorTab
               :container-status="containerStatus"
               :container-error="containerError"
@@ -592,6 +602,11 @@ watch(() => route.query.env, () => {
               :history-loading="resourceHistoryLoading"
               :history-error="resourceHistoryError"
               @refresh-history="refreshContainerResourceHistory"
+            />
+            <LogsTab
+              :container-logs="containerLogs"
+              :logs-loading="logsLoading"
+              @refresh="refreshContainerLogs"
             />
           </ElTabPane>
           <ElTabPane label="配置" name="config">
