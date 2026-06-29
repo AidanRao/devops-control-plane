@@ -15,6 +15,7 @@ from .domain import (
     DockerService,
     ImageBuild,
     ImageBuildStep,
+    ServiceEnvironment,
     utcnow,
 )
 
@@ -58,6 +59,7 @@ class DockerDeploymentRunner:
         self,
         deployment: Deployment,
         service: DockerService,
+        service_environment: ServiceEnvironment,
         record_progress: Callable[[Deployment], None] | None = None,
     ) -> None:
         result = await self._execute_operation(
@@ -72,7 +74,7 @@ class DockerDeploymentRunner:
             self._fail(deployment, record_progress)
             return
 
-        network_names = [network.docker_name for network in service.networks]
+        network_names = [network.docker_name for network in service_environment.networks]
         if network_names:
             for network_name in network_names:
                 result = await self._execute_operation(
@@ -129,7 +131,7 @@ class DockerDeploymentRunner:
             deployment,
             "Run new container",
             "container.run",
-            self._container_run_spec(service, deployment.resolved_image),
+            self._container_run_spec(service_environment, deployment.resolved_image),
             record_progress=record_progress,
         )
         if result.status != "Succeeded":
@@ -292,20 +294,24 @@ class DockerDeploymentRunner:
             "retries": int(service.health_check_retries),
         }
 
-    def _container_run_spec(self, service: DockerService, resolved_image: str) -> dict:
-        network_names = [network.docker_name for network in service.networks]
+    def _container_run_spec(
+        self,
+        service_environment: ServiceEnvironment,
+        resolved_image: str,
+    ) -> dict:
+        network_names = [network.docker_name for network in service_environment.networks]
         return {
-            "containerName": service.container_name,
+            "containerName": service_environment.container_name,
             "image": resolved_image,
             "detach": True,
-            "restartPolicy": service.restart_policy,
-            "ports": [self._parse_port(port) for port in service.ports],
-            "env": dict(service.env),
-            "volumes": [self._parse_volume(volume) for volume in service.volumes],
+            "restartPolicy": service_environment.restart_policy,
+            "ports": [self._parse_port(port) for port in service_environment.ports],
+            "env": dict(service_environment.env),
+            "volumes": [self._parse_volume(volume) for volume in service_environment.volumes],
             "networks": network_names[:1],
             "resources": {
-                "memoryLimitMb": int(service.memory_limit_mb),
-                "cpuLimit": float(service.cpu_limit),
+                "memoryLimitMb": int(service_environment.memory_limit_mb),
+                "cpuLimit": float(service_environment.cpu_limit),
             },
         }
 

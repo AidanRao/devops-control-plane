@@ -103,6 +103,7 @@ container_runtime_service = ContainerRuntimeService(
 deployment_service = DeploymentService(
     deployment_repository,
     service_repository,
+    service_environment_repository,
     project_repository,
     deployment_runner,
     agent_online=_agent_online,

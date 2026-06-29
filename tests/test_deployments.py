@@ -190,6 +190,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.deployment_service = DeploymentService(
             self.deployment_repo,
             self.service_repo,
+            self.service_environment_repo,
             self.project_repo,
             self.runner,
             agent_online=lambda agent_id: agent_id == "agent-1",
@@ -343,6 +344,23 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             ("prod", "backend", "billing_prod_backend"),
             [(item.environment_name, item.name, item.docker_name) for item in networks],
         )
+
+    def test_deployment_requires_enabled_environment(self) -> None:
+        project, service = self.create_service()
+        self.environment_service.create_environment(project.id, "prod")
+
+        with self.assertRaisesRegex(ValueError, "service environment is not enabled"):
+            self.deployment_service.start_deployment(project.id, service.id, "prod", "v1")
+
+    def test_deployment_uses_service_environment_snapshot(self) -> None:
+        project, service = self.create_service()
+
+        deployment = self.deployment_service.start_deployment(project.id, service.id, "dev", "v1")
+
+        self.assertEqual(deployment.environment_name, "dev")
+        self.assertEqual(deployment.target_agent_id, "agent-1")
+        self.assertEqual(deployment.container_name, "billing_dev_billing_api")
+        self.assertEqual(deployment.image_tag, "v1")
 
     def test_project_crud_updates_and_deletes_project(self) -> None:
         project = self.project_service.create_project("Billing", "core billing")

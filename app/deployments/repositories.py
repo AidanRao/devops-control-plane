@@ -136,6 +136,7 @@ class DeploymentRepository(Protocol):
         self,
         project_id: Optional[str] = None,
         service_id: Optional[str] = None,
+        environment_name: Optional[str] = None,
     ) -> List[Deployment]:
         ...
 
@@ -149,6 +150,7 @@ class DeploymentRepository(Protocol):
         self,
         project_id: str,
         service_id: str,
+        environment_name: str,
         target_agent_id: str,
         container_name: str,
         image_tag: str,
@@ -805,12 +807,15 @@ class PostgresDeploymentRepository:
         self,
         project_id: Optional[str] = None,
         service_id: Optional[str] = None,
+        environment_name: Optional[str] = None,
     ) -> List[Deployment]:
         stmt = select(deployments).order_by(deployments.c.created_at.desc())
         if project_id is not None:
             stmt = stmt.where(deployments.c.project_id == project_id)
         if service_id is not None:
             stmt = stmt.where(deployments.c.service_id == service_id)
+        if environment_name is not None:
+            stmt = stmt.where(deployments.c.environment_name == environment_name)
         with self.session_factory() as session:
             rows = session.execute(stmt).mappings().all()
             return [self._deployment_with_steps(session, row) for row in rows]
@@ -832,6 +837,7 @@ class PostgresDeploymentRepository:
                     id=deployment.id,
                     project_id=deployment.project_id,
                     service_id=deployment.service_id,
+                    environment_name=deployment.environment_name,
                     target_agent_id=deployment.target_agent_id,
                     container_name=deployment.container_name,
                     image_tag=deployment.image_tag,
@@ -870,6 +876,7 @@ class PostgresDeploymentRepository:
         self,
         project_id: str,
         service_id: str,
+        environment_name: str,
         target_agent_id: str,
         container_name: str,
         image_tag: str,
@@ -880,6 +887,7 @@ class PostgresDeploymentRepository:
             id=str(uuid.uuid4()),
             project_id=project_id,
             service_id=service_id,
+            environment_name=environment_name,
             target_agent_id=target_agent_id,
             container_name=container_name,
             image_tag=image_tag,
@@ -908,6 +916,7 @@ class PostgresDeploymentRepository:
             id=row["id"],
             project_id=row["project_id"],
             service_id=row["service_id"],
+            environment_name=row.get("environment_name") or "dev",
             target_agent_id=row["target_agent_id"],
             container_name=row["container_name"],
             image_tag=row["image_tag"],
