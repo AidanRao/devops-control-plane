@@ -96,6 +96,8 @@ container_resource_history_store = InMemoryContainerResourceHistoryStore()
 container_runtime_service = ContainerRuntimeService(
     service_repository,
     project_repository,
+    service_environment_repository,
+    project_environment_repository,
     AgentCommandExecutor(),
     agent_online=_agent_online,
     history_store=container_resource_history_store,

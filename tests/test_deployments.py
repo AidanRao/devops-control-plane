@@ -268,6 +268,18 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         )
         return project, service
 
+    def make_container_runtime_service(self):
+        from app.deployments.containers import ContainerRuntimeService
+
+        return ContainerRuntimeService(
+            self.service_repo,
+            self.project_repo,
+            self.service_environment_repo,
+            self.environment_repo,
+            self.executor,
+            agent_online=lambda agent_id: agent_id == "agent-1",
+        )
+
     def test_project_creation_creates_default_dev_environment_and_slug(self) -> None:
         project = self.project_service.create_project("Billing API", "core billing")
 
@@ -361,6 +373,23 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(deployment.target_agent_id, "agent-1")
         self.assertEqual(deployment.container_name, "billing_dev_billing_api")
         self.assertEqual(deployment.image_tag, "v1")
+
+    def test_runtime_service_defaults_to_project_default_environment(self) -> None:
+        project, service = self.create_service()
+        runtime = self.make_container_runtime_service()
+
+        environment = runtime._require_service_environment(project.id, service.id, None)
+
+        self.assertEqual(environment.environment_name, "dev")
+        self.assertEqual(environment.container_name, "billing_dev_billing_api")
+
+    def test_runtime_service_rejects_disabled_environment(self) -> None:
+        project, service = self.create_service()
+        self.environment_service.create_environment(project.id, "prod")
+        runtime = self.make_container_runtime_service()
+
+        with self.assertRaisesRegex(ValueError, "service environment is not enabled"):
+            runtime._require_service_environment(project.id, service.id, "prod")
 
     def test_project_crud_updates_and_deletes_project(self) -> None:
         project = self.project_service.create_project("Billing", "core billing")

@@ -7,8 +7,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional
 
-from .repositories import ProjectRepository, ServiceRepository
+from .repositories import (
+    ProjectEnvironmentRepository,
+    ProjectRepository,
+    ServiceEnvironmentRepository,
+    ServiceRepository,
+)
 from .runner import CommandExecutor
+from .services import slugify_name
 
 
 @dataclass
@@ -170,6 +176,8 @@ class ContainerRuntimeService:
         self,
         service_repository: ServiceRepository,
         project_repository: ProjectRepository,
+        service_environment_repository: ServiceEnvironmentRepository,
+        project_environment_repository: ProjectEnvironmentRepository,
         executor: CommandExecutor,
         agent_online: Callable[[str], bool],
         history_store: Optional[InMemoryContainerResourceHistoryStore] = None,
@@ -178,6 +186,8 @@ class ContainerRuntimeService:
     ) -> None:
         self.service_repository = service_repository
         self.project_repository = project_repository
+        self.service_environment_repository = service_environment_repository
+        self.project_environment_repository = project_environment_repository
         self.executor = executor
         self.agent_online = agent_online
         self.history_store = history_store or InMemoryContainerResourceHistoryStore()
@@ -185,19 +195,24 @@ class ContainerRuntimeService:
         self.sampler_interval_seconds = sampler_interval_seconds
         self._sampler_task: Optional[asyncio.Task] = None
 
-    async def get_status(self, project_id: str, service_id: str) -> ContainerRuntimeStatus:
-        service = self._require_service(project_id, service_id)
-        self._require_agent_online(service.default_agent_id)
+    async def get_status(
+        self,
+        project_id: str,
+        service_id: str,
+        environment_name: Optional[str] = None,
+    ) -> ContainerRuntimeStatus:
+        environment = self._require_service_environment(project_id, service_id, environment_name)
+        self._require_agent_online(environment.agent_id)
 
-        container_name = service.container_name
+        container_name = environment.container_name
         inspect_result = await self.executor.execute(
-            service.default_agent_id,
+            environment.agent_id,
             f"docker inspect --format '{{{{json .}}}}' {shlex.quote(container_name)}",
             timeout_seconds=10,
         )
         if inspect_result.exit_code != 0:
             return ContainerRuntimeStatus(
-                agent_id=service.default_agent_id,
+                agent_id=environment.agent_id,
                 container_name=container_name,
                 exists=False,
                 running=False,
@@ -207,10 +222,10 @@ class ContainerRuntimeService:
         payload = self._parse_inspect(inspect_result.stdout)
         state = payload.get("State") or {}
         running = bool(state.get("Running"))
-        resources = await self._read_resources(service.default_agent_id, container_name) if running else None
+        resources = await self._read_resources(environment.agent_id, container_name) if running else None
 
         return ContainerRuntimeStatus(
-            agent_id=service.default_agent_id,
+            agent_id=environment.agent_id,
             container_name=container_name,
             exists=True,
             running=running,
@@ -224,41 +239,51 @@ class ContainerRuntimeService:
             resources=resources,
         )
 
-    async def get_logs(self, project_id: str, service_id: str) -> ContainerRuntimeLogs:
-        service = self._require_service(project_id, service_id)
-        self._require_agent_online(service.default_agent_id)
+    async def get_logs(
+        self,
+        project_id: str,
+        service_id: str,
+        environment_name: Optional[str] = None,
+    ) -> ContainerRuntimeLogs:
+        environment = self._require_service_environment(project_id, service_id, environment_name)
+        self._require_agent_online(environment.agent_id)
         return ContainerRuntimeLogs(
-            agent_id=service.default_agent_id,
-            container_name=service.container_name,
-            logs=await self._read_logs(service.default_agent_id, service.container_name),
+            agent_id=environment.agent_id,
+            container_name=environment.container_name,
+            logs=await self._read_logs(environment.agent_id, environment.container_name),
         )
 
-    async def get_resource_history(self, project_id: str, service_id: str) -> ContainerResourceHistory:
-        service = self._require_service(project_id, service_id)
+    async def get_resource_history(
+        self,
+        project_id: str,
+        service_id: str,
+        environment_name: Optional[str] = None,
+    ) -> ContainerResourceHistory:
+        environment = self._require_service_environment(project_id, service_id, environment_name)
         return await self.history_store.list(
-            service.default_agent_id,
-            service.container_name,
+            environment.agent_id,
+            environment.container_name,
             now=self.now(),
         )
 
     async def sample_all_running_containers(self) -> None:
-        for service in self.service_repository.list_services():
-            if not service.default_agent_id or not service.container_name:
+        for environment in self.service_environment_repository.list_enabled():
+            if not environment.agent_id or not environment.container_name:
                 continue
-            if not self.agent_online(service.default_agent_id):
+            if not self.agent_online(environment.agent_id):
                 continue
             try:
                 sample = await self._sample_running_container_resources(
-                    service.default_agent_id,
-                    service.container_name,
+                    environment.agent_id,
+                    environment.container_name,
                 )
             except Exception:
                 continue
             if sample is None:
                 continue
             await self.history_store.append(
-                service.default_agent_id,
-                service.container_name,
+                environment.agent_id,
+                environment.container_name,
                 sample,
                 now=self.now(),
             )
@@ -284,21 +309,42 @@ class ContainerRuntimeService:
             await self.sample_all_running_containers()
             await asyncio.sleep(self.sampler_interval_seconds)
 
-    async def start(self, project_id: str, service_id: str) -> ContainerActionResult:
-        return await self._run_action(project_id, service_id, "start", timeout_seconds=30)
+    async def start(
+        self,
+        project_id: str,
+        service_id: str,
+        environment_name: Optional[str] = None,
+    ) -> ContainerActionResult:
+        return await self._run_action(project_id, service_id, "start", timeout_seconds=30, environment_name=environment_name)
 
-    async def stop(self, project_id: str, service_id: str) -> ContainerActionResult:
-        return await self._run_action(project_id, service_id, "stop", timeout_seconds=30)
+    async def stop(
+        self,
+        project_id: str,
+        service_id: str,
+        environment_name: Optional[str] = None,
+    ) -> ContainerActionResult:
+        return await self._run_action(project_id, service_id, "stop", timeout_seconds=30, environment_name=environment_name)
 
-    async def restart(self, project_id: str, service_id: str) -> ContainerActionResult:
-        return await self._run_action(project_id, service_id, "restart", timeout_seconds=45)
+    async def restart(
+        self,
+        project_id: str,
+        service_id: str,
+        environment_name: Optional[str] = None,
+    ) -> ContainerActionResult:
+        return await self._run_action(project_id, service_id, "restart", timeout_seconds=45, environment_name=environment_name)
 
-    async def delete(self, project_id: str, service_id: str) -> ContainerActionResult:
+    async def delete(
+        self,
+        project_id: str,
+        service_id: str,
+        environment_name: Optional[str] = None,
+    ) -> ContainerActionResult:
         return await self._run_action(
             project_id,
             service_id,
             "delete",
             timeout_seconds=30,
+            environment_name=environment_name,
             command_action="rm -f",
         )
 
@@ -308,14 +354,15 @@ class ContainerRuntimeService:
         service_id: str,
         action: str,
         timeout_seconds: int,
+        environment_name: Optional[str] = None,
         command_action: Optional[str] = None,
     ) -> ContainerActionResult:
-        service = self._require_service(project_id, service_id)
-        self._require_agent_online(service.default_agent_id)
+        environment = self._require_service_environment(project_id, service_id, environment_name)
+        self._require_agent_online(environment.agent_id)
         docker_action = command_action or action
         result = await self.executor.execute(
-            service.default_agent_id,
-            f"docker {docker_action} {shlex.quote(service.container_name)}",
+            environment.agent_id,
+            f"docker {docker_action} {shlex.quote(environment.container_name)}",
             timeout_seconds=timeout_seconds,
         )
         message = (result.stdout or result.stderr or "").strip()
@@ -323,8 +370,8 @@ class ContainerRuntimeService:
             raise ValueError(message or f"docker {docker_action} failed")
         return ContainerActionResult(
             action=action,
-            agent_id=service.default_agent_id,
-            container_name=service.container_name,
+            agent_id=environment.agent_id,
+            container_name=environment.container_name,
             ok=True,
             message=message,
         )
@@ -397,6 +444,28 @@ class ContainerRuntimeService:
         if service is None or service.project_id != project_id:
             raise KeyError("service not found")
         return service
+
+    def _require_service_environment(
+        self,
+        project_id: str,
+        service_id: str,
+        environment_name: Optional[str],
+    ):
+        service = self._require_service(project_id, service_id)
+        if environment_name:
+            clean_environment_name = slugify_name(environment_name)
+        else:
+            default_environment = self.project_environment_repository.get_default_environment(project_id)
+            if default_environment is None:
+                raise ValueError("project default environment is required")
+            clean_environment_name = default_environment.name
+        environment = self.service_environment_repository.get_environment(
+            service.id,
+            clean_environment_name,
+        )
+        if environment is None or not environment.enabled:
+            raise ValueError("service environment is not enabled")
+        return environment
 
     def _require_agent_online(self, agent_id: str) -> None:
         if not self.agent_online(agent_id):

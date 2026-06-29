@@ -840,10 +840,14 @@ async def delete_service_endpoint(project_id: str, service_id: str) -> dict:
     "/projects/{project_id}/services/{service_id}/container",
     response_model=ContainerStatusView,
 )
-async def get_container_status_endpoint(project_id: str, service_id: str) -> ContainerStatusView:
+async def get_container_status_endpoint(
+    project_id: str,
+    service_id: str,
+    env: str | None = None,
+) -> ContainerStatusView:
     try:
         return _container_status_view(
-            await container_runtime_service.get_status(project_id, service_id)
+            await container_runtime_service.get_status(project_id, service_id, env)
         )
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
@@ -856,10 +860,11 @@ async def get_container_status_endpoint(project_id: str, service_id: str) -> Con
 async def get_container_resource_history_endpoint(
     project_id: str,
     service_id: str,
+    env: str | None = None,
 ) -> ContainerResourceHistoryView:
     try:
         return _container_resource_history_view(
-            await container_runtime_service.get_resource_history(project_id, service_id)
+            await container_runtime_service.get_resource_history(project_id, service_id, env)
         )
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
@@ -869,10 +874,14 @@ async def get_container_resource_history_endpoint(
     "/projects/{project_id}/services/{service_id}/container/logs",
     response_model=ContainerLogsView,
 )
-async def get_container_logs_endpoint(project_id: str, service_id: str) -> ContainerLogsView:
+async def get_container_logs_endpoint(
+    project_id: str,
+    service_id: str,
+    env: str | None = None,
+) -> ContainerLogsView:
     try:
         return _container_logs_view(
-            await container_runtime_service.get_logs(project_id, service_id)
+            await container_runtime_service.get_logs(project_id, service_id, env)
         )
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
@@ -882,10 +891,14 @@ async def get_container_logs_endpoint(project_id: str, service_id: str) -> Conta
     "/projects/{project_id}/services/{service_id}/container/stop",
     response_model=ContainerActionResponse,
 )
-async def stop_container_endpoint(project_id: str, service_id: str) -> ContainerActionResponse:
+async def stop_container_endpoint(
+    project_id: str,
+    service_id: str,
+    env: str | None = None,
+) -> ContainerActionResponse:
     try:
         return _container_action_response(
-            await container_runtime_service.stop(project_id, service_id)
+            await container_runtime_service.stop(project_id, service_id, env)
         )
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
@@ -895,10 +908,14 @@ async def stop_container_endpoint(project_id: str, service_id: str) -> Container
     "/projects/{project_id}/services/{service_id}/container/start",
     response_model=ContainerActionResponse,
 )
-async def start_container_endpoint(project_id: str, service_id: str) -> ContainerActionResponse:
+async def start_container_endpoint(
+    project_id: str,
+    service_id: str,
+    env: str | None = None,
+) -> ContainerActionResponse:
     try:
         return _container_action_response(
-            await container_runtime_service.start(project_id, service_id)
+            await container_runtime_service.start(project_id, service_id, env)
         )
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
@@ -908,10 +925,14 @@ async def start_container_endpoint(project_id: str, service_id: str) -> Containe
     "/projects/{project_id}/services/{service_id}/container/restart",
     response_model=ContainerActionResponse,
 )
-async def restart_container_endpoint(project_id: str, service_id: str) -> ContainerActionResponse:
+async def restart_container_endpoint(
+    project_id: str,
+    service_id: str,
+    env: str | None = None,
+) -> ContainerActionResponse:
     try:
         return _container_action_response(
-            await container_runtime_service.restart(project_id, service_id)
+            await container_runtime_service.restart(project_id, service_id, env)
         )
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
@@ -921,10 +942,14 @@ async def restart_container_endpoint(project_id: str, service_id: str) -> Contai
     "/projects/{project_id}/services/{service_id}/container/delete",
     response_model=ContainerActionResponse,
 )
-async def delete_container_endpoint(project_id: str, service_id: str) -> ContainerActionResponse:
+async def delete_container_endpoint(
+    project_id: str,
+    service_id: str,
+    env: str | None = None,
+) -> ContainerActionResponse:
     try:
         return _container_action_response(
-            await container_runtime_service.delete(project_id, service_id)
+            await container_runtime_service.delete(project_id, service_id, env)
         )
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
