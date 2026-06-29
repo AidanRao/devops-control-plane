@@ -226,11 +226,13 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
             cpu_limit=0.75,
         )
 
-        deployment = deployment_service.start_deployment(project.id, service.id, "20260618")
+        deployment = deployment_service.start_deployment(project.id, service.id, "dev", "20260618")
         deployment = await deployment_service.run_deployment_job(deployment.id)
         reloaded = deployment_repo.get_deployment(deployment.id)
 
         self.assertEqual(reloaded.status, "Succeeded")
+        self.assertEqual(reloaded.environment_name, "dev")
+        self.assertEqual(reloaded.container_name, "billing_dev_billing_api")
         self.assertEqual(reloaded.steps[0].name, "Pull image")
         reloaded_service = service_repo.get_service(service.id)
         self.assertEqual(reloaded_service.ports, ["8080:80"])

@@ -252,7 +252,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         return project, service
 
     def create_buildable_service(self):
-        project = self.project_service.create_project("Billing", "core billing")
+        project = self.project_service.create_project("Billing Build", "core billing")
         service = self.service_service.create_service(
             project_id=project.id,
             name="api",
@@ -946,6 +946,7 @@ services:
         deployment = self.deployment_service.start_deployment(
             project.id,
             service.id,
+            "dev",
             image_tag="202606171200",
         )
         self.assertEqual(deployment.status, "Running")
@@ -959,6 +960,7 @@ services:
             self.deployment_service.start_deployment(
                 project.id,
                 service.id,
+                "dev",
                 image_tag="registry.example.com/billing/api:latest",
             )
 
@@ -967,15 +969,16 @@ services:
         self.deployment_repo.create_deployment(
             project_id=project.id,
             service_id=service.id,
+            environment_name="dev",
             target_agent_id="agent-1",
-            container_name="billing-api",
+            container_name="billing_dev_billing_api",
             image_tag="old",
             resolved_image="registry.example.com/billing/api:old",
             status="Running",
         )
 
         with self.assertRaisesRegex(ValueError, "deployment already running"):
-            self.deployment_service.start_deployment(project.id, service.id, "new")
+            self.deployment_service.start_deployment(project.id, service.id, "dev", "new")
 
     async def test_successful_deployment_records_docker_steps_and_skips_empty_health_check(self):
         project, service = self.create_service()
@@ -989,6 +992,7 @@ services:
         deployment = self.deployment_service.start_deployment(
             project.id,
             service.id,
+            "dev",
             image_tag="202606171200",
         )
         self.assertEqual(deployment.status, "Running")
@@ -1038,7 +1042,7 @@ services:
             runtime_result(details={"running": True}),
         ]
 
-        deployment = self.deployment_service.start_deployment(project.id, service.id, "latest")
+        deployment = self.deployment_service.start_deployment(project.id, service.id, "dev", "latest")
         deployment = await self.deployment_service.run_deployment_job(deployment.id)
 
         self.assertEqual(deployment.status, "Succeeded")
@@ -1081,7 +1085,7 @@ services:
             runtime_result(details={"running": True}),
         ]
 
-        deployment = self.deployment_service.start_deployment(project.id, service.id, "latest")
+        deployment = self.deployment_service.start_deployment(project.id, service.id, "dev", "latest")
         deployment = await self.deployment_service.run_deployment_job(deployment.id)
 
         self.assertEqual(deployment.status, "Succeeded")
@@ -1104,7 +1108,7 @@ services:
         self.assertEqual(run_operation["spec"]["resources"]["cpuLimit"], 1.5)
         self.assertEqual(
             self.runtime_executor.operations[5]["spec"],
-            {"networkName": "joinup-private", "containerName": "gateway"},
+            {"networkName": "joinup-private", "containerName": "joinup_dev_gateway"},
         )
 
     async def test_deployment_port_spec_uses_published_and_container_ports(self):
@@ -1124,7 +1128,7 @@ services:
             runtime_result(details={"running": True}),
         ]
 
-        deployment = self.deployment_service.start_deployment(project.id, service.id, "latest")
+        deployment = self.deployment_service.start_deployment(project.id, service.id, "dev", "latest")
         deployment = await self.deployment_service.run_deployment_job(deployment.id)
 
         self.assertEqual(deployment.status, "Succeeded")
@@ -1143,7 +1147,7 @@ services:
             runtime_result(details={"running": True}),
         ]
 
-        deployment = self.deployment_service.start_deployment(project.id, service.id, "latest")
+        deployment = self.deployment_service.start_deployment(project.id, service.id, "dev", "latest")
         with self.assertLogs("app.deployments.runner", level="ERROR") as logs:
             deployment = await self.deployment_service.run_deployment_job(deployment.id)
 
@@ -1162,7 +1166,7 @@ services:
             ),
         ]
 
-        deployment = self.deployment_service.start_deployment(project.id, service.id, "latest")
+        deployment = self.deployment_service.start_deployment(project.id, service.id, "dev", "latest")
         deployment = await self.deployment_service.run_deployment_job(deployment.id)
 
         self.assertEqual(deployment.status, "Failed")
@@ -1185,7 +1189,7 @@ services:
             )
         ]
 
-        deployment = self.deployment_service.start_deployment(project.id, service.id, "bad")
+        deployment = self.deployment_service.start_deployment(project.id, service.id, "dev", "bad")
         self.assertEqual(deployment.status, "Running")
         self.assertEqual(self.executor.commands, [])
 
@@ -1222,7 +1226,7 @@ services:
             ),
         ]
 
-        deployment = self.deployment_service.start_deployment(project.id, service.id, "bad")
+        deployment = self.deployment_service.start_deployment(project.id, service.id, "dev", "bad")
         self.assertEqual(deployment.status, "Running")
         self.assertEqual(self.executor.commands, [])
 
@@ -1235,7 +1239,7 @@ services:
         self.assertEqual(
             deployment.steps[-1].operation_spec,
             {
-                "containerName": "billing-api",
+                "containerName": "billing_dev_billing_api",
                 "url": "http://127.0.0.1:8080/health",
                 "timeoutSeconds": 5,
                 "intervalSeconds": 2,
@@ -1262,7 +1266,7 @@ services:
             runtime_result(details={"attempts": 1, "statusCode": 200}),
         ]
 
-        deployment = self.deployment_service.start_deployment(project.id, service.id, "good")
+        deployment = self.deployment_service.start_deployment(project.id, service.id, "dev", "good")
         self.assertEqual(deployment.status, "Running")
         self.assertEqual(self.executor.commands, [])
 
@@ -1301,6 +1305,8 @@ services:
         runtime = ContainerRuntimeService(
             self.service_repo,
             self.project_repo,
+            self.service_environment_repo,
+            self.environment_repo,
             self.executor,
             agent_online=lambda agent_id: agent_id == "agent-1",
         )
@@ -1321,8 +1327,8 @@ services:
         self.assertEqual(status.resources.memory_usage, "128MiB")
         self.assertEqual(status.resources.memory_limit, "1GiB")
         self.assertEqual(status.resources.memory_percent, 12.5)
-        self.assertEqual(self.executor.commands[0], "docker inspect --format '{{json .}}' billing-api")
-        self.assertEqual(self.executor.commands[1], "docker stats --no-stream --format '{{json .}}' billing-api")
+        self.assertEqual(self.executor.commands[0], "docker inspect --format '{{json .}}' billing_dev_billing_api")
+        self.assertEqual(self.executor.commands[1], "docker stats --no-stream --format '{{json .}}' billing_dev_billing_api")
 
     async def test_resource_sampler_stores_running_container_stats(self):
         from app.deployments.containers import (
@@ -1350,6 +1356,8 @@ services:
         runtime = ContainerRuntimeService(
             self.service_repo,
             self.project_repo,
+            self.service_environment_repo,
+            self.environment_repo,
             self.executor,
             agent_online=lambda agent_id: agent_id == "agent-1",
             history_store=history_store,
@@ -1360,7 +1368,7 @@ services:
         history = await runtime.get_resource_history(project.id, service.id)
 
         self.assertEqual(history.agent_id, "agent-1")
-        self.assertEqual(history.container_name, "billing-api")
+        self.assertEqual(history.container_name, "billing_dev_billing_api")
         self.assertEqual(len(history.items), 1)
         self.assertEqual(history.items[0].sampled_at, now)
         self.assertEqual(history.items[0].cpu_percent, 22.25)
@@ -1408,6 +1416,8 @@ services:
         runtime = ContainerRuntimeService(
             self.service_repo,
             self.project_repo,
+            self.service_environment_repo,
+            self.environment_repo,
             self.executor,
             agent_online=lambda agent_id: agent_id == "agent-1",
             history_store=history_store,
@@ -1422,9 +1432,9 @@ services:
         self.assertEqual(
             self.executor.commands,
             [
-                "docker inspect --format '{{json .}}' missing-api",
-                "docker inspect --format '{{json .}}' good-api",
-                "docker stats --no-stream --format '{{json .}}' good-api",
+                "docker inspect --format '{{json .}}' billing_dev_missing_api",
+                "docker inspect --format '{{json .}}' billing_dev_good_api",
+                "docker stats --no-stream --format '{{json .}}' billing_dev_good_api",
             ],
         )
 
@@ -1434,6 +1444,8 @@ services:
         runtime = ContainerRuntimeService(
             self.service_repo,
             self.project_repo,
+            self.service_environment_repo,
+            self.environment_repo,
             self.executor,
             agent_online=lambda agent_id: False,
             sampler_interval_seconds=3600,
@@ -1489,6 +1501,8 @@ services:
         runtime = ContainerRuntimeService(
             self.service_repo,
             self.project_repo,
+            self.service_environment_repo,
+            self.environment_repo,
             self.executor,
             agent_online=lambda agent_id: agent_id == "agent-1",
         )
@@ -1496,9 +1510,9 @@ services:
         logs = await runtime.get_logs(project.id, service.id)
 
         self.assertEqual(logs.agent_id, "agent-1")
-        self.assertEqual(logs.container_name, "billing-api")
+        self.assertEqual(logs.container_name, "billing_dev_billing_api")
         self.assertEqual(logs.logs, "ready\nwarning\n")
-        self.assertEqual(self.executor.commands, ["docker logs --tail 200 --timestamps billing-api"])
+        self.assertEqual(self.executor.commands, ["docker logs --tail 200 --timestamps billing_dev_billing_api"])
 
     async def test_container_status_returns_not_found_without_stats(self):
         from app.deployments.containers import ContainerRuntimeService
@@ -1508,6 +1522,8 @@ services:
         runtime = ContainerRuntimeService(
             self.service_repo,
             self.project_repo,
+            self.service_environment_repo,
+            self.environment_repo,
             self.executor,
             agent_online=lambda agent_id: agent_id == "agent-1",
         )
@@ -1531,6 +1547,8 @@ services:
         runtime = ContainerRuntimeService(
             self.service_repo,
             self.project_repo,
+            self.service_environment_repo,
+            self.environment_repo,
             self.executor,
             agent_online=lambda agent_id: agent_id == "agent-1",
         )
@@ -1544,7 +1562,11 @@ services:
         self.assertEqual(restarted.action, "restart")
         self.assertEqual(
             self.executor.commands,
-            ["docker start billing-api", "docker stop billing-api", "docker restart billing-api"],
+            [
+                "docker start billing_dev_billing_api",
+                "docker stop billing_dev_billing_api",
+                "docker restart billing_dev_billing_api",
+            ],
         )
 
     async def test_container_delete_force_removes_container_against_default_agent(self):
@@ -1555,6 +1577,8 @@ services:
         runtime = ContainerRuntimeService(
             self.service_repo,
             self.project_repo,
+            self.service_environment_repo,
+            self.environment_repo,
             self.executor,
             agent_online=lambda agent_id: agent_id == "agent-1",
         )
@@ -1563,10 +1587,10 @@ services:
 
         self.assertEqual(deleted.action, "delete")
         self.assertEqual(deleted.agent_id, "agent-1")
-        self.assertEqual(deleted.container_name, "billing-api")
+        self.assertEqual(deleted.container_name, "billing_dev_billing_api")
         self.assertTrue(deleted.ok)
         self.assertEqual(deleted.message, "billing-api")
-        self.assertEqual(self.executor.commands, ["docker rm -f billing-api"])
+        self.assertEqual(self.executor.commands, ["docker rm -f billing_dev_billing_api"])
 
 
 class DeploymentWiringTests(unittest.TestCase):

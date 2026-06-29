@@ -826,22 +826,16 @@ class DeploymentService:
         environment_name: str,
         image_tag: Optional[str] = None,
     ) -> Deployment:
+        if image_tag is None:
+            raise ValueError("environment and image tag are required")
         if self.project_repository.get_project(project_id) is None:
             raise KeyError("project not found")
         service = self.service_repository.get_service(service_id)
         if service is None or service.project_id != project_id:
             raise KeyError("service not found")
 
-        if image_tag is None:
-            default_environment = self.service_environment_repository.list_environments(service_id)
-            enabled_defaults = [item for item in default_environment if item.enabled]
-            if not enabled_defaults:
-                raise ValueError("service environment is not enabled")
-            clean_environment_name = enabled_defaults[0].environment_name
-            clean_tag = environment_name.strip()
-        else:
-            clean_environment_name = slugify_name(environment_name)
-            clean_tag = image_tag.strip()
+        clean_environment_name = slugify_name(environment_name)
+        clean_tag = image_tag.strip()
         if not clean_tag:
             raise ValueError("image tag is required")
         if "/" in clean_tag or ":" in clean_tag:
