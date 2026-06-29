@@ -10,10 +10,12 @@ import {
   restartServiceContainer,
   stopServiceContainer,
   updateService,
+  updateServiceEnvironment,
   type ContainerLogs,
   type ContainerResourceHistory,
   type ContainerStatus,
   type DockerService,
+  type ServiceEnvironment,
 } from '@/entities/service'
 import { createDeployment, fetchDeployments, type Deployment } from '@/entities/deployment'
 import {
@@ -40,6 +42,7 @@ import {
   createPortRow,
   createServiceConfigForm,
   createVolumeRow,
+  serviceConfigFormToEnvironmentPayload,
   serviceConfigFormToPayload,
 } from '@/features/services/config/model/serviceConfigForm'
 import { resolveBuildBranch } from '@/features/services/create/model/serviceCreateWizard'
@@ -91,13 +94,57 @@ const deployDialogVisible = ref(false)
 const editingSection = ref('') // 当前正在编辑的区块名称，空字符串表示未编辑
 
 const configForm = reactive(createServiceConfigForm())
+const environmentScopedSections = new Set(['network', 'runtime', 'data'])
+
+const enabledServiceEnvironments = computed(() => service.value?.environments.filter((item) => item.enabled) ?? [])
+
+const selectedEnvironmentName = computed({
+  get: () => {
+    const requested = typeof route.query.env === 'string' ? route.query.env : ''
+    if (requested && enabledServiceEnvironments.value.some((item) => item.environment_name === requested)) {
+      return requested
+    }
+    return service.value?.default_environment_name || enabledServiceEnvironments.value[0]?.environment_name || 'dev'
+  },
+  set: (value: string) => {
+    router.replace({ query: { ...route.query, env: value || undefined } })
+  },
+})
+
+const selectedServiceEnvironment = computed<ServiceEnvironment | null>(() => {
+  return enabledServiceEnvironments.value.find((item) => item.environment_name === selectedEnvironmentName.value) ?? null
+})
+
+const environmentNetworks = computed(() => {
+  return networks.value.filter((network) => network.environment_name === selectedEnvironmentName.value)
+})
+
+const runtimeServiceView = computed<DockerService | null>(() => {
+  if (!service.value) return null
+  const environment = selectedServiceEnvironment.value
+  if (!environment) return service.value
+  return {
+    ...service.value,
+    default_agent_id: environment.agent_id,
+    container_name: environment.container_base_name,
+    ports: environment.ports,
+    env: environment.env,
+    volumes: environment.volumes,
+    network_ids: environment.network_ids,
+    networks: environment.networks,
+    memory_limit_mb: environment.memory_limit_mb,
+    cpu_limit: environment.cpu_limit,
+    restart_policy: environment.restart_policy,
+  }
+})
 
 function firstAgentId() {
   return agents.value[0]?.device_id ?? ''
 }
 
 function startEditSection(section: string) {
-  applyServiceConfigForm(configForm, service.value, firstAgentId())
+  const source = environmentScopedSections.has(section) ? runtimeServiceView.value : service.value
+  applyServiceConfigForm(configForm, source, firstAgentId())
   editingSection.value = section
 }
 
@@ -131,10 +178,36 @@ function removeVolume(id: number) {
 
 async function submitConfigUpdate() {
   try {
-    const payload = serviceConfigFormToPayload(configForm)
-
     savingService.value = true
-    service.value = await updateService(props.projectId, props.serviceId, payload)
+    if (environmentScopedSections.has(editingSection.value)) {
+      const environmentPayload = serviceConfigFormToEnvironmentPayload(configForm)
+      await updateServiceEnvironment(
+        props.projectId,
+        props.serviceId,
+        selectedEnvironmentName.value,
+        environmentPayload,
+      )
+      if (editingSection.value === 'runtime' && service.value) {
+        const commonPayload = serviceConfigFormToPayload(configForm)
+        service.value = await updateService(props.projectId, props.serviceId, {
+          ...commonPayload,
+          default_agent_id: service.value.default_agent_id,
+          container_name: service.value.container_name,
+          ports: service.value.ports,
+          env: service.value.env,
+          volumes: service.value.volumes,
+          network_ids: service.value.network_ids,
+          memory_limit_mb: service.value.memory_limit_mb,
+          cpu_limit: service.value.cpu_limit,
+          restart_policy: service.value.restart_policy,
+        })
+      } else {
+        service.value = await fetchService(props.projectId, props.serviceId)
+      }
+    } else {
+      const payload = serviceConfigFormToPayload(configForm)
+      service.value = await updateService(props.projectId, props.serviceId, payload)
+    }
     editingSection.value = ''
     ElMessage.success('服务配置已保存')
   } catch (error: any) {
@@ -152,8 +225,6 @@ const resolvedPreview = computed(() => {
   if (!service.value || !imageTag.value.trim()) return ''
   return `${service.value.image_repository}:${imageTag.value.trim()}`
 })
-
-const enabledServiceEnvironments = computed(() => service.value?.environments.filter((item) => item.enabled) ?? [])
 
 const runtimeStatusLabel = computed(() => {
   if (containerStatus.value) return containerStatus.value.exists ? containerStatus.value.status : 'Not Found'
@@ -174,19 +245,18 @@ const canStop = computed(() => containerStatus.value?.running === true)
 async function load() {
   loading.value = true
   try {
-    const [projectData, serviceData, deploymentData, imageBuildData, agentData, networkData] = await Promise.all([
+    const [projectData, serviceData, imageBuildData, agentData, networkData] = await Promise.all([
       fetchProject(props.projectId),
       fetchService(props.projectId, props.serviceId),
-      fetchDeployments(props.projectId, props.serviceId),
       fetchImageBuilds(props.projectId, props.serviceId, imageBuildPage.value, IMAGE_BUILD_PAGE_SIZE),
       fetchAgents(),
       fetchProjectNetworks(props.projectId),
     ])
     project.value = projectData
     service.value = serviceData
-    deployEnvironmentName.value = serviceData.default_environment_name || serviceData.environments[0]?.environment_name || 'dev'
+    deployEnvironmentName.value = selectedEnvironmentName.value
     buildBranch.value = serviceData.default_git_branch || 'main'
-    deployments.value = deploymentData
+    deployments.value = await fetchDeployments(props.projectId, props.serviceId, selectedEnvironmentName.value)
     imageBuilds.value = imageBuildData.items
     imageBuildPage.value = imageBuildData.page
     imageBuildTotal.value = imageBuildData.total
@@ -217,10 +287,17 @@ async function loadImageBuilds(page = imageBuildPage.value) {
   imageBuildTotal.value = imageBuildData.total
 }
 
+async function refreshEnvironmentData(showMessage = false) {
+  if (!service.value) return
+  deployEnvironmentName.value = selectedEnvironmentName.value
+  deployments.value = await fetchDeployments(props.projectId, props.serviceId, selectedEnvironmentName.value)
+  await refreshRuntime(showMessage)
+}
+
 async function refreshContainerStatus(showMessage = true) {
   containerLoading.value = true
   try {
-    containerStatus.value = await fetchContainerStatus(props.projectId, props.serviceId)
+    containerStatus.value = await fetchContainerStatus(props.projectId, props.serviceId, selectedEnvironmentName.value)
     containerError.value = ''
     if (showMessage) ElMessage.success('容器状态已刷新')
   } catch (e: any) {
@@ -235,7 +312,11 @@ async function refreshContainerStatus(showMessage = true) {
 async function refreshContainerResourceHistory(showMessage = true) {
   resourceHistoryLoading.value = true
   try {
-    containerResourceHistory.value = await fetchContainerResourceHistory(props.projectId, props.serviceId)
+    containerResourceHistory.value = await fetchContainerResourceHistory(
+      props.projectId,
+      props.serviceId,
+      selectedEnvironmentName.value,
+    )
     resourceHistoryError.value = ''
     if (showMessage) ElMessage.success('资源历史已刷新')
   } catch (e: any) {
@@ -250,7 +331,7 @@ async function refreshContainerResourceHistory(showMessage = true) {
 async function refreshContainerLogs(showMessage = true) {
   logsLoading.value = true
   try {
-    containerLogs.value = await fetchContainerLogs(props.projectId, props.serviceId)
+    containerLogs.value = await fetchContainerLogs(props.projectId, props.serviceId, selectedEnvironmentName.value)
     logsError.value = ''
     if (showMessage) ElMessage.success('容器日志已刷新')
   } catch (e: any) {
@@ -276,7 +357,7 @@ async function refreshRuntime(showMessage = true) {
 async function stopContainer() {
   stopping.value = true
   try {
-    await stopServiceContainer(props.projectId, props.serviceId)
+    await stopServiceContainer(props.projectId, props.serviceId, selectedEnvironmentName.value)
     ElMessage.success('停止命令已执行')
     await refreshRuntime(false)
   } catch (e: any) {
@@ -289,7 +370,7 @@ async function stopContainer() {
 async function restartContainer() {
   restarting.value = true
   try {
-    await restartServiceContainer(props.projectId, props.serviceId)
+    await restartServiceContainer(props.projectId, props.serviceId, selectedEnvironmentName.value)
     ElMessage.success('重启命令已执行')
     await refreshRuntime(false)
   } catch (e: any) {
@@ -317,6 +398,7 @@ async function submitDeployment() {
   deploying.value = true
   try {
     const deployment = await createDeployment(props.projectId, props.serviceId, environmentName, tag)
+    selectedEnvironmentName.value = environmentName
     imageTag.value = ''
     deployDialogVisible.value = false
     await load()
@@ -408,6 +490,10 @@ watch(() => [props.projectId, props.serviceId], () => {
   imageBuildPage.value = 1
   load()
 })
+watch(() => route.query.env, () => {
+  editingSection.value = ''
+  refreshEnvironmentData(false)
+})
 </script>
 
 <template>
@@ -430,6 +516,17 @@ watch(() => [props.projectId, props.serviceId], () => {
 
     <div class="page-content">
       <div class="tabs-wrapper">
+        <div v-if="service" class="environment-toolbar">
+          <span>环境</span>
+          <ElSelect v-model="selectedEnvironmentName" size="small" style="width: 140px">
+            <ElOption
+              v-for="environment in enabledServiceEnvironments"
+              :key="environment.environment_name"
+              :label="environment.environment_name"
+              :value="environment.environment_name"
+            />
+          </ElSelect>
+        </div>
         <ElTabs v-model="activeTab" class="content-tabs">
           <ElTabPane label="概览" name="overview">
             <div class="overview-tab-layout">
@@ -499,9 +596,9 @@ watch(() => [props.projectId, props.serviceId], () => {
           </ElTabPane>
           <ElTabPane label="配置" name="config">
             <ConfigTab
-              :service="service"
+              :service="runtimeServiceView"
               :agents="agents"
-              :networks="networks"
+              :networks="environmentNetworks"
               :editing-section="editingSection"
               :saving="savingService"
               :config-form="configForm"

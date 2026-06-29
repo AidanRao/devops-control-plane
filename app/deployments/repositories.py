@@ -653,7 +653,7 @@ class PostgresServiceEnvironmentRepository:
         stmt = (
             select(service_environments)
             .where(service_environments.c.enabled.is_(True))
-            .order_by(service_environments.c.project_id, service_environments.c.service_id, service_environments.c.environment_name)
+            .order_by(service_environments.c.project_id, service_environments.c.created_at)
         )
         with self.session_factory() as session:
             rows = session.execute(stmt).mappings().all()

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ElButton,
@@ -11,40 +11,66 @@ import {
   ElMessage,
   ElTag,
 } from 'element-plus'
-import { ArrowLeft, Delete, Edit, Plus, Refresh } from '@element-plus/icons-vue'
+import { ArrowLeft, Delete, Plus, Refresh } from '@element-plus/icons-vue'
 import {
   createProjectNetwork,
   deleteProjectNetwork,
   fetchProjectNetworks,
   type ProjectNetwork,
-  updateProjectNetwork,
 } from '@/entities/project-network'
-import { fetchProject, type Project } from '@/entities/project'
+import {
+  createProjectEnvironment,
+  deleteProjectEnvironment,
+  fetchProject,
+  fetchProjectEnvironments,
+  setDefaultProjectEnvironment,
+  type Project,
+  type ProjectEnvironment,
+} from '@/entities/project'
 import { fetchServices, type DockerService } from '@/entities/service'
 
 const props = defineProps<{ projectId: string }>()
 const router = useRouter()
 const project = ref<Project | null>(null)
+const environments = ref<ProjectEnvironment[]>([])
 const services = ref<DockerService[]>([])
 const networks = ref<ProjectNetwork[]>([])
 const loading = ref(false)
 const networkDialogVisible = ref(false)
-const editingNetwork = ref<ProjectNetwork | null>(null)
+const environmentDialogVisible = ref(false)
 const savingNetwork = ref(false)
+const savingEnvironment = ref(false)
 const networkForm = reactive({
   name: '',
-  docker_name: '',
+})
+const environmentForm = reactive({
+  name: '',
+})
+
+const networkGroups = computed(() => {
+  const groups = new Map<string, ProjectNetwork[]>()
+  for (const network of networks.value) {
+    const items = groups.get(network.name) ?? []
+    items.push(network)
+    groups.set(network.name, items)
+  }
+  return [...groups.entries()].map(([name, items]) => ({
+    name,
+    items: items.sort((a, b) => a.environment_name.localeCompare(b.environment_name)),
+  }))
 })
 
 async function load() {
   loading.value = true
   try {
-    const [projectData, serviceData, networkData] = await Promise.all([
+    const [projectData, environmentData, serviceData, networkData] = await Promise.all([
       fetchProject(props.projectId),
+      fetchProjectEnvironments(props.projectId),
       fetchServices(props.projectId),
       fetchProjectNetworks(props.projectId),
     ])
     project.value = projectData
+    environments.value = environmentData
     services.value = serviceData
     networks.value = networkData
   } finally {
@@ -72,37 +98,20 @@ function formatPorts(ports: string[]) {
 }
 
 function openCreateNetwork() {
-  editingNetwork.value = null
   networkForm.name = ''
-  networkForm.docker_name = ''
-  networkDialogVisible.value = true
-}
-
-function openEditNetwork(network: ProjectNetwork) {
-  editingNetwork.value = network
-  networkForm.name = network.name
-  networkForm.docker_name = network.docker_name
   networkDialogVisible.value = true
 }
 
 async function submitNetwork() {
-  if (!networkForm.name.trim() || !networkForm.docker_name.trim()) {
-    ElMessage.warning('请填写网络名称和 Docker 名称')
+  if (!networkForm.name.trim()) {
+    ElMessage.warning('请填写网络名称')
     return
   }
   savingNetwork.value = true
   try {
-    if (editingNetwork.value) {
-      await updateProjectNetwork(props.projectId, editingNetwork.value.id, {
-        name: networkForm.name.trim(),
-        docker_name: networkForm.docker_name.trim(),
-      })
-    } else {
-      await createProjectNetwork(props.projectId, {
-        name: networkForm.name.trim(),
-        docker_name: networkForm.docker_name.trim(),
-      })
-    }
+    await createProjectNetwork(props.projectId, {
+      name: networkForm.name.trim(),
+    })
     networkDialogVisible.value = false
     await load()
     ElMessage.success('网络配置已保存')
@@ -113,10 +122,59 @@ async function submitNetwork() {
   }
 }
 
-async function removeNetwork(network: ProjectNetwork) {
+function openCreateEnvironment() {
+  environmentForm.name = ''
+  environmentDialogVisible.value = true
+}
+
+async function submitEnvironment() {
+  if (!environmentForm.name.trim()) {
+    ElMessage.warning('请填写环境名称')
+    return
+  }
+  savingEnvironment.value = true
+  try {
+    await createProjectEnvironment(props.projectId, { name: environmentForm.name.trim() })
+    environmentDialogVisible.value = false
+    await load()
+    ElMessage.success('环境已创建')
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.detail || '创建环境失败')
+  } finally {
+    savingEnvironment.value = false
+  }
+}
+
+async function setDefaultEnvironment(environment: ProjectEnvironment) {
+  savingEnvironment.value = true
+  try {
+    await setDefaultProjectEnvironment(props.projectId, environment.name)
+    await load()
+    ElMessage.success('默认环境已更新')
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.detail || '更新默认环境失败')
+  } finally {
+    savingEnvironment.value = false
+  }
+}
+
+async function removeEnvironment(environment: ProjectEnvironment) {
+  savingEnvironment.value = true
+  try {
+    await deleteProjectEnvironment(props.projectId, environment.name)
+    await load()
+    ElMessage.success('环境已删除')
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.detail || '删除环境失败')
+  } finally {
+    savingEnvironment.value = false
+  }
+}
+
+async function removeNetworkGroup(items: ProjectNetwork[]) {
   savingNetwork.value = true
   try {
-    await deleteProjectNetwork(props.projectId, network.id)
+    await Promise.all(items.map((network) => deleteProjectNetwork(props.projectId, network.id)))
     await load()
     ElMessage.success('网络已删除')
   } catch (error: any) {
@@ -147,29 +205,66 @@ watch(() => props.projectId, load)
       </div>
     </header>
 
+    <section v-loading="loading" class="panel environments-panel">
+      <div class="panel-head">
+        <div>
+          <h2>项目环境</h2>
+          <p>服务只能选择项目中已有环境，默认环境会自动分配给所有服务</p>
+        </div>
+        <el-button type="primary" plain :icon="Plus" @click="openCreateEnvironment">新建环境</el-button>
+      </div>
+      <div v-if="environments.length" class="environment-list">
+        <div v-for="environment in environments" :key="environment.id" class="environment-row">
+          <div class="environment-main">
+            <strong>{{ environment.name }}</strong>
+            <el-tag v-if="environment.is_default" size="small" type="success">默认</el-tag>
+          </div>
+          <div class="environment-actions">
+            <el-button
+              v-if="!environment.is_default"
+              size="small"
+              :loading="savingEnvironment"
+              @click="setDefaultEnvironment(environment)"
+            >
+              设为默认
+            </el-button>
+            <el-button
+              v-if="!environment.is_default"
+              :icon="Delete"
+              circle
+              type="danger"
+              plain
+              :loading="savingEnvironment"
+              @click="removeEnvironment(environment)"
+            />
+          </div>
+        </div>
+      </div>
+      <el-empty v-else description="暂无项目环境" :image-size="60" />
+    </section>
+
     <section v-loading="loading" class="panel networks-panel">
       <div class="panel-head">
         <div>
           <h2>项目网络</h2>
-          <p>Docker bridge 网络，同一网络内服务部署在同一 Agent</p>
+          <p>填写逻辑网络名后，系统会为每个环境生成隔离的 Docker 网络</p>
         </div>
         <el-button type="primary" plain :icon="Plus" @click="openCreateNetwork">新建网络</el-button>
       </div>
-      <div v-if="networks.length" class="network-list">
-        <div v-for="network in networks" :key="network.id" class="network-row">
+      <div v-if="networkGroups.length" class="network-list">
+        <div v-for="group in networkGroups" :key="group.name" class="network-row">
           <div class="network-main">
-            <strong>{{ network.name }}</strong>
-            <span>{{ network.docker_name }}</span>
+            <strong>{{ group.name }}</strong>
+            <span>{{ group.items.map(network => `${network.environment_name}: ${network.docker_name}`).join(' / ') }}</span>
           </div>
           <div class="network-actions">
-            <el-button :icon="Edit" circle @click="openEditNetwork(network)" />
             <el-button
               :icon="Delete"
               circle
               type="danger"
               plain
               :loading="savingNetwork"
-              @click="removeNetwork(network)"
+              @click="removeNetworkGroup(group.items)"
             />
           </div>
         </div>
@@ -217,17 +312,33 @@ watch(() => props.projectId, load)
     </section>
 
     <el-dialog
+      v-model="environmentDialogVisible"
+      title="新建环境"
+      width="420px"
+      destroy-on-close
+    >
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="环境名称">
+          <el-input v-model="environmentForm.name" placeholder="prod" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <div class="dialog-actions">
+          <el-button :disabled="savingEnvironment" @click="environmentDialogVisible = false">取消</el-button>
+          <el-button type="primary" :loading="savingEnvironment" @click="submitEnvironment">保存</el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <el-dialog
       v-model="networkDialogVisible"
-      :title="editingNetwork ? '编辑网络' : '新建网络'"
+      title="新建网络"
       width="460px"
       destroy-on-close
     >
       <el-form label-position="top" @submit.prevent>
         <el-form-item label="网络名称">
           <el-input v-model="networkForm.name" placeholder="backend" />
-        </el-form-item>
-        <el-form-item label="Docker 名称">
-          <el-input v-model="networkForm.docker_name" placeholder="joinup_backend" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -320,14 +431,17 @@ h1 {
   line-height: 1.45;
   color: #64748b;
 }
+.environments-panel,
 .networks-panel {
   min-height: 128px;
 }
+.environment-list,
 .network-list {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
+.environment-row,
 .network-row {
   display: flex;
   align-items: center;
@@ -336,6 +450,19 @@ h1 {
   padding: 12px;
   border: 1px solid #e5e7eb;
   border-radius: 8px;
+}
+.environment-main {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+.environment-main strong {
+  overflow: hidden;
+  font-size: 14px;
+  color: #0f172a;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .network-main {
   display: flex;
@@ -359,6 +486,12 @@ h1 {
 }
 .network-actions {
   display: flex;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.environment-actions {
+  display: flex;
+  align-items: center;
   gap: 8px;
   flex: 0 0 auto;
 }

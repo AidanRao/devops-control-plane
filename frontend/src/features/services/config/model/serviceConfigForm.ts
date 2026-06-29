@@ -1,4 +1,9 @@
-import type { BuildPlatform, DockerService, ServicePayload } from '@/entities/service'
+import type {
+  BuildPlatform,
+  DockerService,
+  ServiceEnvironmentPayload,
+  ServicePayload,
+} from '@/entities/service'
 
 export interface PortRow {
   id: number
@@ -241,6 +246,31 @@ export function serviceConfigFormToPayload(form: ServiceConfigForm): ServicePayl
   }
 
   validateServicePayload(payload)
+  return payload
+}
+
+export function serviceConfigFormToEnvironmentPayload(form: ServiceConfigForm): ServiceEnvironmentPayload {
+  const payload: ServiceEnvironmentPayload = {
+    agent_id: form.defaultAgentId.trim(),
+    container_base_name: form.containerName.trim(),
+    ports: compactPorts(form),
+    env: compactEnv(form),
+    volumes: compactVolumes(form),
+    network_ids: [...new Set(form.networkIds.map((id) => id.trim()).filter(Boolean))],
+    memory_limit_mb: Number(form.memoryLimitMb) || 0,
+    cpu_limit: Number(form.cpuLimit) || 0,
+    restart_policy: form.restartPolicy.trim() || 'unless-stopped',
+  }
+
+  if (!payload.agent_id || !payload.container_base_name) {
+    throw new Error('Agent 和容器名不能为空')
+  }
+  if (Number(payload.memory_limit_mb) < 0) {
+    throw new Error('最大内存不能为负数')
+  }
+  if (Number(payload.cpu_limit) < 0) {
+    throw new Error('最大 CPU 不能为负数')
+  }
   return payload
 }
 

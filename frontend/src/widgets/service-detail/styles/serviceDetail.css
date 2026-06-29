@@ -302,6 +302,16 @@
   font-family: 'JetBrains Mono', monospace;
 }
 
+.service-detail-page .environment-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0 0 8px;
+  font-size: 13px;
+  color: #64748b;
+}
+
 .service-detail-deploy-dialog .deploy-dialog-content {
   padding: 8px 0;
 }
