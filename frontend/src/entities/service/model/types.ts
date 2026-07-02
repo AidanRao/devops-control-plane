@@ -43,6 +43,7 @@ export interface DockerService {
 export interface ServiceEnvironmentPayload {
   agent_id: string
   container_base_name: string
+  remark?: string | null
   ports: string[]
   env: Record<string, string>
   volumes: string[]
@@ -90,6 +91,7 @@ export interface ServicePayload {
   health_check_timeout_seconds: number
   health_check_interval_seconds: number
   health_check_retries: number
+  enabled_environment_names: string[]
 }
 
 export type ParsedComposeServiceConfig = ServicePayload
@@ -103,6 +105,7 @@ export interface ContainerPort {
 
 export interface ContainerResourceUsage {
   cpu_percent?: number | null
+  cpu_limit?: number | null
   memory_usage: string
   memory_limit: string
   memory_percent?: number | null

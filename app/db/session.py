@@ -99,6 +99,20 @@ def ensure_build_columns(target_engine) -> None:
             if column not in existing
         )
 
+    if "service_environments" in table_names:
+        existing = {column["name"] for column in inspector.get_columns("service_environments")}
+        service_environment_additions = {
+            "remark": (
+                "ALTER TABLE service_environments ADD COLUMN "
+                "remark VARCHAR(100) NOT NULL DEFAULT ''"
+            ),
+        }
+        statements.extend(
+            statement
+            for column, statement in service_environment_additions.items()
+            if column not in existing
+        )
+
     if "deployment_steps" in table_names:
         existing = {column["name"] for column in inspector.get_columns("deployment_steps")}
         deployment_step_additions = {

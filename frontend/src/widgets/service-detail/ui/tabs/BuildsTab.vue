@@ -24,7 +24,6 @@ const emit = defineEmits<{
   build: []
   loadBranches: []
   'page-change': [page: number]
-  rollback: [build: ImageBuild]
 }>()
 
 const router = useRouter()
@@ -110,7 +109,6 @@ function viewBuild(buildId: string) {
               <td>{{ build.created_at }}</td>
               <td class="table-actions">
                 <a @click="viewBuild(build.id)">查看</a>
-                <a @click="emit('rollback', build)">回滚</a>
               </td>
             </tr>
           </tbody>

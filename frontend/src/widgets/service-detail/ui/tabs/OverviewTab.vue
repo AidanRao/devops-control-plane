@@ -1,6 +1,21 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ElTag, ElTable, ElTableColumn } from 'element-plus'
+import { useRouter } from 'vue-router'
+import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElMessage, ElTag } from 'element-plus'
+import {
+  ArrowRight,
+  CircleCheck,
+  Clock,
+  Document,
+  DocumentCopy,
+  InfoFilled,
+  MoreFilled,
+  RefreshRight,
+  Tickets,
+  Upload,
+  View,
+  Warning,
+} from '@element-plus/icons-vue'
 import type { Deployment } from '@/entities/deployment'
 import type { ImageBuild } from '@/entities/image-build'
 import type { ContainerStatus, DockerService, ServiceEnvironment } from '@/entities/service'
@@ -10,16 +25,30 @@ const props = defineProps<{
   deployments: Deployment[]
   imageBuilds: ImageBuild[]
   environmentStatuses: Record<string, ContainerStatus | null>
+  restarting?: boolean
 }>()
 
+const emit = defineEmits<{
+  (e: 'view-all-deployments'): void
+  (e: 'view-all-builds'): void
+  (e: 'view-logs', environmentName: string): void
+  (e: 'view-deployments', environmentName: string): void
+  (e: 'restart-environment', environmentName: string): void
+  (e: 'configure-environment', environmentName: string): void
+  (e: 'stop-environment', environmentName: string): void
+}>()
+
+const router = useRouter()
 const environments = computed(() => props.service?.environments.filter((item) => item.enabled) ?? [])
 const latestBuild = computed(() => props.imageBuilds[0] ?? null)
 const latestDeployment = computed(() => props.deployments[0] ?? null)
+const recentBuilds = computed(() => props.imageBuilds.slice(0, 3))
+const recentDeployments = computed(() => props.deployments.slice(0, 3))
 
 function statusType(status: string): 'success' | 'warning' | 'danger' | 'info' {
   if (status === 'Succeeded' || status === 'running') return 'success'
   if (status === 'Failed' || status === 'exited' || status === 'dead') return 'danger'
-  if (status === 'Running' || status === 'Pending') return 'warning'
+  if (status === 'Running' || status === 'Pending' || status === 'Unknown') return 'warning'
   return 'info'
 }
 
@@ -31,85 +60,412 @@ function environmentStatus(environment: ServiceEnvironment) {
   return props.environmentStatuses[environment.environment_name] ?? null
 }
 
-function environmentPorts(environment: ServiceEnvironment) {
+function displayStatus(environment: ServiceEnvironment) {
   const status = environmentStatus(environment)
-  if (status?.ports.length) {
-    return status.ports
-      .map((port) => `${port.public_port || '-'}:${port.private_port}/${port.type}`)
-      .join(', ')
+  if (!status) return 'Unknown'
+  return status.exists ? status.status : 'Not Found'
+}
+
+function displayImage(environment: ServiceEnvironment) {
+  const status = environmentStatus(environment)
+  const deployment = latestDeploymentFor(environment)
+  const image = status?.image || deployment?.resolved_image || ''
+  if (!image) return '-'
+  const last = image.split('/').pop() || image
+  const serviceName = props.service?.name?.trim()
+  if (serviceName && last.startsWith(`${serviceName}-`)) {
+    return last.slice(serviceName.length + 1)
   }
-  return environment.ports.length ? environment.ports.join(', ') : '-'
+  return last
+}
+
+function memoryText(environment: ServiceEnvironment) {
+  const status = environmentStatus(environment)
+  const usage = status?.resources?.memory_usage || '-'
+  const limit = status?.resources?.memory_limit || (
+    environment.memory_limit_mb > 0 ? `${environment.memory_limit_mb} MB` : '不限制'
+  )
+  return `${usage} / ${limit}`
+}
+
+function memoryPercent(environment: ServiceEnvironment) {
+  const value = environmentStatus(environment)?.resources?.memory_percent
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0
+}
+
+function cpuPercent(environment: ServiceEnvironment) {
+  const value = environmentStatus(environment)?.resources?.cpu_percent
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0
+}
+
+function cpuLimit(environment: ServiceEnvironment) {
+  const value = environmentStatus(environment)?.resources?.cpu_limit ?? environment.cpu_limit
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
+}
+
+function cpuLimitText(environment: ServiceEnvironment) {
+  const value = cpuLimit(environment)
+  if (!value) return '不限制'
+  return `${Number.isInteger(value) ? value : value.toFixed(2)} vCPU`
+}
+
+function lastDeployTime(environment: ServiceEnvironment) {
+  const deployment = latestDeploymentFor(environment)
+  return formatMinuteTime(deployment?.finished_at || deployment?.started_at || deployment?.created_at)
+}
+
+function formatMinuteTime(value?: string | null) {
+  if (!value) return '-'
+  const normalized = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? value : `${value}Z`
+  const date = new Date(normalized)
+  if (Number.isNaN(date.getTime())) return '-'
+  const pad = (part: number) => String(part).padStart(2, '0')
+  return [
+    date.getFullYear(),
+    pad(date.getMonth() + 1),
+    pad(date.getDate()),
+  ].join('-') + ` ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function portsText(environment: ServiceEnvironment) {
+  if (!environment.ports.length) return '-'
+  return environment.ports.join(', ')
+}
+
+function healthCheckLabel(environment: ServiceEnvironment) {
+  if (!props.service?.health_check_port) return '跳过'
+  const status = environmentStatus(environment)
+  if (!status) return '未知'
+  return status.running ? '通过' : '未通过'
+}
+
+function healthCheckPassed(environment: ServiceEnvironment) {
+  return healthCheckLabel(environment) === '通过'
+}
+
+function canRestartEnvironment(environment: ServiceEnvironment) {
+  const status = environmentStatus(environment)
+  return Boolean(status?.exists)
+}
+
+function handleMoreAction(command: string, environment: ServiceEnvironment) {
+  if (command === 'config') {
+    emit('configure-environment', environment.environment_name)
+    return
+  }
+  if (command === 'stop') {
+    emit('stop-environment', environment.environment_name)
+  }
+}
+
+function imageLabel(image?: string | null) {
+  if (!image) return '-'
+  const last = image.split('/').pop() || image
+  const serviceName = props.service?.name?.trim()
+  if (serviceName && last.startsWith(`${serviceName}-`)) {
+    return last.slice(serviceName.length + 1)
+  }
+  return last
+}
+
+async function copyImageRepository() {
+  if (!props.service?.image_repository) return
+  try {
+    await navigator.clipboard.writeText(props.service.image_repository)
+    ElMessage.success('镜像仓库已复制')
+  } catch {
+    ElMessage.error('复制失败')
+  }
+}
+
+async function copyValue(value: string, message: string) {
+  if (!value || value === '-') return
+  try {
+    await navigator.clipboard.writeText(value)
+    ElMessage.success(message)
+  } catch {
+    ElMessage.error('复制失败')
+  }
+}
+
+function openDeployment(deployment: Deployment) {
+  router.push({ name: 'deployment-detail', params: { deploymentId: deployment.id } })
+}
+
+function openBuild(build: ImageBuild) {
+  router.push({ name: 'image-build-detail', params: { buildId: build.id } })
 }
 </script>
 
 <template>
   <div class="overview-content">
-    <section class="detail-section">
-      <h3 class="section-title">基础信息</h3>
-      <div class="overview-summary-grid">
-        <div class="summary-item">
-          <span>服务名称</span>
-          <strong>{{ service?.name || '-' }}</strong>
-        </div>
-        <div class="summary-item">
-          <span>镜像仓库</span>
-          <strong class="mono">{{ service?.image_repository || '-' }}</strong>
-        </div>
-        <div class="summary-item">
-          <span>构建状态</span>
-          <strong>{{ service?.build_enabled ? '已启用' : '未启用' }}</strong>
-        </div>
-        <div class="summary-item">
-          <span>健康检查</span>
-          <strong>{{ service?.health_check_port ? `${service.health_check_path} :${service.health_check_port}` : '跳过' }}</strong>
-        </div>
-      </div>
-    </section>
-
-    <div class="overview-two-column">
-      <section class="detail-section">
-        <h3 class="section-title">最近构建</h3>
-        <div v-if="latestBuild" class="summary-list">
-          <div><span>镜像标签</span><strong>{{ latestBuild.image_tag }}</strong></div>
-          <div><span>分支</span><strong>{{ latestBuild.git_branch }}</strong></div>
-          <div><span>状态</span><ElTag size="small" :type="statusType(latestBuild.status)">{{ latestBuild.status }}</ElTag></div>
-          <div><span>时间</span><strong>{{ latestBuild.created_at }}</strong></div>
-        </div>
-        <div v-else class="empty-state">暂无构建记录</div>
-      </section>
-
-      <section class="detail-section">
-        <h3 class="section-title">最近发布</h3>
-        <div v-if="latestDeployment" class="summary-list">
-          <div><span>环境</span><strong>{{ latestDeployment.environment_name }}</strong></div>
-          <div><span>镜像标签</span><strong>{{ latestDeployment.image_tag }}</strong></div>
-          <div><span>状态</span><ElTag size="small" :type="statusType(latestDeployment.status)">{{ latestDeployment.status }}</ElTag></div>
-          <div><span>时间</span><strong>{{ latestDeployment.created_at }}</strong></div>
-        </div>
-        <div v-else class="empty-state">暂无发布记录</div>
-      </section>
-    </div>
-
-    <section class="detail-section">
-      <h3 class="section-title">环境概览</h3>
-      <ElTable v-if="environments.length" :data="environments" size="small">
-        <ElTableColumn prop="environment_name" label="环境" width="120" />
-        <ElTableColumn label="镜像标签" min-width="140">
-          <template #default="{ row }">{{ latestDeploymentFor(row)?.image_tag || '-' }}</template>
-        </ElTableColumn>
-        <ElTableColumn label="容器状态" width="130">
-          <template #default="{ row }">
-            <ElTag size="small" :type="statusType(environmentStatus(row)?.status || 'Unknown')">
-              {{ environmentStatus(row)?.exists ? environmentStatus(row)?.status : 'Not Found' }}
+    <div class="overview-dashboard">
+      <section class="environment-overview-grid">
+        <article
+          v-for="environment in environments"
+          :key="environment.id"
+          class="environment-overview-card"
+        >
+          <div class="environment-card-head">
+            <div class="environment-card-title">
+              <strong>{{ environment.environment_name }}</strong>
+              <span v-if="environment.remark" class="environment-remark">{{ environment.remark }}</span>
+            </div>
+            <ElTag size="small" :type="statusType(displayStatus(environment))">
+              {{ displayStatus(environment) }}
             </ElTag>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn label="端口" min-width="180">
-          <template #default="{ row }">{{ environmentPorts(row) }}</template>
-        </ElTableColumn>
-        <ElTableColumn prop="container_name" label="容器名" min-width="220" show-overflow-tooltip />
-      </ElTable>
-      <div v-else class="empty-state">暂无可用环境</div>
-    </section>
+          </div>
+          <div class="environment-card-primary">
+            <div class="environment-info-cell">
+              <span>镜像版本</span>
+              <div class="environment-copyable">
+                <strong class="mono truncate">{{ displayImage(environment) }}</strong>
+                <ElButton
+                  v-if="displayImage(environment) !== '-'"
+                  :icon="DocumentCopy"
+                  class="compact-copy-button"
+                  size="small"
+                  text
+                  aria-label="复制镜像版本"
+                  @click="copyValue(displayImage(environment), '镜像版本已复制')"
+                />
+              </div>
+            </div>
+            <div class="environment-info-cell">
+              <span>容器名</span>
+              <div class="environment-copyable">
+                <strong class="mono truncate">{{ environment.container_name }}</strong>
+                <ElButton
+                  :icon="DocumentCopy"
+                  class="compact-copy-button"
+                  size="small"
+                  text
+                  aria-label="复制容器名"
+                  @click="copyValue(environment.container_name, '容器名已复制')"
+                />
+              </div>
+            </div>
+            <div class="environment-info-cell">
+              <span>部署时间</span>
+              <strong class="mono truncate">{{ lastDeployTime(environment) }}</strong>
+            </div>
+            <div class="environment-info-cell">
+              <span>健康检查</span>
+              <strong class="environment-health" :class="{ 'is-ok': healthCheckPassed(environment) }">
+                <el-icon>
+                  <CircleCheck v-if="healthCheckPassed(environment)" />
+                  <Warning v-else />
+                </el-icon>
+                {{ healthCheckLabel(environment) }}
+              </strong>
+            </div>
+          </div>
+          <div class="environment-card-metrics">
+            <div class="environment-meter">
+              <span>CPU 使用率</span>
+              <strong>{{ Math.round(cpuPercent(environment)) }}%</strong>
+              <em>{{ cpuPercent(environment).toFixed(2) }} / {{ cpuLimitText(environment) }}</em>
+              <div class="meter-line">
+                <i :style="{ width: `${cpuPercent(environment)}%` }" />
+              </div>
+            </div>
+            <div class="environment-meter">
+              <span>内存使用率</span>
+              <strong>{{ Math.round(memoryPercent(environment)) }}%</strong>
+              <em>{{ memoryText(environment) }}</em>
+              <div class="meter-line">
+                <i :style="{ width: `${memoryPercent(environment)}%` }" />
+              </div>
+            </div>
+            <div class="environment-info-cell environment-port-cell">
+              <span>端口</span>
+              <strong class="mono truncate">{{ portsText(environment) }}</strong>
+            </div>
+          </div>
+          <div class="environment-card-actions">
+            <ElButton
+              link
+              type="primary"
+              size="small"
+              class="environment-action-button"
+              @click="emit('view-logs', environment.environment_name)"
+            >
+              <el-icon><View /></el-icon>
+              查看日志
+            </ElButton>
+            <ElButton
+              link
+              type="primary"
+              size="small"
+              class="environment-action-button"
+              @click="emit('view-deployments', environment.environment_name)"
+            >
+              <el-icon><Tickets /></el-icon>
+              发布记录
+            </ElButton>
+            <ElButton
+              link
+              type="primary"
+              size="small"
+              class="environment-action-button"
+              :loading="restarting"
+              :disabled="!canRestartEnvironment(environment)"
+              @click="emit('restart-environment', environment.environment_name)"
+            >
+              <el-icon><RefreshRight /></el-icon>
+              重启
+            </ElButton>
+            <ElDropdown
+              trigger="click"
+              @command="(command: string) => handleMoreAction(command, environment)"
+            >
+              <ElButton
+                size="small"
+                class="environment-more-button"
+              >
+                更多操作
+                <el-icon><MoreFilled /></el-icon>
+              </ElButton>
+              <template #dropdown>
+                <ElDropdownMenu>
+                  <ElDropdownItem command="config">
+                    <el-icon><Document /></el-icon>
+                    环境配置
+                  </ElDropdownItem>
+                  <ElDropdownItem
+                    command="stop"
+                    :disabled="!canRestartEnvironment(environment)"
+                  >
+                    <el-icon><Warning /></el-icon>
+                    停止容器
+                  </ElDropdownItem>
+                </ElDropdownMenu>
+              </template>
+            </ElDropdown>
+          </div>
+        </article>
+        <div v-if="!environments.length" class="empty-state">暂无可用环境</div>
+      </section>
+
+      <aside class="overview-side-cards">
+        <section class="compact-card">
+          <div class="compact-card-head">
+            <h3>
+              <el-icon><InfoFilled /></el-icon>
+              基础信息
+            </h3>
+          </div>
+          <div class="compact-description">
+            <div>
+              <span>服务名称</span>
+              <strong>{{ service?.name || '-' }}</strong>
+            </div>
+            <div>
+              <span>镜像仓库</span>
+              <div class="copyable-value">
+                <strong class="mono wrap-text">{{ service?.image_repository || '-' }}</strong>
+                <ElButton
+                  v-if="service?.image_repository"
+                  :icon="DocumentCopy"
+                  class="compact-copy-button"
+                  size="small"
+                  text
+                  aria-label="复制镜像仓库"
+                  @click="copyImageRepository"
+                />
+              </div>
+            </div>
+            <div>
+              <span>构建状态</span>
+              <strong>{{ service?.build_enabled ? '已启用' : '未启用' }}</strong>
+            </div>
+            <div>
+              <span>健康检查</span>
+              <strong>{{ service?.health_check_port ? `${service.health_check_path} :${service.health_check_port}` : '跳过' }}</strong>
+            </div>
+          </div>
+        </section>
+
+        <section class="compact-card">
+          <div class="compact-card-head">
+            <h3>
+              <el-icon><Upload /></el-icon>
+              最近发布
+            </h3>
+            <ElButton
+              link
+              type="primary"
+              size="small"
+              class="compact-link-button"
+              @click="emit('view-all-deployments')"
+            >
+              查看全部
+              <el-icon><ArrowRight /></el-icon>
+            </ElButton>
+          </div>
+          <div v-if="latestDeployment" class="compact-table">
+            <div class="compact-table-row compact-table-head">
+              <span>环境</span>
+              <span>镜像</span>
+              <span>状态</span>
+            </div>
+            <div
+              v-for="deployment in recentDeployments"
+              :key="deployment.id"
+              class="compact-table-row"
+              role="button"
+              tabindex="0"
+              @click="openDeployment(deployment)"
+              @keydown.enter="openDeployment(deployment)"
+            >
+              <strong>{{ deployment.environment_name }}</strong>
+              <span class="mono truncate">{{ imageLabel(deployment.resolved_image || deployment.image_tag) }}</span>
+              <ElTag size="small" :type="statusType(deployment.status)">{{ deployment.status }}</ElTag>
+            </div>
+          </div>
+          <div v-else class="empty-state">暂无发布记录</div>
+        </section>
+
+        <section class="compact-card">
+          <div class="compact-card-head">
+            <h3>
+              <el-icon><Clock /></el-icon>
+              最近构建
+            </h3>
+            <ElButton
+              link
+              type="primary"
+              size="small"
+              class="compact-link-button"
+              @click="emit('view-all-builds')"
+            >
+              查看全部
+              <el-icon><ArrowRight /></el-icon>
+            </ElButton>
+          </div>
+          <div v-if="latestBuild" class="compact-table">
+            <div class="compact-table-row compact-table-head">
+              <span>镜像标签</span>
+              <span>状态</span>
+              <span>构建时间</span>
+            </div>
+            <div
+              v-for="build in recentBuilds"
+              :key="build.id"
+              class="compact-table-row"
+              role="button"
+              tabindex="0"
+              @click="openBuild(build)"
+              @keydown.enter="openBuild(build)"
+            >
+              <strong class="truncate">{{ build.image_tag }}</strong>
+              <ElTag size="small" :type="statusType(build.status)">{{ build.status }}</ElTag>
+              <span class="truncate">{{ build.created_at }}</span>
+            </div>
+          </div>
+          <div v-else class="empty-state">暂无构建记录</div>
+        </section>
+      </aside>
+    </div>
   </div>
 </template>

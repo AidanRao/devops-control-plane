@@ -9,7 +9,7 @@ import {
   parseComposeServiceConfig,
   type BuildPlatform,
 } from '@/entities/service'
-import { fetchProject, type Project } from '@/entities/project'
+import { fetchProject, fetchProjectEnvironments, type Project, type ProjectEnvironment } from '@/entities/project'
 import { fetchProjectNetworks, type ProjectNetwork } from '@/entities/project-network'
 import {
   fetchBuildPrecheck,
@@ -52,6 +52,7 @@ const router = useRouter()
 
 const activeStep = ref(0)
 const project = ref<Project | null>(null)
+const projectEnvironments = ref<ProjectEnvironment[]>([])
 const agents = ref<AgentInfo[]>([])
 const repositories = ref<ImageRepository[]>([])
 const networks = ref<ProjectNetwork[]>([])
@@ -86,19 +87,25 @@ const precheckState = computed<'idle' | 'running' | 'passed' | 'failed' | 'stale
 async function load() {
   loading.value = true
   try {
-    const [projectData, agentData, repositoryData, networkData] = await Promise.all([
+    const [projectData, environmentData, agentData, repositoryData, networkData] = await Promise.all([
       fetchProject(props.projectId),
+      fetchProjectEnvironments(props.projectId),
       fetchAgents(),
       fetchImageRepositories(),
       fetchProjectNetworks(props.projectId),
     ])
     project.value = projectData
+    projectEnvironments.value = environmentData
     agents.value = agentData
     repositories.value = repositoryData
     networks.value = networkData
     const firstAgentId = agentData[0]?.device_id ?? ''
     if (!form.defaultAgentId) form.defaultAgentId = firstAgentId
     if (!form.buildAgentId) form.buildAgentId = firstAgentId
+    if (!form.enabledEnvironmentNames.length) {
+      const defaultEnvironment = environmentData.find((environment) => environment.is_default) ?? environmentData[0]
+      form.enabledEnvironmentNames = defaultEnvironment ? [defaultEnvironment.name] : []
+    }
   } catch (error: any) {
     ElMessage.error(error?.response?.data?.detail || '加载新建服务页面失败')
   } finally {
@@ -368,6 +375,7 @@ onBeforeUnmount(stopPrecheckPolling)
           v-else-if="activeStep === 2"
           :form="form"
           :networks="networks"
+          :project-environments="projectEnvironments"
           :disabled="saving"
           @add-port="addPort"
           @remove-port="removePort"

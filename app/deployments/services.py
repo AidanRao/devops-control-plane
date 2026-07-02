@@ -94,8 +94,8 @@ def parse_compose_service_config(
         "volumes": _parse_compose_volumes(service_config.get("volumes")),
         "network_ids": [],
         "restart_policy": str(service_config.get("restart") or "unless-stopped").strip(),
-        "memory_limit_mb": 0,
-        "cpu_limit": 0,
+        "memory_limit_mb": 1024,
+        "cpu_limit": 2,
         "health_check_port": 0,
         "health_check_path": "/",
         "health_check_timeout_seconds": 5,
@@ -476,8 +476,8 @@ class ServiceService:
             env=dict(values.get("env") or {}),
             volumes=list(values.get("volumes") or []),
             network_ids=[str(item).strip() for item in list(values.get("network_ids") or [])],
-            memory_limit_mb=int(values.get("memory_limit_mb") or 0),
-            cpu_limit=float(values.get("cpu_limit") or 0),
+            memory_limit_mb=int(values.get("memory_limit_mb") or 1024),
+            cpu_limit=float(values.get("cpu_limit") or 2),
             restart_policy=str(values.get("restart_policy") or "unless-stopped").strip(),
             health_check_port=int(values.get("health_check_port") or 0),
             health_check_path=str(values.get("health_check_path") or "/").strip(),
@@ -498,6 +498,15 @@ class ServiceService:
                 values={**values, "agent_id": agent_id, "container_base_name": container_base_name},
             )
         )
+        enabled_environment_names = [
+            slugify_name(str(name))
+            for name in list(values.get("enabled_environment_names") or [])
+            if str(name or "").strip()
+        ]
+        for environment_name in dict.fromkeys([default_environment.name, *enabled_environment_names]):
+            if environment_name == default_environment.name:
+                continue
+            self.enable_environment(project_id, saved.id, environment_name)
         return self._attach_service_details(saved)
 
     def update_service(
@@ -619,6 +628,8 @@ class ServiceService:
                 environment.cpu_limit = float(value or 0)
             elif key == "restart_policy":
                 environment.restart_policy = str(value or "unless-stopped").strip()
+            elif key == "remark":
+                environment.remark = str(value or "").strip()
         environment.container_name = make_container_name(
             project.slug,
             environment.environment_name,
@@ -664,12 +675,13 @@ class ServiceService:
             agent_id=str(values.get("agent_id") or service.default_agent_id or "").strip(),
             container_base_name=container_base_name,
             container_name=make_container_name(project.slug, environment_name, container_base_name),
+            remark=str(values.get("remark") or "").strip(),
             ports=list(values.get("ports") or []),
             env=dict(values.get("env") or {}),
             volumes=list(values.get("volumes") or []),
             network_ids=[str(item).strip() for item in list(values.get("network_ids") or [])],
-            memory_limit_mb=int(values.get("memory_limit_mb") or 0),
-            cpu_limit=float(values.get("cpu_limit") or 0),
+            memory_limit_mb=int(values.get("memory_limit_mb") or 1024),
+            cpu_limit=float(values.get("cpu_limit") or 2),
             restart_policy=str(values.get("restart_policy") or "unless-stopped").strip(),
             enabled=True,
         )
@@ -685,10 +697,13 @@ class ServiceService:
             raise ValueError("unknown agent")
         if not environment.container_base_name:
             raise ValueError("container base name is required")
-        if environment.memory_limit_mb < 0:
-            raise ValueError("memory limit must not be negative")
-        if environment.cpu_limit < 0:
-            raise ValueError("cpu limit must not be negative")
+        environment.remark = environment.remark.strip()
+        if len(environment.remark) > 100:
+            raise ValueError("environment remark must be at most 100 characters")
+        if environment.memory_limit_mb < 1:
+            raise ValueError("memory limit must be at least 1 MB")
+        if environment.cpu_limit <= 0:
+            raise ValueError("cpu limit must be greater than 0")
         cleaned_network_ids = [network_id for network_id in environment.network_ids if network_id]
         if len(cleaned_network_ids) != len(set(cleaned_network_ids)):
             raise ValueError("duplicate project network")
@@ -752,10 +767,10 @@ class ServiceService:
             raise ValueError("health check interval must not be negative")
         if service.health_check_retries <= 0:
             raise ValueError("health check retries must be positive")
-        if service.memory_limit_mb < 0:
-            raise ValueError("memory limit must not be negative")
-        if service.cpu_limit < 0:
-            raise ValueError("cpu limit must not be negative")
+        if service.memory_limit_mb < 1:
+            raise ValueError("memory limit must be at least 1 MB")
+        if service.cpu_limit <= 0:
+            raise ValueError("cpu limit must be greater than 0")
         cleaned_network_ids = [network_id for network_id in service.network_ids if network_id]
         if len(cleaned_network_ids) != len(set(cleaned_network_ids)):
             raise ValueError("duplicate project network")

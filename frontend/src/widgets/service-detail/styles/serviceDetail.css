@@ -50,18 +50,6 @@
   overflow-y: auto;
 }
 
-.service-detail-page .overview-tab-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 20px;
-  align-items: start;
-  padding: 20px 0;
-}
-
-.service-detail-page .overview-main {
-  min-width: 0;
-}
-
 .service-detail-page .overview-content,
 .service-detail-page .deploy-content,
 .service-detail-page .builds-content,
@@ -87,10 +75,6 @@
   padding: 16px 0 0;
 }
 
-.service-detail-page .overview-tab-layout .overview-content {
-  padding: 0;
-}
-
 .service-detail-page .section-title {
   margin: 0 0 16px;
   font-size: 16px;
@@ -108,10 +92,394 @@
   padding: 20px;
 }
 
-.service-detail-page .overview-summary-grid {
+.service-detail-page .overview-dashboard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 420px;
+  gap: 20px;
+  align-items: start;
+}
+
+.service-detail-page .environment-overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.service-detail-page .environment-overview-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 184px;
+  padding: 14px 16px 12px;
+  background: #ffffff;
+  border: 1px solid #cfdaf0;
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.04);
+}
+
+.service-detail-page .environment-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.service-detail-page .environment-card-title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.service-detail-page .environment-card-title strong {
+  min-width: 0;
+  overflow: hidden;
+  padding: 4px 8px;
+  font-size: 15px;
+  line-height: 1.2;
+  color: #0f4fd6;
+  background: #edf4ff;
+  border-radius: 4px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-detail-page .environment-remark {
+  overflow: hidden;
+  max-width: 180px;
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #2563eb;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: #eaf2ff;
+  border-radius: 4px;
+}
+
+.service-detail-page .environment-card-primary {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  padding: 12px 10px;
+  border: 1px solid #e5eaf4;
+  border-radius: 4px;
+}
+
+.service-detail-page .environment-info-cell {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 7px;
+  padding: 0 12px;
+}
+
+.service-detail-page .environment-info-cell span,
+.service-detail-page .environment-meter span {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.service-detail-page .environment-info-cell strong {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.35;
+  color: #111827;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-detail-page .environment-copyable {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+}
+
+.service-detail-page .environment-copyable strong {
+  flex: 0 1 auto;
+}
+
+.service-detail-page .environment-health {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #d97706;
+}
+
+.service-detail-page .environment-health.is-ok {
+  color: #16a34a;
+}
+
+.service-detail-page .environment-health .el-icon {
+  font-size: 15px;
+}
+
+.service-detail-page .environment-card-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  padding: 0;
+  border: 1px solid #e5eaf4;
+  border-radius: 4px;
+}
+
+.service-detail-page .environment-meter {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 5px;
+  align-items: center;
+  padding: 10px 12px;
+}
+
+.service-detail-page .environment-meter + .environment-meter,
+.service-detail-page .environment-card-metrics .environment-info-cell {
+  border-left: 1px solid #edf2f7;
+}
+
+.service-detail-page .environment-meter strong {
+  font-size: 16px;
+  line-height: 1;
+  color: #111827;
+}
+
+.service-detail-page .environment-meter em {
+  overflow: hidden;
+  font-size: 11px;
+  font-style: normal;
+  color: #64748b;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-detail-page .meter-line {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  height: 6px;
+  background: #edf2f7;
+  border-radius: 999px;
+}
+
+.service-detail-page .meter-line i {
+  display: block;
+  height: 100%;
+  background: #2563eb;
+  border-radius: inherit;
+}
+
+.service-detail-page .environment-metric-slot {
+  display: none;
+}
+
+.service-detail-page .environment-port-cell {
+  justify-content: center;
+  padding: 10px 12px;
+}
+
+.service-detail-page .environment-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 16px;
+  margin: 2px -16px -12px;
+  padding: 9px 14px;
+  background: #f8fafc;
+  border-top: 1px solid #e5eaf4;
+  border-radius: 0 0 6px 6px;
+}
+
+.service-detail-page .environment-action-button,
+.service-detail-page .environment-more-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.service-detail-page .environment-action-button {
+  padding: 0;
+}
+
+.service-detail-page .environment-action-button .el-icon,
+.service-detail-page .environment-more-button .el-icon {
+  margin: 0;
+  font-size: 13px;
+}
+
+.service-detail-page .environment-more-button {
+  padding: 0 10px;
+  color: #334155;
+  background: #ffffff;
+  border-color: #d9e2ef;
+}
+
+.service-detail-page .overview-side-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.service-detail-page .compact-card {
+  min-width: 0;
+  padding: 14px 16px 16px;
+  background: #ffffff;
+  border: 1px solid #dfe5ee;
+  border-radius: 6px;
+}
+
+.service-detail-page .compact-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
+  margin-bottom: 10px;
+}
+
+.service-detail-page .compact-card-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.service-detail-page .compact-card-head .el-icon {
+  font-size: 14px;
+  color: #2563eb;
+}
+
+.service-detail-page .compact-link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.service-detail-page .compact-link-button .el-icon {
+  margin-left: 0;
+  font-size: 12px;
+}
+
+.service-detail-page .compact-description {
+  display: grid;
+  gap: 9px;
+}
+
+.service-detail-page .compact-description > div {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.service-detail-page .compact-description span,
+.service-detail-page .compact-table-head span {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.service-detail-page .compact-description strong {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #1f2937;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-detail-page .compact-description .wrap-text {
+  overflow: visible;
+  word-break: break-all;
+  white-space: normal;
+}
+
+.service-detail-page .copyable-value {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-start;
+  align-items: start;
+  min-width: 0;
+}
+
+.service-detail-page .copyable-value strong {
+  flex: 0 1 auto;
+  max-width: calc(100% - 28px);
+}
+
+.service-detail-page .compact-copy-button {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0;
+  color: #64748b;
+}
+
+.service-detail-page .compact-copy-button:hover {
+  color: #2563eb;
+  background: #eff6ff;
+}
+
+.service-detail-page .compact-table {
+  display: grid;
+  border-top: 1px solid #eef2f7;
+}
+
+.service-detail-page .compact-table-row {
+  display: grid;
+  grid-template-columns: minmax(62px, 0.8fr) minmax(0, 1.2fr) minmax(74px, 0.8fr);
+  gap: 10px;
+  align-items: center;
+  min-height: 32px;
+  border-bottom: 1px solid #eef2f7;
+}
+
+.service-detail-page .compact-table-row[role="button"] {
+  cursor: pointer;
+}
+
+.service-detail-page .compact-table-row[role="button"]:hover {
+  background: #f8fafc;
+}
+
+.service-detail-page .compact-table-row[role="button"]:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: -2px;
+}
+
+.service-detail-page .compact-table-row:last-child {
+  border-bottom: 0;
+}
+
+.service-detail-page .compact-table-row strong,
+.service-detail-page .compact-table-row span {
+  min-width: 0;
+  font-size: 12px;
+  color: #1f2937;
+}
+
+.service-detail-page .compact-table-row .el-tag {
+  justify-self: start;
+}
+
+.service-detail-page .truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .service-detail-page .summary-item,
@@ -154,6 +522,10 @@
   gap: 12px;
 }
 
+.service-detail-page .summary-list--single {
+  grid-template-columns: 1fr;
+}
+
 .service-detail-page .config-group {
   display: flex;
   flex-direction: column;
@@ -177,6 +549,81 @@
 .service-detail-page .config-group-head span {
   font-size: 12px;
   color: #64748b;
+}
+
+.service-detail-page .config-group-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.service-detail-page .environment-management {
+  padding: 16px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+}
+
+.service-detail-page .environment-management__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.service-detail-page .environment-management__head > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.service-detail-page .environment-management__head strong {
+  font-size: 14px;
+  color: #0f172a;
+}
+
+.service-detail-page .environment-management__head span {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.service-detail-page .environment-management__create {
+  display: flex;
+  min-width: 280px;
+  align-items: center;
+  gap: 8px;
+}
+
+.service-detail-page .environment-management__list {
+  display: grid;
+  gap: 8px;
+}
+
+.service-detail-page .environment-management__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+  padding: 8px 10px;
+  background: #f8fafc;
+  border: 1px solid #edf2f7;
+  border-radius: 6px;
+}
+
+.service-detail-page .environment-management__item > div {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.service-detail-page .environment-management__item strong {
+  font-size: 13px;
+  color: #0f172a;
 }
 
 .service-detail-page .runtime-toolbar {
@@ -415,11 +862,15 @@
     flex-direction: column;
   }
 
-  .service-detail-page .overview-tab-layout {
+  .service-detail-page .overview-dashboard {
     grid-template-columns: 1fr;
   }
 
-  .service-detail-page .overview-summary-grid,
+  .service-detail-page .overview-side-cards {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
   .service-detail-page .overview-two-column {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -430,6 +881,21 @@
 
   .service-detail-page .chart-grid {
     grid-template-columns: 1fr;
+  }
+
+  .service-detail-page .environment-card-primary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 14px;
+  }
+
+  .service-detail-page .environment-card-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 12px;
+  }
+
+  .service-detail-page .environment-card-actions {
+    flex-wrap: wrap;
+    gap: 10px 14px;
   }
 }
 
@@ -456,9 +922,22 @@
     align-items: stretch;
   }
 
-  .service-detail-page .overview-summary-grid,
   .service-detail-page .overview-two-column,
   .service-detail-page .summary-list {
     grid-template-columns: 1fr;
+  }
+
+  .service-detail-page .environment-card-primary,
+  .service-detail-page .environment-card-metrics,
+  .service-detail-page .overview-side-cards {
+    grid-template-columns: 1fr;
+  }
+
+  .service-detail-page .environment-metric-slot {
+    display: none;
+  }
+
+  .service-detail-page .environment-card-actions {
+    justify-content: flex-start;
   }
 }

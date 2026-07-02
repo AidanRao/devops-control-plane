@@ -50,8 +50,8 @@ const emit = defineEmits<{
       </div>
     </div>
     <div v-else class="grid grid-cols-1 gap-3 md:grid-cols-2">
-      <ElInputNumber v-model="form.memoryLimitMb" :min="0" controls-position="right" placeholder="最大内存 MB" />
-      <ElInputNumber v-model="form.cpuLimit" :min="0" :step="0.1" controls-position="right" placeholder="最大 CPU" />
+      <ElInputNumber v-model="form.memoryLimitMb" :min="1" controls-position="right" placeholder="最大内存 MB" />
+      <ElInputNumber v-model="form.cpuLimit" :min="0.1" :step="0.1" controls-position="right" placeholder="最大 CPU" />
       <ElSelect v-model="form.restartPolicy" placeholder="重启策略">
         <ElOption label="unless-stopped" value="unless-stopped" />
         <ElOption label="always" value="always" />

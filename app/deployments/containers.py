@@ -28,6 +28,7 @@ class ContainerPortMapping:
 @dataclass
 class ContainerResourceUsage:
     cpu_percent: Optional[float] = None
+    cpu_limit: Optional[float] = None
     memory_usage: str = ""
     memory_limit: str = ""
     memory_percent: Optional[float] = None
@@ -223,6 +224,8 @@ class ContainerRuntimeService:
         state = payload.get("State") or {}
         running = bool(state.get("Running"))
         resources = await self._read_resources(environment.agent_id, container_name) if running else None
+        if resources is not None:
+            resources.cpu_limit = float(environment.cpu_limit)
 
         return ContainerRuntimeStatus(
             agent_id=environment.agent_id,

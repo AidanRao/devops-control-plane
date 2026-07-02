@@ -150,6 +150,7 @@ def _service_environment_view(environment) -> ServiceEnvironmentView:
         agent_id=environment.agent_id,
         container_base_name=environment.container_base_name,
         container_name=environment.container_name,
+        remark=environment.remark,
         ports=environment.ports,
         env=environment.env,
         volumes=environment.volumes,
@@ -450,6 +451,7 @@ def _container_status_view(status) -> ContainerStatusView:
         resources=(
             ContainerResourceUsageView(
                 cpu_percent=status.resources.cpu_percent,
+                cpu_limit=status.resources.cpu_limit,
                 memory_usage=status.resources.memory_usage,
                 memory_limit=status.resources.memory_limit,
                 memory_percent=status.resources.memory_percent,

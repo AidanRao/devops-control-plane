@@ -126,6 +126,15 @@ describe('service creation wizard', () => {
     })
   })
 
+  it('serializes enabled project environments', () => {
+    const form = createValidBuildForm()
+    form.enabledEnvironmentNames = ['dev', 'prod']
+
+    expect(serviceConfigFormToPayload(form)).toMatchObject({
+      enabled_environment_names: ['dev', 'prod'],
+    })
+  })
+
   it('renders selected networks in compose preview', () => {
     const form = createServiceConfigForm()
     Object.assign(form, {

@@ -53,13 +53,14 @@ class ServiceEnvironment:
     agent_id: str
     container_base_name: str
     container_name: str
+    remark: str = ""
     ports: List[str] = field(default_factory=list)
     env: Dict[str, str] = field(default_factory=dict)
     volumes: List[str] = field(default_factory=list)
     network_ids: List[str] = field(default_factory=list)
     networks: List[ProjectNetwork] = field(default_factory=list)
-    memory_limit_mb: int = 0
-    cpu_limit: float = 0
+    memory_limit_mb: int = 1024
+    cpu_limit: float = 2
     restart_policy: str = "unless-stopped"
     enabled: bool = True
     created_at: datetime = field(default_factory=utcnow)
@@ -89,8 +90,8 @@ class DockerService:
     volumes: List[str] = field(default_factory=list)
     network_ids: List[str] = field(default_factory=list)
     networks: List[ProjectNetwork] = field(default_factory=list)
-    memory_limit_mb: int = 0
-    cpu_limit: float = 0
+    memory_limit_mb: int = 1024
+    cpu_limit: float = 2
     restart_policy: str = "unless-stopped"
     health_check_port: int = 0
     health_check_path: str = "/"

@@ -7,6 +7,8 @@ import {
   fetchContainerResourceHistory,
   fetchContainerStatus,
   fetchService,
+  deleteServiceEnvironment,
+  enableServiceEnvironment,
   restartServiceContainer,
   stopServiceContainer,
   updateService,
@@ -24,7 +26,13 @@ import {
   fetchImageBuilds,
   type ImageBuild,
 } from '@/entities/image-build'
-import { fetchProject, type Project } from '@/entities/project'
+import {
+  createProjectEnvironment,
+  fetchProject,
+  fetchProjectEnvironments,
+  type Project,
+  type ProjectEnvironment,
+} from '@/entities/project'
 import { fetchProjectNetworks, type ProjectNetwork } from '@/entities/project-network'
 import { fetchAgents, type AgentInfo } from '@/entities/agent'
 import ServiceHeader from '@/widgets/service-detail/ui/ServiceHeader.vue'
@@ -59,6 +67,7 @@ const activeTab = computed({
 })
 
 const project = ref<Project | null>(null)
+const projectEnvironments = ref<ProjectEnvironment[]>([])
 const service = ref<DockerService | null>(null)
 const deployments = ref<Deployment[]>([])
 const imageBuilds = ref<ImageBuild[]>([])
@@ -238,14 +247,16 @@ const canStop = computed(() => containerStatus.value?.running === true)
 async function load() {
   loading.value = true
   try {
-    const [projectData, serviceData, imageBuildData, agentData, networkData] = await Promise.all([
+    const [projectData, environmentData, serviceData, imageBuildData, agentData, networkData] = await Promise.all([
       fetchProject(props.projectId),
+      fetchProjectEnvironments(props.projectId),
       fetchService(props.projectId, props.serviceId),
       fetchImageBuilds(props.projectId, props.serviceId, imageBuildPage.value, IMAGE_BUILD_PAGE_SIZE),
       fetchAgents(),
       fetchProjectNetworks(props.projectId),
     ])
     project.value = projectData
+    projectEnvironments.value = environmentData
     service.value = serviceData
     deployEnvironmentName.value = selectedEnvironmentName.value
     buildBranch.value = serviceData.default_git_branch || 'main'
@@ -362,10 +373,11 @@ async function refreshRuntime(showMessage = true) {
   }
 }
 
-async function stopContainer() {
+async function stopContainer(environmentName = selectedEnvironmentName.value) {
+  selectedEnvironmentName.value = environmentName
   stopping.value = true
   try {
-    await stopServiceContainer(props.projectId, props.serviceId, selectedEnvironmentName.value)
+    await stopServiceContainer(props.projectId, props.serviceId, environmentName)
     ElMessage.success('停止命令已执行')
     await refreshRuntime(false)
   } catch (e: any) {
@@ -375,16 +387,72 @@ async function stopContainer() {
   }
 }
 
-async function restartContainer() {
+async function restartContainer(environmentName = selectedEnvironmentName.value) {
+  selectedEnvironmentName.value = environmentName
   restarting.value = true
   try {
-    await restartServiceContainer(props.projectId, props.serviceId, selectedEnvironmentName.value)
+    await restartServiceContainer(props.projectId, props.serviceId, environmentName)
     ElMessage.success('重启命令已执行')
     await refreshRuntime(false)
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.detail || '重启容器失败')
   } finally {
     restarting.value = false
+  }
+}
+
+function openEnvironmentLogs(environmentName: string) {
+  selectedEnvironmentName.value = environmentName
+  activeTab.value = 'runtime'
+}
+
+function openEnvironmentDeployments(environmentName: string) {
+  deployEnvironmentName.value = environmentName
+  selectedEnvironmentName.value = environmentName
+  activeTab.value = 'deploy'
+}
+
+function openEnvironmentConfig(environmentName: string) {
+  selectedEnvironmentName.value = environmentName
+  activeTab.value = 'config'
+}
+
+async function enableEnvironment(environmentName: string) {
+  try {
+    await enableServiceEnvironment(props.projectId, props.serviceId, environmentName)
+    service.value = await fetchService(props.projectId, props.serviceId)
+    selectedEnvironmentName.value = environmentName
+    deployEnvironmentName.value = environmentName
+    ElMessage.success('服务环境已启用')
+    await refreshAllEnvironmentStatuses()
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.detail || '启用服务环境失败')
+  }
+}
+
+async function createEnvironment(environmentName: string) {
+  try {
+    await createProjectEnvironment(props.projectId, { name: environmentName })
+    projectEnvironments.value = await fetchProjectEnvironments(props.projectId)
+    networks.value = await fetchProjectNetworks(props.projectId)
+    await enableEnvironment(environmentName)
+    ElMessage.success('项目环境已添加')
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.detail || '添加项目环境失败')
+  }
+}
+
+async function deleteEnvironment() {
+  try {
+    const environmentName = selectedEnvironmentName.value
+    await deleteServiceEnvironment(props.projectId, props.serviceId, environmentName)
+    service.value = await fetchService(props.projectId, props.serviceId)
+    selectedEnvironmentName.value = service.value.default_environment_name || enabledServiceEnvironments.value[0]?.environment_name || 'dev'
+    deployEnvironmentName.value = selectedEnvironmentName.value
+    ElMessage.success('服务环境已删除')
+    await refreshAllEnvironmentStatuses()
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.detail || '删除服务环境失败')
   }
 }
 
@@ -530,6 +598,14 @@ watch(() => route.query.env, () => {
               :deployments="deployments"
               :image-builds="imageBuilds"
               :environment-statuses="environmentStatuses"
+              :restarting="restarting"
+              @view-all-deployments="() => { activeTab = 'deploy' }"
+              @view-all-builds="() => { activeTab = 'builds' }"
+              @view-logs="openEnvironmentLogs"
+              @view-deployments="openEnvironmentDeployments"
+              @restart-environment="restartContainer"
+              @configure-environment="openEnvironmentConfig"
+              @stop-environment="stopContainer"
             />
           </ElTabPane>
           <ElTabPane label="发布" name="deploy">
@@ -541,6 +617,7 @@ watch(() => route.query.env, () => {
               v-model:image-tag="imageTag"
               :deploying="deploying"
               @deploy="submitDeployment"
+              @rollback="() => ElMessage.info('发布回滚功能开发中')"
             />
           </ElTabPane>
           <ElTabPane label="构建" name="builds">
@@ -558,7 +635,6 @@ watch(() => route.query.env, () => {
               @build="submitImageBuild"
               @load-branches="loadImageBuildBranches"
               @page-change="loadImageBuilds"
-              @rollback="() => ElMessage.info('回滚功能开发中')"
             />
           </ElTabPane>
           <ElTabPane label="运行情况" name="runtime" class="service-detail-logs-pane">
@@ -599,6 +675,7 @@ watch(() => route.query.env, () => {
               :service="service"
               :environment-service="runtimeServiceView"
               :environment-name="selectedEnvironmentName"
+              :project-environments="projectEnvironments"
               :agents="agents"
               :networks="environmentNetworks"
               :editing-section="editingSection"
@@ -613,6 +690,9 @@ watch(() => route.query.env, () => {
               @remove-env="removeEnv"
               @add-volume="addVolume"
               @remove-volume="removeVolume"
+              @enable-environment="enableEnvironment"
+              @create-environment="createEnvironment"
+              @delete-environment="deleteEnvironment"
             />
           </ElTabPane>
         </ElTabs>

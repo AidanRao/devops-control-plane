@@ -232,6 +232,7 @@ service_environments = Table(
     Column("agent_id", String(200), nullable=False),
     Column("container_base_name", String(200), nullable=False),
     Column("container_name", String(300), nullable=False),
+    Column("remark", String(100), nullable=False, default=""),
     Column("ports", JSON, nullable=False, default=list),
     Column("env", JSON, nullable=False, default=dict),
     Column("volumes", JSON, nullable=False, default=list),

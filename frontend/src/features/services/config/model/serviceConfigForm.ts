@@ -50,6 +50,7 @@ export interface ServiceConfigForm {
   healthCheckTimeoutSeconds: number
   healthCheckIntervalSeconds: number
   healthCheckRetries: number
+  enabledEnvironmentNames: string[]
   ports: PortRow[]
   env: EnvRow[]
   volumes: VolumeRow[]
@@ -108,14 +109,15 @@ export function createServiceConfigForm(): ServiceConfigForm {
     networkIds: [],
     networkNames: [],
     networkDockerNames: [],
-    memoryLimitMb: 0,
-    cpuLimit: 0,
+    memoryLimitMb: 1024,
+    cpuLimit: 2,
     restartPolicy: 'unless-stopped',
     healthCheckPort: 0,
     healthCheckPath: '/',
     healthCheckTimeoutSeconds: 5,
     healthCheckIntervalSeconds: 2,
     healthCheckRetries: 5,
+    enabledEnvironmentNames: [],
     ports: [],
     env: [],
     volumes: [],
@@ -151,14 +153,18 @@ export function serviceConfigToForm(
       config && 'networks' in config
         ? (config.networks ?? []).map((network) => network.docker_name)
         : [],
-    memoryLimitMb: config?.memory_limit_mb ?? 0,
-    cpuLimit: config?.cpu_limit ?? 0,
+    memoryLimitMb: config?.memory_limit_mb ?? 1024,
+    cpuLimit: config?.cpu_limit ?? 2,
     restartPolicy: config?.restart_policy ?? 'unless-stopped',
     healthCheckPort: config?.health_check_port ?? 0,
     healthCheckPath: config?.health_check_path ?? '/',
     healthCheckTimeoutSeconds: config?.health_check_timeout_seconds ?? 5,
     healthCheckIntervalSeconds: config?.health_check_interval_seconds ?? 2,
     healthCheckRetries: config?.health_check_retries ?? 5,
+    enabledEnvironmentNames:
+      config && 'environments' in config
+        ? config.environments?.filter((item) => item.enabled).map((item) => item.environment_name) ?? []
+        : [],
     ports: (config?.ports ?? []).map(parsePort),
     env: Object.entries(config?.env ?? {}).map(([key, value]) => ({
       id: newId(),
@@ -235,14 +241,15 @@ export function serviceConfigFormToPayload(form: ServiceConfigForm): ServicePayl
     env: compactEnv(form),
     volumes: compactVolumes(form),
     network_ids: [...new Set(form.networkIds.map((id) => id.trim()).filter(Boolean))],
-    memory_limit_mb: Number(form.memoryLimitMb) || 0,
-    cpu_limit: Number(form.cpuLimit) || 0,
+    memory_limit_mb: Number(form.memoryLimitMb),
+    cpu_limit: Number(form.cpuLimit),
     restart_policy: form.restartPolicy.trim() || 'unless-stopped',
     health_check_port: Number(form.healthCheckPort) || 0,
     health_check_path: form.healthCheckPath.trim() || '/',
     health_check_timeout_seconds: Number(form.healthCheckTimeoutSeconds) || 5,
     health_check_interval_seconds: Number(form.healthCheckIntervalSeconds) || 2,
     health_check_retries: Number(form.healthCheckRetries) || 5,
+    enabled_environment_names: [...new Set(form.enabledEnvironmentNames.map((name) => name.trim()).filter(Boolean))],
   }
 
   validateServicePayload(payload)
@@ -257,19 +264,19 @@ export function serviceConfigFormToEnvironmentPayload(form: ServiceConfigForm): 
     env: compactEnv(form),
     volumes: compactVolumes(form),
     network_ids: [...new Set(form.networkIds.map((id) => id.trim()).filter(Boolean))],
-    memory_limit_mb: Number(form.memoryLimitMb) || 0,
-    cpu_limit: Number(form.cpuLimit) || 0,
+    memory_limit_mb: Number(form.memoryLimitMb),
+    cpu_limit: Number(form.cpuLimit),
     restart_policy: form.restartPolicy.trim() || 'unless-stopped',
   }
 
   if (!payload.agent_id || !payload.container_base_name) {
     throw new Error('Agent 和容器名不能为空')
   }
-  if (Number(payload.memory_limit_mb) < 0) {
-    throw new Error('最大内存不能为负数')
+  if (!Number.isInteger(Number(payload.memory_limit_mb)) || Number(payload.memory_limit_mb) < 1) {
+    throw new Error('最大内存必须为正整数')
   }
-  if (Number(payload.cpu_limit) < 0) {
-    throw new Error('最大 CPU 不能为负数')
+  if (Number(payload.cpu_limit) <= 0) {
+    throw new Error('最大 CPU 必须大于 0')
   }
   return payload
 }
@@ -311,10 +318,10 @@ export function validateServicePayload(payload: ServicePayload) {
     }
   }
 
-  if (Number(payload.memory_limit_mb) < 0) {
-    throw new Error('最大内存不能为负数')
+  if (!Number.isInteger(Number(payload.memory_limit_mb)) || Number(payload.memory_limit_mb) < 1) {
+    throw new Error('最大内存必须为正整数')
   }
-  if (Number(payload.cpu_limit) < 0) {
-    throw new Error('最大 CPU 不能为负数')
+  if (Number(payload.cpu_limit) <= 0) {
+    throw new Error('最大 CPU 必须大于 0')
   }
 }

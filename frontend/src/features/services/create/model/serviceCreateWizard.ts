@@ -49,8 +49,8 @@ export function validateWizardStep(form: ServiceConfigForm, step: number): strin
         return '卷挂载需要同时填写来源路径和容器路径'
       }
     }
-    if (Number(form.memoryLimitMb) < 0) return '最大内存不能为负数'
-    if (Number(form.cpuLimit) < 0) return '最大 CPU 不能为负数'
+    if (!Number.isInteger(Number(form.memoryLimitMb)) || Number(form.memoryLimitMb) < 1) return '最大内存必须为正整数'
+    if (Number(form.cpuLimit) <= 0) return '最大 CPU 必须大于 0'
   }
 
   return ''

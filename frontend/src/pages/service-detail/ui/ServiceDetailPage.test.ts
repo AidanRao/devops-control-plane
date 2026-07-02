@@ -9,8 +9,20 @@ const overviewTabSource = readFileSync(
   resolve(currentDir, '../../../widgets/service-detail/ui/tabs/OverviewTab.vue'),
   'utf8',
 )
+const overviewStylesSource = readFileSync(
+  resolve(currentDir, '../../../widgets/service-detail/styles/serviceDetail.css'),
+  'utf8',
+)
 const runtimeTabSource = readFileSync(
   resolve(currentDir, '../../../widgets/service-detail/ui/tabs/RuntimeTab.vue'),
+  'utf8',
+)
+const deployTabSource = readFileSync(
+  resolve(currentDir, '../../../widgets/service-detail/ui/tabs/DeployTab.vue'),
+  'utf8',
+)
+const buildsTabSource = readFileSync(
+  resolve(currentDir, '../../../widgets/service-detail/ui/tabs/BuildsTab.vue'),
   'utf8',
 )
 const configTabSource = readFileSync(
@@ -38,11 +50,34 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(overviewPane).not.toContain('<ServiceDetailSidebar')
     expect(overviewPane).not.toContain('<LogsTab')
     expect(overviewPane).not.toContain('v-model="selectedEnvironmentName"')
-    expect(overviewTabSource).toContain('环境概览')
     expect(overviewTabSource).toContain('最近构建')
     expect(overviewTabSource).toContain('最近发布')
+    expect(overviewTabSource).toContain('overview-side-cards')
+    expect(overviewTabSource).toContain('environment-overview-card')
+    expect(overviewTabSource).toContain('查看日志')
+    expect(overviewTabSource).toContain('发布记录')
+    expect(overviewTabSource).toContain('重启')
+    expect(overviewTabSource).toContain('更多操作')
+    expect(overviewTabSource).toContain('environment-card-metrics')
+    expect(overviewTabSource).toContain('CPU 使用率')
+    expect(overviewTabSource).toContain('内存使用率')
     expect(overviewTabSource).not.toContain('ServiceLogs')
     expect(overviewTabSource).not.toContain('OverviewCards')
+    expect(overviewTabSource).not.toContain('ElTable')
+  })
+
+  it('aligns environment resource metrics with the top information grid', () => {
+    expect(overviewTabSource).toContain('environment-card-primary')
+    expect(overviewStylesSource).toContain('.environment-card-primary')
+    expect(overviewStylesSource).toContain('.environment-card-metrics')
+    expect(overviewStylesSource).toContain('grid-template-columns: repeat(4, minmax(0, 1fr));')
+    expect(overviewStylesSource).toContain('border: 1px solid #e5eaf4;')
+  })
+
+  it('stacks environment overview cards vertically', () => {
+    expect(overviewStylesSource).toContain('.environment-overview-grid')
+    expect(overviewStylesSource).toContain('grid-template-columns: minmax(0, 1fr);')
+    expect(overviewStylesSource).not.toContain('repeat(auto-fit')
   })
 
   it('scopes environment selection to runtime and config', () => {
@@ -51,5 +86,14 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(runtimeTabSource).toContain('LogsTab')
     expect(configTabSource).toContain('通用配置')
     expect(configTabSource).toContain('环境配置')
+    expect(configTabSource).toContain('项目已有环境')
+    expect(configTabSource).toContain('添加新环境')
+    expect(configTabSource).toContain('启用环境')
+    expect(configTabSource).toContain('删除当前环境')
+  })
+
+  it('puts rollback on deployments instead of builds', () => {
+    expect(deployTabSource).toContain('回滚到此版本')
+    expect(buildsTabSource).not.toContain('回滚')
   })
 })

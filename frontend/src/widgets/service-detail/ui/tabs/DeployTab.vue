@@ -17,6 +17,7 @@ const emit = defineEmits<{
   'update:environmentName': [value: string]
   'update:imageTag': [value: string]
   deploy: []
+  rollback: [deployment: Deployment]
 }>()
 
 const localEnvironmentName = computed({
@@ -83,6 +84,11 @@ function statusType(status: string): 'success' | 'warning' | 'danger' | 'info' {
         </ElTableColumn>
         <ElTableColumn prop="container_name" label="容器名" min-width="220" show-overflow-tooltip />
         <ElTableColumn prop="created_at" label="发布时间" width="180" />
+        <ElTableColumn label="操作" width="120">
+          <template #default="{ row }">
+            <a @click="emit('rollback', row)">回滚到此版本</a>
+          </template>
+        </ElTableColumn>
       </ElTable>
       <div v-else class="empty-state">暂无发布记录</div>
     </section>

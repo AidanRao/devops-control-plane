@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import type { DockerService } from '@/entities/service'
 import type { ProjectNetwork } from '@/entities/project-network'
+import type { ProjectEnvironment } from '@/entities/project'
 import type { AgentInfo } from '@/entities/agent'
+import { ElButton, ElInput, ElPopconfirm, ElTag } from 'element-plus'
 import BasicInfoSection from '@/features/services/config/ui/BasicInfoSection.vue'
 import BuildSection from '@/features/services/config/ui/BuildSection.vue'
 import EnvironmentBasicSection from '@/features/services/config/ui/EnvironmentBasicSection.vue'
@@ -13,10 +16,11 @@ import RuntimeSection from '@/features/services/config/ui/RuntimeSection.vue'
 import VolumesSection from '@/features/services/config/ui/VolumesSection.vue'
 import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
 
-defineProps<{
+const props = defineProps<{
   service: DockerService | null
   environmentService: DockerService | null
   environmentName: string
+  projectEnvironments: ProjectEnvironment[]
   agents: AgentInfo[]
   networks: ProjectNetwork[]
   editingSection: string
@@ -34,7 +38,23 @@ const emit = defineEmits<{
   removeEnv: [id: number]
   addVolume: []
   removeVolume: [id: number]
+  enableEnvironment: [name: string]
+  createEnvironment: [name: string]
+  deleteEnvironment: []
 }>()
+
+const newEnvironmentName = ref('')
+
+const enabledEnvironmentNames = computed(() => {
+  return new Set(props.service?.environments.filter((environment) => environment.enabled).map((environment) => environment.environment_name) ?? [])
+})
+
+function createEnvironment() {
+  const name = newEnvironmentName.value.trim()
+  if (!name) return
+  emit('createEnvironment', name)
+  newEnvironmentName.value = ''
+}
 </script>
 
 <template>
@@ -73,12 +93,66 @@ const emit = defineEmits<{
         @cancel="emit('cancelEdit')"
         @save="emit('save')"
       />
+      <section class="environment-management">
+        <div class="environment-management__head">
+          <div>
+            <strong>服务环境</strong>
+            <span>项目已有环境</span>
+          </div>
+          <div class="environment-management__create">
+            <ElInput
+              v-model="newEnvironmentName"
+              size="small"
+              placeholder="添加新环境"
+              @keydown.enter="createEnvironment"
+            />
+            <ElButton size="small" type="primary" :disabled="!newEnvironmentName.trim()" @click="createEnvironment">
+              添加新环境
+            </ElButton>
+          </div>
+        </div>
+        <div class="environment-management__list">
+          <div
+            v-for="environment in projectEnvironments"
+            :key="environment.name"
+            class="environment-management__item"
+          >
+            <div>
+              <strong>{{ environment.name }}</strong>
+              <ElTag v-if="environment.is_default" size="small" type="info">默认</ElTag>
+              <ElTag v-if="enabledEnvironmentNames.has(environment.name)" size="small" type="success">已启用</ElTag>
+            </div>
+            <ElButton
+              v-if="!enabledEnvironmentNames.has(environment.name)"
+              size="small"
+              type="primary"
+              link
+              @click="emit('enableEnvironment', environment.name)"
+            >
+              启用环境
+            </ElButton>
+          </div>
+          <div v-if="!projectEnvironments.length" class="empty-state">暂无项目环境</div>
+        </div>
+      </section>
     </section>
 
     <section class="config-group">
       <div class="config-group-head">
         <h3>环境配置</h3>
-        <span>{{ environmentName }}</span>
+        <div class="config-group-actions">
+          <span>{{ environmentName }}</span>
+          <ElPopconfirm
+            title="删除当前环境配置？"
+            confirm-button-text="删除"
+            cancel-button-text="取消"
+            @confirm="emit('deleteEnvironment')"
+          >
+            <template #reference>
+              <ElButton size="small" type="danger" plain>删除当前环境</ElButton>
+            </template>
+          </ElPopconfirm>
+        </div>
       </div>
       <EnvironmentBasicSection
         :service="environmentService"

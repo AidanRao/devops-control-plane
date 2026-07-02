@@ -319,6 +319,30 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(environment.ports, ["8080:80"])
         self.assertEqual(environment.env, {"APP_ENV": "dev"})
 
+    def test_service_environment_remark_is_persisted_on_update(self) -> None:
+        project, service = self.create_service()
+
+        updated = self.service_service.update_environment(
+            project.id,
+            service.id,
+            "dev",
+            agent_id="agent-1",
+            container_base_name="billing-api",
+            ports=["8080:80"],
+            env={"APP_ENV": "prod"},
+            volumes=["/data/billing:/app/data"],
+            network_ids=[],
+            memory_limit_mb=1024,
+            cpu_limit=2,
+            restart_policy="always",
+            remark="生产环境",
+        )
+        reloaded = self.service_service.get_service(project.id, service.id)
+
+        self.assertEqual(updated.remark, "生产环境")
+        self.assertIsNotNone(reloaded)
+        self.assertEqual(reloaded.environments[0].remark, "生产环境")
+
     def test_enable_non_default_environment_copies_default_config(self) -> None:
         project, service = self.create_service()
         self.environment_service.create_environment(project.id, "prod")
@@ -330,6 +354,29 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(prod.container_base_name, "billing-api")
         self.assertEqual(prod.container_name, "billing_prod_billing_api")
         self.assertEqual(prod.ports, ["8080:80"])
+
+    def test_create_service_enables_requested_project_environments(self) -> None:
+        project = self.project_service.create_project("Billing")
+        self.environment_service.create_environment(project.id, "prod")
+
+        service = self.service_service.create_service(
+            project_id=project.id,
+            name="api",
+            default_agent_id="agent-1",
+            container_name="billing-api",
+            image_repository_id=self.image_repository.id,
+            ports=["8080:80"],
+            enabled_environment_names=["dev", "prod"],
+        )
+
+        self.assertEqual(
+            [environment.environment_name for environment in service.environments],
+            ["dev", "prod"],
+        )
+        prod = service.environments[1]
+        self.assertEqual(prod.agent_id, "agent-1")
+        self.assertEqual(prod.container_base_name, "billing-api")
+        self.assertEqual(prod.container_name, "billing_prod_billing_api")
 
     def test_logical_network_creates_environment_networks(self) -> None:
         project = self.project_service.create_project("Billing")
@@ -1324,6 +1371,7 @@ services:
         self.assertFalse(hasattr(status, "logs"))
         self.assertIsNotNone(status.resources)
         self.assertEqual(status.resources.cpu_percent, 12.5)
+        self.assertEqual(status.resources.cpu_limit, 2)
         self.assertEqual(status.resources.memory_usage, "128MiB")
         self.assertEqual(status.resources.memory_limit, "1GiB")
         self.assertEqual(status.resources.memory_percent, 12.5)

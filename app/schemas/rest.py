@@ -335,14 +335,15 @@ class ServicePayload(BaseModel):
     env: dict[str, str] = Field(default_factory=dict)
     volumes: List[str] = Field(default_factory=list)
     network_ids: List[str] = Field(default_factory=list)
-    memory_limit_mb: int = Field(default=0, ge=0)
-    cpu_limit: float = Field(default=0, ge=0)
+    memory_limit_mb: int = Field(default=1024, ge=1)
+    cpu_limit: float = Field(default=2, ge=0.1)
     restart_policy: str = Field(default="unless-stopped", max_length=80)
     health_check_port: int = Field(default=0, ge=0)
     health_check_path: str = Field(default="/", max_length=500)
     health_check_timeout_seconds: int = Field(default=5, ge=1)
     health_check_interval_seconds: int = Field(default=2, ge=0)
     health_check_retries: int = Field(default=5, ge=1)
+    enabled_environment_names: List[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_build_platforms(self):
@@ -357,12 +358,13 @@ class ServicePayload(BaseModel):
 class ServiceEnvironmentPayload(BaseModel):
     agent_id: str = Field(..., max_length=200)
     container_base_name: str = Field(..., max_length=200)
+    remark: Optional[str] = Field(default=None, max_length=100)
     ports: List[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
     volumes: List[str] = Field(default_factory=list)
     network_ids: List[str] = Field(default_factory=list)
-    memory_limit_mb: int = Field(default=0, ge=0)
-    cpu_limit: float = Field(default=0, ge=0)
+    memory_limit_mb: int = Field(default=1024, ge=1)
+    cpu_limit: float = Field(default=2, ge=0.1)
     restart_policy: str = Field(default="unless-stopped", max_length=80)
 
 
@@ -407,6 +409,7 @@ class ContainerPortView(BaseModel):
 
 class ContainerResourceUsageView(BaseModel):
     cpu_percent: Optional[float] = None
+    cpu_limit: Optional[float] = None
     memory_usage: str = ""
     memory_limit: str = ""
     memory_percent: Optional[float] = None
