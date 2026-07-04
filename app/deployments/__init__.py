@@ -11,6 +11,7 @@ from .services import (
 from .prechecks import BuildPrecheckService, InMemoryBuildPrecheckStore
 from .wiring import (
     build_precheck_service,
+    build_number_store,
     container_runtime_service,
     deployment_service,
     image_build_service,
@@ -19,6 +20,7 @@ from .wiring import (
     project_environment_service,
     project_network_service,
     project_service,
+    service_repository,
     service_service,
 )
 
@@ -36,6 +38,7 @@ __all__ = [
     "ProjectService",
     "ServiceService",
     "build_precheck_service",
+    "build_number_store",
     "container_runtime_service",
     "deployment_service",
     "image_build_service",
@@ -44,5 +47,6 @@ __all__ = [
     "project_environment_service",
     "project_network_service",
     "project_service",
+    "service_repository",
     "service_service",
 ]

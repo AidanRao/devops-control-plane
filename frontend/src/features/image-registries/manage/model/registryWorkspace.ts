@@ -1,6 +1,8 @@
 import type {
+  HealthStatus,
   ImageRegistryCatalogItem,
   ImageRepository,
+  RegistryType,
 } from '@/entities/image-registry'
 
 export interface RegistryRepositoryRow extends ImageRepository {
@@ -50,4 +52,38 @@ export function filterRepositoryRows(
     (!keyword || row.name.toLocaleLowerCase().includes(keyword))
     && (!namespaceId || row.namespace_id === namespaceId),
   )
+}
+
+export function registryTypeLabel(type: string) {
+  if (type === 'aliyun_acr') return '阿里云 ACR'
+  if (type === 'tencent_tcr_personal') return '腾讯云 TCR 个人版'
+  return type
+}
+
+export function namespaceCredentialLabels(type: RegistryType | string) {
+  if (type === 'tencent_tcr_personal') {
+    return {
+      username: 'Client ID',
+      password: 'Client Secret',
+      passwordEditing: 'Client Secret（留空则不修改）',
+    }
+  }
+  return {
+    username: '用户名',
+    password: '密码',
+    passwordEditing: '密码（留空则不修改）',
+  }
+}
+
+export function healthStatusLabel(status: HealthStatus | string) {
+  if (status === 'ok') return '正常'
+  if (status === 'error') return '异常'
+  return '未知'
+}
+
+export function healthStatusClass(status: HealthStatus | string) {
+  return {
+    unhealthy: status === 'error',
+    unknown: status === 'unknown',
+  }
 }

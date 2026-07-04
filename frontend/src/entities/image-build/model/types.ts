@@ -13,6 +13,12 @@ export interface ImageBuildStep {
   exit_code?: number | null
 }
 
+export interface ImageBuildBranch {
+  name: string
+  commit_sha: string
+  short_commit: string
+}
+
 export interface ImageBuild {
   id: string
   project_id: string
@@ -26,6 +32,11 @@ export interface ImageBuild {
   multi_platform_build_enabled: boolean
   build_platforms: BuildPlatform[]
   build_timeout_minutes: number
+  build_number: number
+  commit_sha: string
+  trigger_type: string
+  trigger_ref: string
+  trigger_payload: Record<string, unknown>
   status: string
   steps: ImageBuildStep[]
   created_at: string

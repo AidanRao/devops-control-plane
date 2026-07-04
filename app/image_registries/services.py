@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 import uuid
 from typing import Callable, Optional
 from urllib.parse import urlparse
 
-from .clients import RegistryAuthenticationError, RegistryClientError
+from .clients import (
+    RegistryAuthenticationError,
+    RegistryClientError,
+    RegistryRepositoryNotFoundError,
+)
 from .domain import (
     ImageCatalogNamespace,
     ImageCatalogRegistry,
@@ -19,6 +24,13 @@ from .domain import (
     utcnow,
 )
 from .repositories import ImageRegistryRepository
+
+
+@dataclass(frozen=True)
+class NamespaceRepositorySyncResult:
+    repositories: list[ImageRepository]
+    created_count: int
+    existing_count: int
 
 
 class ImageRegistryService:
@@ -219,6 +231,79 @@ class ImageRegistryService:
             raise RepositoryInUseError(associated)
         return self.repository.delete_repository(repository_id)
 
+    def remote_repository_exists(self, namespace_id: str, name: str) -> bool:
+        namespace = self._require_namespace(namespace_id)
+        registry = self._require_registry(namespace.registry_id)
+        candidate = self._repository_candidate(namespace, registry, name)
+        try:
+            self.client_factory(registry).check_repository(
+                registry,
+                namespace,
+                candidate,
+            )
+        except RegistryRepositoryNotFoundError:
+            return False
+        return True
+
+    def create_remote_repository(self, namespace_id: str, name: str) -> None:
+        namespace = self._require_namespace(namespace_id)
+        registry = self._require_registry(namespace.registry_id)
+        candidate = self._repository_candidate(namespace, registry, name)
+        self.client_factory(registry).create_remote_repository(
+            registry,
+            namespace,
+            candidate,
+        )
+
+    def delete_remote_repository(self, repository_id: str) -> None:
+        image_repository = self._require_repository(repository_id)
+        namespace = self._require_namespace(image_repository.namespace_id)
+        registry = self._require_registry(namespace.registry_id)
+        self.client_factory(registry).delete_remote_repository(
+            registry,
+            namespace,
+            image_repository,
+        )
+
+    def sync_namespace_repositories(
+        self,
+        namespace_id: str,
+    ) -> NamespaceRepositorySyncResult:
+        namespace = self._require_namespace(namespace_id)
+        registry = self._require_registry(namespace.registry_id)
+        remote_names = [
+            self._require_clean_string(name, "repository name is required")
+            for name in self.client_factory(registry).list_remote_repositories(
+                registry,
+                namespace,
+            )
+        ]
+        local_names = {
+            repository.name
+            for repository in self.repository.list_repositories(registry.id)
+            if repository.namespace_id == namespace.id
+        }
+        checked_at = utcnow()
+        created: list[ImageRepository] = []
+        for name in remote_names:
+            if name in local_names:
+                continue
+            created.append(
+                self.repository.save_repository(
+                    namespace.id,
+                    name,
+                    repository_id=str(uuid.uuid4()),
+                    is_healthy=True,
+                    last_checked_at=checked_at,
+                )
+            )
+            local_names.add(name)
+        return NamespaceRepositorySyncResult(
+            repositories=created,
+            created_count=len(created),
+            existing_count=len(remote_names) - len(created),
+        )
+
     def list_tags(self, repository_id: str) -> list[ImageTag]:
         self._require_repository(repository_id)
         return self.repository.list_tags(repository_id)
@@ -311,6 +396,21 @@ class ImageRegistryService:
         if image_repository is None:
             raise ValueError("image repository is not registered")
         return image_repository
+
+    def _repository_candidate(
+        self,
+        namespace: ImageNamespace,
+        registry: ImageRegistry,
+        name: str,
+    ) -> ImageRepository:
+        return ImageRepository(
+            id=str(uuid.uuid4()),
+            registry_id=registry.id,
+            namespace_id=namespace.id,
+            namespace=namespace.name,
+            name=self._require_clean_string(name, "repository name is required"),
+            registry_url=registry.registry_url,
+        )
 
     def _require_registry(self, registry_id: str) -> ImageRegistry:
         registry = self.repository.get_registry(registry_id)

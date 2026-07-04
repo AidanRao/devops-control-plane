@@ -51,6 +51,14 @@ def ensure_build_columns(target_engine) -> None:
                 "ALTER TABLE services ADD COLUMN "
                 "build_timeout_minutes INTEGER NOT NULL DEFAULT 10"
             ),
+            "github_webhook_enabled": (
+                "ALTER TABLE services ADD COLUMN "
+                "github_webhook_enabled BOOLEAN NOT NULL DEFAULT FALSE"
+            ),
+            "github_webhook_secret": (
+                "ALTER TABLE services ADD COLUMN "
+                "github_webhook_secret VARCHAR(500) NOT NULL DEFAULT ''"
+            ),
             "memory_limit_mb": (
                 "ALTER TABLE services ADD COLUMN "
                 "memory_limit_mb INTEGER NOT NULL DEFAULT 0"
@@ -91,6 +99,26 @@ def ensure_build_columns(target_engine) -> None:
             "build_timeout_minutes": (
                 "ALTER TABLE image_builds ADD COLUMN "
                 "build_timeout_minutes INTEGER NOT NULL DEFAULT 10"
+            ),
+            "build_number": (
+                "ALTER TABLE image_builds ADD COLUMN "
+                "build_number INTEGER NOT NULL DEFAULT 0"
+            ),
+            "commit_sha": (
+                "ALTER TABLE image_builds ADD COLUMN "
+                "commit_sha VARCHAR(80) NOT NULL DEFAULT ''"
+            ),
+            "trigger_type": (
+                "ALTER TABLE image_builds ADD COLUMN "
+                "trigger_type VARCHAR(40) NOT NULL DEFAULT 'Manual'"
+            ),
+            "trigger_ref": (
+                "ALTER TABLE image_builds ADD COLUMN "
+                "trigger_ref VARCHAR(400) NOT NULL DEFAULT ''"
+            ),
+            "trigger_payload": (
+                "ALTER TABLE image_builds ADD COLUMN "
+                "trigger_payload JSON NOT NULL DEFAULT '{}'"
             ),
         }
         statements.extend(

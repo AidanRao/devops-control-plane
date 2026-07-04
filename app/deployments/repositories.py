@@ -199,11 +199,19 @@ class ImageBuildRepository(Protocol):
         multi_platform_build_enabled: bool = False,
         build_platforms: Optional[List[str]] = None,
         build_timeout_minutes: int = 10,
+        build_number: int = 0,
+        commit_sha: str = "",
+        trigger_type: str = "Manual",
+        trigger_ref: str = "",
+        trigger_payload: Optional[dict] = None,
         status: str = "Pending",
     ) -> ImageBuild:
         ...
 
     def find_active(self, agent_id: str, service_id: str) -> Optional[ImageBuild]:
+        ...
+
+    def max_build_number(self, service_id: str) -> int:
         ...
 
 
@@ -524,6 +532,8 @@ class PostgresServiceRepository:
                 "multi_platform_build_enabled": service.multi_platform_build_enabled,
                 "build_platforms": service.build_platforms,
                 "build_timeout_minutes": service.build_timeout_minutes,
+                "github_webhook_enabled": bool(service.github_webhook_enabled),
+                "github_webhook_secret": service.github_webhook_secret,
                 "ports": service.ports,
                 "env": service.env,
                 "volumes": service.volumes,
@@ -617,6 +627,8 @@ class PostgresServiceRepository:
             multi_platform_build_enabled=bool(row.get("multi_platform_build_enabled") or False),
             build_platforms=list(row.get("build_platforms") or []),
             build_timeout_minutes=int(row.get("build_timeout_minutes") or 10),
+            github_webhook_enabled=bool(row.get("github_webhook_enabled") or False),
+            github_webhook_secret=row.get("github_webhook_secret") or "",
             ports=list(row["ports"] or []),
             env=dict(row["env"] or {}),
             volumes=list(row["volumes"] or []),
@@ -1015,6 +1027,11 @@ class PostgresImageBuildRepository:
                     multi_platform_build_enabled=build.multi_platform_build_enabled,
                     build_platforms=build.build_platforms,
                     build_timeout_minutes=build.build_timeout_minutes,
+                    build_number=int(build.build_number),
+                    commit_sha=build.commit_sha,
+                    trigger_type=build.trigger_type,
+                    trigger_ref=build.trigger_ref,
+                    trigger_payload=dict(build.trigger_payload or {}),
                     status=build.status,
                     created_at=build.created_at,
                     updated_at=build.updated_at,
@@ -1052,6 +1069,11 @@ class PostgresImageBuildRepository:
         multi_platform_build_enabled: bool = False,
         build_platforms: Optional[List[str]] = None,
         build_timeout_minutes: int = 10,
+        build_number: int = 0,
+        commit_sha: str = "",
+        trigger_type: str = "Manual",
+        trigger_ref: str = "",
+        trigger_payload: Optional[dict] = None,
         status: str = "Pending",
     ) -> ImageBuild:
         build = ImageBuild(
@@ -1067,6 +1089,11 @@ class PostgresImageBuildRepository:
             multi_platform_build_enabled=multi_platform_build_enabled,
             build_platforms=list(build_platforms or []),
             build_timeout_minutes=build_timeout_minutes,
+            build_number=build_number,
+            commit_sha=commit_sha,
+            trigger_type=trigger_type,
+            trigger_ref=trigger_ref,
+            trigger_payload=dict(trigger_payload or {}),
             status=status,
         )
         return self.save_build(build)
@@ -1080,6 +1107,15 @@ class PostgresImageBuildRepository:
                 .where(image_builds.c.status.in_(["Pending", "Running"]))
             ).mappings().first()
             return self._build_with_steps(session, row) if row else None
+
+    def max_build_number(self, service_id: str) -> int:
+        with self.session_factory() as session:
+            value = session.execute(
+                select(func.max(image_builds.c.build_number)).where(
+                    image_builds.c.service_id == service_id
+                )
+            ).scalar_one_or_none()
+            return int(value or 0)
 
     def _build_with_steps(self, session, row) -> ImageBuild:
         step_rows = session.execute(
@@ -1100,6 +1136,11 @@ class PostgresImageBuildRepository:
             multi_platform_build_enabled=bool(row.get("multi_platform_build_enabled") or False),
             build_platforms=list(row.get("build_platforms") or []),
             build_timeout_minutes=int(row.get("build_timeout_minutes") or 10),
+            build_number=int(row.get("build_number") or 0),
+            commit_sha=row.get("commit_sha") or "",
+            trigger_type=row.get("trigger_type") or "Manual",
+            trigger_ref=row.get("trigger_ref") or "",
+            trigger_payload=dict(row.get("trigger_payload") or {}),
             status=row["status"],
             steps=[self._build_step(step_row) for step_row in step_rows],
             created_at=row["created_at"],

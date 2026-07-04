@@ -1,5 +1,6 @@
 import unittest
 import asyncio
+import json
 import time
 from base64 import b64encode
 from datetime import datetime, timezone
@@ -18,7 +19,9 @@ from app.image_registries.clients import (
     RegistryAuthenticationError,
     RegistryClientError,
     RegistryConnectionError,
+    RegistryRepositoryNotFoundError,
     RegistryResponseError,
+    TencentTcrPersonalRegistryClient,
     create_registry_client,
 )
 from app.image_registries.domain import (
@@ -103,6 +106,138 @@ class ImageRegistryApiTests(unittest.TestCase):
             ("/image-registries/{registry_id}", "DELETE"),
             registered,
         )
+
+    def test_aliyun_catalog_health_status_is_unknown_before_sync(self) -> None:
+        engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+        metadata.create_all(engine)
+        service = ImageRegistryService(
+            PostgresImageRegistryRepository(sessionmaker(bind=engine, future=True)),
+            client_factory=lambda registry: FakeRegistryClient([]),
+        )
+        with patch.object(routes, "image_registry_service", service):
+            registry = asyncio.run(
+                routes.create_image_registry_endpoint(
+                    routes.ImageRegistryPayload(
+                        name="Aliyun",
+                        registry_type="aliyun_acr",
+                        registry_url="api-test.registry.example.com",
+                        auth_config={},
+                    )
+                )
+            )
+            namespace = asyncio.run(
+                routes.create_image_namespace_endpoint(
+                    routes.ImageNamespacePayload(
+                        registry_id=registry.id,
+                        name="personal_demos",
+                        username="user",
+                        password="secret",
+                    )
+                )
+            )
+            asyncio.run(
+                routes.create_image_repository_endpoint(
+                    routes.ImageRepositoryPayload(
+                        namespace_id=namespace.id,
+                        name="api",
+                    )
+                )
+            )
+            catalog = asyncio.run(routes.get_image_registry_catalog_endpoint())
+
+        namespace_view = catalog.items[0].namespaces[0]
+        repository_view = namespace_view.repositories[0]
+        self.assertEqual(namespace_view.health_status, "unknown")
+        self.assertEqual(repository_view.health_status, "unknown")
+
+    def test_remote_repository_check_endpoint_reports_missing(self) -> None:
+        engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+        metadata.create_all(engine)
+        service = ImageRegistryService(
+            PostgresImageRegistryRepository(sessionmaker(bind=engine, future=True)),
+            client_factory=lambda registry: FakeRegistryClient(
+                [],
+                repository_exists=False,
+            ),
+        )
+        with patch.object(routes, "image_registry_service", service):
+            registry = asyncio.run(
+                routes.create_image_registry_endpoint(
+                    routes.ImageRegistryPayload(
+                        name="Tencent",
+                        registry_type="tencent_tcr_personal",
+                        registry_url="ccr.ccs.tencentyun.com",
+                        auth_config={},
+                    )
+                )
+            )
+            namespace = asyncio.run(
+                routes.create_image_namespace_endpoint(
+                    routes.ImageNamespacePayload(
+                        registry_id=registry.id,
+                        name="team",
+                        username="client-id",
+                        password="client-secret",
+                    )
+                )
+            )
+            response = asyncio.run(
+                routes.check_remote_image_repository_endpoint(
+                    routes.ImageRepositoryPayload(
+                        namespace_id=namespace.id,
+                        name="api",
+                    )
+                )
+            )
+
+        self.assertFalse(response.exists)
+
+    def test_namespace_repository_sync_endpoint_imports_missing(self) -> None:
+        engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+        metadata.create_all(engine)
+        service = ImageRegistryService(
+            PostgresImageRegistryRepository(sessionmaker(bind=engine, future=True)),
+            client_factory=lambda registry: FakeRegistryClient(
+                [],
+                remote_repositories=["api", "worker"],
+            ),
+        )
+        with patch.object(routes, "image_registry_service", service):
+            registry = asyncio.run(
+                routes.create_image_registry_endpoint(
+                    routes.ImageRegistryPayload(
+                        name="Tencent",
+                        registry_type="tencent_tcr_personal",
+                        registry_url="ccr.ccs.tencentyun.com",
+                        auth_config={},
+                    )
+                )
+            )
+            namespace = asyncio.run(
+                routes.create_image_namespace_endpoint(
+                    routes.ImageNamespacePayload(
+                        registry_id=registry.id,
+                        name="team",
+                        username="client-id",
+                        password="client-secret",
+                    )
+                )
+            )
+            asyncio.run(
+                routes.create_image_repository_endpoint(
+                    routes.ImageRepositoryPayload(
+                        namespace_id=namespace.id,
+                        name="api",
+                    )
+                )
+            )
+            response = asyncio.run(
+                routes.sync_namespace_image_repositories_endpoint(namespace.id)
+            )
+
+        self.assertEqual(response.created_count, 1)
+        self.assertEqual(response.existing_count, 1)
+        self.assertEqual([item.name for item in response.items], ["worker"])
 
     def test_image_tag_view_keeps_platform_specific_metadata(self) -> None:
         tag = ImageTag(
@@ -337,45 +472,14 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
         self.assertEqual(manifest_request.get_header("Accept"), ACCEPT_MANIFESTS)
         self.assertTrue(all(timeout == 30 for _, timeout in requests))
 
-    def test_checks_namespace_credentials_without_repository(self) -> None:
-        requests = []
+    def test_aliyun_namespace_and_repository_checks_are_noops(self) -> None:
+        def fail_urlopen(request, timeout):
+            raise AssertionError("Aliyun checks must not call remote APIs")
 
-        def fake_urlopen(request, timeout):
-            requests.append(request)
-            return FakeHttpResponse(b'{"token":"registry-token"}')
+        client = AliyunAcrRegistryClient(urlopen_func=fail_urlopen)
 
-        AliyunAcrRegistryClient(urlopen_func=fake_urlopen).check_namespace(
-            self.registry,
-            self.namespace,
-        )
-
-        self.assertEqual(len(requests), 1)
-        token_query = parse_qs(urlparse(requests[0].full_url).query)
-        self.assertEqual(
-            token_query["scope"],
-            ["repository:personal_demos/*:pull"],
-        )
-
-    def test_checks_empty_repository_as_existing(self) -> None:
-        responses = [
-            b'{"token":"registry-token"}',
-            b'{"name":"personal_demos/api","tags":[]}',
-        ]
-        request_count = 0
-
-        def fake_urlopen(request, timeout):
-            nonlocal request_count
-            response = FakeHttpResponse(responses[request_count])
-            request_count += 1
-            return response
-
-        AliyunAcrRegistryClient(urlopen_func=fake_urlopen).check_repository(
-            self.registry,
-            self.namespace,
-            self.repository,
-        )
-
-        self.assertEqual(request_count, 2)
+        client.check_namespace(self.registry, self.namespace)
+        client.check_repository(self.registry, self.namespace, self.repository)
 
     def test_auth_config_overrides_realm_and_service(self) -> None:
         requests = []
@@ -610,12 +714,200 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
         self.assertNotIn("service=", message)
         self.assertNotIn("scope=", message)
 
-    def test_create_registry_client_supports_only_aliyun_acr(self) -> None:
+    def test_create_registry_client_supports_provider_strategies(self) -> None:
         self.assertIsInstance(create_registry_client(self.registry), AliyunAcrRegistryClient)
+
+        self.registry.registry_type = "tencent_tcr_personal"
+        self.assertIsInstance(
+            create_registry_client(self.registry),
+            TencentTcrPersonalRegistryClient,
+        )
 
         self.registry.registry_type = "unknown"
         with self.assertRaisesRegex(ValueError, "unsupported registry type: unknown"):
             create_registry_client(self.registry)
+
+
+class TencentTcrPersonalRegistryClientTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.registry = ImageRegistry(
+            id="registry-tencent",
+            name="Tencent",
+            registry_type="tencent_tcr_personal",
+            registry_url="ccr.ccs.tencentyun.com",
+        )
+        self.namespace = ImageNamespace(
+            id="namespace-tencent",
+            registry_id=self.registry.id,
+            name="team",
+            username="secret-id",
+            password="secret-key",
+        )
+        self.repository = ImageRepository(
+            id="repository-tencent",
+            registry_id=self.registry.id,
+            namespace_id=self.namespace.id,
+            namespace="team",
+            name="api",
+            registry_url=self.registry.registry_url,
+        )
+
+    def test_check_repository_sends_signed_tencent_request(self) -> None:
+        requests = []
+
+        def fake_urlopen(request, timeout):
+            requests.append(request)
+            return FakeHttpResponse(
+                b'{"Response":{"RequestId":"req-1","Data":{"RepoInfo":['
+                b'{"RepoName":"team/api"}]}}}'
+            )
+
+        client = TencentTcrPersonalRegistryClient(
+            urlopen_func=fake_urlopen,
+            timestamp_func=lambda: 1719820800,
+        )
+
+        client.check_repository(self.registry, self.namespace, self.repository)
+
+        body = json.loads(requests[0].data.decode("utf-8"))
+        self.assertEqual(body["RepoName"], "team/api")
+        self.assertEqual(
+            requests[0].get_header("X-tc-action"),
+            "DescribeRepositoryOwnerPersonal",
+        )
+        self.assertEqual(requests[0].get_header("X-tc-region"), "ap-guangzhou")
+        self.assertIn("TC3-HMAC-SHA256", requests[0].get_header("Authorization"))
+        self.assertNotIn("secret-key", requests[0].get_header("Authorization"))
+
+    def test_check_namespace_includes_required_pagination_parameters(self) -> None:
+        requests = []
+
+        def fake_urlopen(request, timeout):
+            requests.append(request)
+            return FakeHttpResponse(
+                b'{"Response":{"RequestId":"req-1","Data":{"Namespace":"team"}}}'
+            )
+
+        TencentTcrPersonalRegistryClient(urlopen_func=fake_urlopen).check_namespace(
+            self.registry,
+            self.namespace,
+        )
+
+        body = json.loads(requests[0].data.decode("utf-8"))
+        self.assertEqual(
+            requests[0].get_header("X-tc-action"),
+            "DescribeNamespacePersonal",
+        )
+        self.assertEqual(body["Namespace"], "team")
+        self.assertEqual(body["Limit"], 100)
+        self.assertEqual(body["Offset"], 0)
+
+    def test_check_repository_includes_required_pagination_parameters(self) -> None:
+        requests = []
+
+        def fake_urlopen(request, timeout):
+            requests.append(request)
+            return FakeHttpResponse(
+                b'{"Response":{"RequestId":"req-1","Data":{"RepoInfo":['
+                b'{"RepoName":"team/api"}]}}}'
+            )
+
+        TencentTcrPersonalRegistryClient(urlopen_func=fake_urlopen).check_repository(
+            self.registry,
+            self.namespace,
+            self.repository,
+        )
+
+        body = json.loads(requests[0].data.decode("utf-8"))
+        self.assertNotIn("Namespace", body)
+        self.assertEqual(body["RepoName"], "team/api")
+        self.assertEqual(body["Limit"], 100)
+        self.assertEqual(body["Offset"], 0)
+
+    def test_create_and_delete_repository_use_tencent_repo_name_shape(self) -> None:
+        requests = []
+
+        def fake_urlopen(request, timeout):
+            requests.append(request)
+            return FakeHttpResponse(b'{"Response":{"RequestId":"req-1"}}')
+
+        client = TencentTcrPersonalRegistryClient(urlopen_func=fake_urlopen)
+        client.create_remote_repository(self.registry, self.namespace, self.repository)
+        client.delete_remote_repository(self.registry, self.namespace, self.repository)
+
+        create_body = json.loads(requests[0].data.decode("utf-8"))
+        delete_body = json.loads(requests[1].data.decode("utf-8"))
+        self.assertEqual(
+            requests[0].get_header("X-tc-action"),
+            "CreateRepositoryPersonal",
+        )
+        self.assertEqual(create_body["RepoName"], "team/api")
+        self.assertEqual(create_body["Public"], 0)
+        self.assertNotIn("Namespace", create_body)
+        self.assertEqual(
+            requests[1].get_header("X-tc-action"),
+            "DeleteRepositoryPersonal",
+        )
+        self.assertEqual(delete_body, {"RepoName": "team/api"})
+
+    def test_repository_not_found_error_maps_to_typed_error(self) -> None:
+        def fake_urlopen(request, timeout):
+            return FakeHttpResponse(
+                b'{"Response":{"RequestId":"req-1","Error":{"Code":"ResourceNotFound.Repository","Message":"missing"}}}'
+            )
+
+        client = TencentTcrPersonalRegistryClient(urlopen_func=fake_urlopen)
+
+        with self.assertRaisesRegex(RegistryRepositoryNotFoundError, "missing"):
+            client.check_repository(self.registry, self.namespace, self.repository)
+
+    def test_empty_repository_owner_response_maps_to_not_found(self) -> None:
+        def fake_urlopen(request, timeout):
+            return FakeHttpResponse(
+                b'{"Response":{"RequestId":"req-1","Data":{"RepoInfo":[]}}}'
+            )
+
+        client = TencentTcrPersonalRegistryClient(urlopen_func=fake_urlopen)
+
+        with self.assertRaisesRegex(
+            RegistryRepositoryNotFoundError,
+            "team/api",
+        ):
+            client.check_repository(self.registry, self.namespace, self.repository)
+
+    def test_describe_image_personal_maps_tags(self) -> None:
+        requests = []
+
+        def fake_urlopen(request, timeout):
+            requests.append(request)
+            return FakeHttpResponse(
+                b'{"Response":{"RequestId":"req-1","Data":{"TagInfo":['
+                b'{"TagName":"v1","Digest":"sha256:abc","SizeByte":2048,'
+                b'"OS":"linux","Architecture":"amd64",'
+                b'"CreationTime":"2026-07-02T10:00:00Z"}]}}}'
+            )
+
+        tags = TencentTcrPersonalRegistryClient(
+            urlopen_func=fake_urlopen,
+        ).list_tag_metadata(
+            self.registry,
+            self.namespace,
+            self.repository,
+        )
+
+        body = json.loads(requests[0].data.decode("utf-8"))
+        self.assertEqual(body["RepoName"], "team/api")
+        self.assertNotIn("Namespace", body)
+        self.assertEqual(body["Limit"], 100)
+        self.assertEqual(body["Offset"], 0)
+        self.assertEqual([tag.tag for tag in tags], ["v1"])
+        self.assertEqual(tags[0].platforms[0].digest, "sha256:abc")
+        self.assertEqual(tags[0].platforms[0].platform, "linux/amd64")
+        self.assertEqual(tags[0].platforms[0].size_bytes, 2048)
+        self.assertEqual(
+            tags[0].platforms[0].created_at,
+            datetime(2026, 7, 2, 10, 0, tzinfo=timezone.utc),
+        )
 
 
 class ImageRegistryDomainTests(unittest.TestCase):
@@ -971,10 +1263,19 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
 
 
 class FakeRegistryClient:
-    def __init__(self, tags: list[ImageTagMetadata]) -> None:
+    def __init__(
+        self,
+        tags: list[ImageTagMetadata],
+        remote_repositories: list[str] | None = None,
+        repository_exists: bool = True,
+    ) -> None:
         self.tags = tags
+        self.remote_repositories = remote_repositories or []
+        self.repository_exists = repository_exists
         self.checked_namespaces: list[ImageNamespace] = []
         self.checked_repositories: list[ImageRepository] = []
+        self.created_remote_repositories: list[str] = []
+        self.deleted_remote_repositories: list[str] = []
 
     def check_namespace(self, registry: ImageRegistry, namespace: ImageNamespace) -> None:
         self.checked_namespaces.append(namespace)
@@ -986,6 +1287,31 @@ class FakeRegistryClient:
         repository: ImageRepository,
     ) -> None:
         self.checked_repositories.append(repository)
+        if not self.repository_exists:
+            raise RegistryRepositoryNotFoundError("remote repository not found")
+
+    def create_remote_repository(
+        self,
+        registry: ImageRegistry,
+        namespace: ImageNamespace,
+        repository: ImageRepository,
+    ) -> None:
+        self.created_remote_repositories.append(repository.name)
+
+    def delete_remote_repository(
+        self,
+        registry: ImageRegistry,
+        namespace: ImageNamespace,
+        repository: ImageRepository,
+    ) -> None:
+        self.deleted_remote_repositories.append(repository.name)
+
+    def list_remote_repositories(
+        self,
+        registry: ImageRegistry,
+        namespace: ImageNamespace,
+    ) -> list[str]:
+        return list(self.remote_repositories)
 
     def list_tag_metadata(self, registry: ImageRegistry, namespace: ImageNamespace, repository):
         return self.tags
@@ -1050,6 +1376,78 @@ class ImageRegistryServiceTests(unittest.TestCase):
 
         self.assertEqual(updated.username, "new-user")
         self.assertEqual(updated.password, "secret")
+
+    def test_remote_repository_check_returns_boolean(self) -> None:
+        holder = {}
+        self.service.client_factory = lambda registry: holder.setdefault(
+            "client",
+            FakeRegistryClient([], repository_exists=False),
+        )
+        registry = self.service.create_registry(
+            "Tencent",
+            "tencent_tcr_personal",
+            "ccr.ccs.tencentyun.com",
+        )
+        namespace = self.service.create_namespace(
+            registry.id,
+            "team",
+            "client-id",
+            "client-secret",
+        )
+
+        self.assertFalse(self.service.remote_repository_exists(namespace.id, "api"))
+
+    def test_remote_repository_create_and_delete_delegate_to_client(self) -> None:
+        holder = {}
+        self.service.client_factory = lambda registry: holder.setdefault(
+            "client",
+            FakeRegistryClient([]),
+        )
+        registry = self.service.create_registry(
+            "Tencent",
+            "tencent_tcr_personal",
+            "ccr.ccs.tencentyun.com",
+        )
+        namespace = self.service.create_namespace(
+            registry.id,
+            "team",
+            "client-id",
+            "client-secret",
+        )
+        repository = self.service.create_repository(namespace.id, "api")
+
+        self.service.create_remote_repository(namespace.id, "worker")
+        self.service.delete_remote_repository(repository.id)
+
+        client = holder["client"]
+        self.assertEqual(client.created_remote_repositories, ["worker"])
+        self.assertEqual(client.deleted_remote_repositories, ["api"])
+
+    def test_sync_namespace_repositories_imports_missing_remote_repositories(self) -> None:
+        holder = {}
+        self.service.client_factory = lambda registry: holder.setdefault(
+            "client",
+            FakeRegistryClient([], remote_repositories=["api", "worker"]),
+        )
+        registry = self.service.create_registry(
+            "Tencent",
+            "tencent_tcr_personal",
+            "ccr.ccs.tencentyun.com",
+        )
+        namespace = self.service.create_namespace(
+            registry.id,
+            "team",
+            "client-id",
+            "client-secret",
+        )
+        existing = self.service.create_repository(namespace.id, "api")
+
+        result = self.service.sync_namespace_repositories(namespace.id)
+
+        self.assertEqual(result.created_count, 1)
+        self.assertEqual(result.existing_count, 1)
+        self.assertEqual([item.name for item in result.repositories], ["worker"])
+        self.assertEqual(self.service.get_repository(existing.id).name, "api")
 
     def test_failed_namespace_check_does_not_create_or_update_namespace(self) -> None:
         registry = self.service.create_registry("Aliyun", "aliyun_acr", "crpi.example.com")

@@ -12,7 +12,7 @@ defineProps<{
   <section class="service-create-section">
     <div class="service-create-section__heading">
       <div>
-        <p>STEP 4</p>
+        <p>STEP 5</p>
         <h2>预览并创建</h2>
       </div>
       <span>确认以下配置后创建服务</span>
@@ -57,7 +57,7 @@ defineProps<{
         <div><dt>Docker Network</dt><dd>{{ form.networkNames.length ? form.networkNames.join(', ') : '-' }}</dd></div>
         <div><dt>资源限制</dt><dd>{{ form.memoryLimitMb || form.cpuLimit ? `${form.memoryLimitMb || '不限'} MB / ${form.cpuLimit || '不限'} CPU` : '不限制' }}</dd></div>
         <div><dt>重启策略</dt><dd>{{ form.restartPolicy || '-' }}</dd></div>
-        <div><dt>健康检查</dt><dd>{{ form.healthCheckPort ? `${form.healthCheckPath} :${form.healthCheckPort}` : '跳过' }}</dd></div>
+        <div><dt>健康检查</dt><dd>{{ form.healthCheckEnabled ? `${form.healthCheckPath} :${form.healthCheckPort}` : '跳过' }}</dd></div>
       </dl>
     </div>
   </section>

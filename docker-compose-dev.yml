@@ -13,3 +13,13 @@ services:
     volumes:
       - ./data/postgres:/var/lib/postgresql/data
     mem_limit: 512m
+
+  redis:
+    container_name: devops-control-plane-redis
+    image: redis:7-alpine
+    ports:
+      - "63790:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - ./data/redis:/data
+    mem_limit: 256m

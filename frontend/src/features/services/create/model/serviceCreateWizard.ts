@@ -1,6 +1,8 @@
 import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
+import type { ImageBuildBranch } from '@/entities/image-build'
+import type { ImageRepository } from '@/entities/image-registry'
 
-export const SERVICE_CREATE_STEPS = ['基础信息', '镜像构建', '运行配置', '预览并创建'] as const
+export const SERVICE_CREATE_STEPS = ['基础信息', '镜像构建', '运行配置', '健康检查', '预览并创建'] as const
 export const BUILD_PLATFORM_OPTIONS = [
   'linux/amd64',
   'linux/arm64',
@@ -10,8 +12,15 @@ export function validateWizardStep(form: ServiceConfigForm, step: number): strin
   if (step === 0) {
     if (!form.name.trim()) return '请填写服务名称'
     if (!form.containerName.trim()) return '请填写容器名称'
-    if (!form.defaultAgentId.trim()) return '请选择默认 Agent'
     if (!form.imageRepositoryId.trim()) return '请选择镜像仓库'
+    if (!form.environmentConfigs.some((environment) => environment.enabled)) {
+      return '请至少启用一个服务环境'
+    }
+    for (const environment of form.environmentConfigs) {
+      if (environment.enabled && !environment.agentId.trim()) {
+        return `请为 ${environment.environmentName} 环境选择运行 Agent`
+      }
+    }
   }
 
   if (step === 1 && form.buildEnabled) {
@@ -53,19 +62,71 @@ export function validateWizardStep(form: ServiceConfigForm, step: number): strin
     if (Number(form.cpuLimit) <= 0) return '最大 CPU 必须大于 0'
   }
 
+  if (step === 3 && form.healthCheckEnabled) {
+    if (!Number.isInteger(Number(form.healthCheckPort)) || Number(form.healthCheckPort) < 1) {
+      return '启用健康检查时请填写容器端口'
+    }
+    if (!form.healthCheckPath.trim().startsWith('/')) return '健康检查路径必须以 / 开头'
+    if (!Number.isInteger(Number(form.healthCheckTimeoutSeconds)) || Number(form.healthCheckTimeoutSeconds) < 1) {
+      return '健康检查超时必须为正整数'
+    }
+    if (!Number.isInteger(Number(form.healthCheckIntervalSeconds)) || Number(form.healthCheckIntervalSeconds) < 0) {
+      return '健康检查间隔不能小于 0'
+    }
+    if (!Number.isInteger(Number(form.healthCheckRetries)) || Number(form.healthCheckRetries) < 1) {
+      return '健康检查重试次数必须为正整数'
+    }
+  }
+
   return ''
 }
 
 export function firstInvalidStep(form: ServiceConfigForm): number {
-  for (let step = 0; step < 3; step += 1) {
+  for (let step = 0; step < SERVICE_CREATE_STEPS.length - 1; step += 1) {
     if (validateWizardStep(form, step)) return step
   }
   return -1
 }
 
-export function resolveBuildBranch(branches: string[], configured: string): string {
-  if (branches.includes(configured)) return configured
-  return branches[0] ?? ''
+export function extractComposeImageReference(content: string): string {
+  const match = content.match(/^\s*image\s*:\s*['"]?([^'"\n#]+)['"]?\s*(?:#.*)?$/m)
+  return match?.[1]?.trim() ?? ''
+}
+
+function stripImageTagAndDigest(imageReference: string): string {
+  const withoutDigest = imageReference.trim().split('@')[0] ?? ''
+  const slashIndex = withoutDigest.lastIndexOf('/')
+  const colonIndex = withoutDigest.lastIndexOf(':')
+  if (colonIndex > slashIndex) return withoutDigest.slice(0, colonIndex)
+  return withoutDigest
+}
+
+export function findComposeImageRepositoryCandidates(
+  imageReference: string,
+  repositories: ImageRepository[],
+) {
+  return findComposeImageRepositoryCandidatesByName(imageReference, repositories)
+}
+
+export function findComposeImageRepositoryCandidatesByName<T extends Pick<ImageRepository, 'name' | 'full_name'>>(
+  imageReference: string,
+  repositories: T[],
+) {
+  const repositoryName = stripImageTagAndDigest(imageReference)
+  if (!repositoryName || repositoryName.includes('/')) return []
+  return repositories.filter((repository) => repository.name === repositoryName)
+}
+
+type BuildBranchOption = string | ImageBuildBranch
+
+function branchName(branch: BuildBranchOption): string {
+  return typeof branch === 'string' ? branch : branch.name
+}
+
+export function resolveBuildBranch(branches: BuildBranchOption[], configured: string): string {
+  const names = branches.map(branchName)
+  if (names.includes(configured)) return configured
+  return names[0] ?? ''
 }
 
 function yamlString(value: string): string {

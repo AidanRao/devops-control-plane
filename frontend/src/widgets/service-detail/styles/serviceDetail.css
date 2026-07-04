@@ -654,6 +654,20 @@
   color: #64748b;
 }
 
+.branch-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  width: 100%;
+}
+
+.branch-commit {
+  color: #94a3b8;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+}
+
 .service-detail-page .builds-table {
   overflow-x: auto;
 }
@@ -790,20 +804,52 @@
 .service-detail-page .chart-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 0;
+  border: 1px solid #e5e7eb;
+  background: #ffffff;
 }
 
 .service-detail-page .chart-panel {
   min-width: 0;
-  padding: 16px;
-  background: #f9fafb;
-  border: 1px solid #eef2f7;
-  border-radius: 8px;
+  padding: 16px 18px 12px;
+  background: #ffffff;
+  border-right: 1px solid #e5e7eb;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.service-detail-page .chart-panel:nth-child(2n) {
+  border-right: 0;
+}
+
+.service-detail-page .chart-panel:nth-last-child(-n + 2) {
+  border-bottom: 0;
+}
+
+.service-detail-page .chart-title {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 2px;
+  color: #111827;
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.service-detail-page .chart-title strong {
+  font-weight: 700;
+}
+
+.service-detail-page .chart-title span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .service-detail-page .resource-chart {
   width: 100%;
-  height: 260px;
+  height: 300px;
 }
 
 .service-detail-page .facts-grid {
@@ -881,6 +927,17 @@
 
   .service-detail-page .chart-grid {
     grid-template-columns: 1fr;
+  }
+
+  .service-detail-page .chart-panel,
+  .service-detail-page .chart-panel:nth-child(2n),
+  .service-detail-page .chart-panel:nth-last-child(-n + 2) {
+    border-right: 0;
+    border-bottom: 1px solid #e5e7eb;
+  }
+
+  .service-detail-page .chart-panel:last-child {
+    border-bottom: 0;
   }
 
   .service-detail-page .environment-card-primary {

@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class CreateCommandRequest(BaseModel):
@@ -242,6 +242,7 @@ class ImageNamespaceView(BaseModel):
     username: str = ""
     has_password: bool = False
     is_healthy: bool
+    health_status: str = "unknown"
     last_checked_at: datetime
     repository_count: int = 0
     created_at: datetime
@@ -262,6 +263,7 @@ class ImageRepositoryView(BaseModel):
     registry_url: str
     full_name: str
     is_healthy: bool
+    health_status: str = "unknown"
     last_checked_at: datetime
     last_synced_at: Optional[datetime] = None
     created_at: datetime
@@ -270,6 +272,16 @@ class ImageRepositoryView(BaseModel):
 
 class ImageRepositoriesResponse(BaseModel):
     items: List[ImageRepositoryView] = Field(default_factory=list)
+
+
+class RemoteRepositoryCheckResponse(BaseModel):
+    exists: bool
+
+
+class NamespaceRepositorySyncResponse(BaseModel):
+    items: List[ImageRepositoryView] = Field(default_factory=list)
+    created_count: int = 0
+    existing_count: int = 0
 
 
 class ImageCatalogNamespaceView(ImageNamespaceView):
@@ -331,6 +343,8 @@ class ServicePayload(BaseModel):
     multi_platform_build_enabled: bool = False
     build_platforms: List[Literal["linux/amd64", "linux/arm64"]] = Field(default_factory=list)
     build_timeout_minutes: int = Field(default=10, ge=1, le=60)
+    github_webhook_enabled: bool = False
+    github_webhook_secret: str = Field(default="", max_length=500)
     ports: List[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
     volumes: List[str] = Field(default_factory=list)
@@ -343,7 +357,7 @@ class ServicePayload(BaseModel):
     health_check_timeout_seconds: int = Field(default=5, ge=1)
     health_check_interval_seconds: int = Field(default=2, ge=0)
     health_check_retries: int = Field(default=5, ge=1)
-    enabled_environment_names: List[str] = Field(default_factory=list)
+    environment_configs: List["ServiceEnvironmentConfigPayload"] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_build_platforms(self):
@@ -353,6 +367,12 @@ class ServicePayload(BaseModel):
             self.build_platforms = []
         self.build_platforms = list(dict.fromkeys(self.build_platforms))
         return self
+
+
+class ServiceEnvironmentConfigPayload(BaseModel):
+    environment_name: str = Field(..., max_length=80)
+    enabled: bool = True
+    agent_id: str = Field(default="", max_length=200)
 
 
 class ServiceEnvironmentPayload(BaseModel):
@@ -413,6 +433,10 @@ class ContainerResourceUsageView(BaseModel):
     memory_usage: str = ""
     memory_limit: str = ""
     memory_percent: Optional[float] = None
+    disk_read_bytes: Optional[int] = None
+    disk_write_bytes: Optional[int] = None
+    network_rx_bytes: Optional[int] = None
+    network_tx_bytes: Optional[int] = None
 
 
 class ContainerResourceHistoryPointView(BaseModel):
@@ -421,6 +445,10 @@ class ContainerResourceHistoryPointView(BaseModel):
     memory_usage: str = ""
     memory_limit: str = ""
     memory_percent: Optional[float] = None
+    disk_read_bytes: Optional[int] = None
+    disk_write_bytes: Optional[int] = None
+    network_rx_bytes: Optional[int] = None
+    network_tx_bytes: Optional[int] = None
 
 
 class ContainerResourceHistoryView(BaseModel):
@@ -465,7 +493,9 @@ class CreateDeploymentRequest(BaseModel):
 
 class CreateImageBuildRequest(BaseModel):
     git_branch: str = Field(..., max_length=300)
-    image_tag: str = Field(..., max_length=200)
+    image_tag: str = Field(default="", max_length=200)
+    tag_mode: Literal["Auto", "Manual"] = "Auto"
+    commit_sha: str = Field(default="", max_length=80)
 
 
 class CreateTaskResponse(BaseModel):
@@ -538,6 +568,11 @@ class ImageBuildView(BaseModel):
     multi_platform_build_enabled: bool = False
     build_platforms: List[str] = Field(default_factory=list)
     build_timeout_minutes: int = 10
+    build_number: int = 0
+    commit_sha: str = ""
+    trigger_type: str = "Manual"
+    trigger_ref: str = ""
+    trigger_payload: dict = Field(default_factory=dict)
     status: str
     steps: List[ImageBuildStepView] = Field(default_factory=list)
     created_at: datetime
@@ -553,8 +588,16 @@ class ImageBuildsResponse(BaseModel):
     page_size: int = 10
 
 
+class ImageBuildBranchView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str
+    commit_sha: str
+    short_commit: str
+
+
 class ImageBuildBranchesResponse(BaseModel):
-    items: List[str] = Field(default_factory=list)
+    items: List[ImageBuildBranchView] = Field(default_factory=list)
 
 
 class BuildPrecheckRequest(BaseModel):

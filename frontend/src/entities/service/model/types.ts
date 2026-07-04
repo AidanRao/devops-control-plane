@@ -20,6 +20,8 @@ export interface DockerService {
   multi_platform_build_enabled: boolean
   build_platforms: BuildPlatform[]
   build_timeout_minutes: number
+  github_webhook_enabled: boolean
+  github_webhook_secret: string
   ports: string[]
   env: Record<string, string>
   volumes: string[]
@@ -79,6 +81,8 @@ export interface ServicePayload {
   multi_platform_build_enabled: boolean
   build_platforms: BuildPlatform[]
   build_timeout_minutes: number
+  github_webhook_enabled: boolean
+  github_webhook_secret: string
   ports: string[]
   env: Record<string, string>
   volumes: string[]
@@ -91,10 +95,16 @@ export interface ServicePayload {
   health_check_timeout_seconds: number
   health_check_interval_seconds: number
   health_check_retries: number
-  enabled_environment_names: string[]
+  environment_configs: ServiceEnvironmentConfigPayload[]
 }
 
 export type ParsedComposeServiceConfig = ServicePayload
+
+export interface ServiceEnvironmentConfigPayload {
+  environment_name: string
+  enabled: boolean
+  agent_id: string
+}
 
 export interface ContainerPort {
   private_port: string
@@ -109,6 +119,10 @@ export interface ContainerResourceUsage {
   memory_usage: string
   memory_limit: string
   memory_percent?: number | null
+  disk_read_bytes?: number | null
+  disk_write_bytes?: number | null
+  network_rx_bytes?: number | null
+  network_tx_bytes?: number | null
 }
 
 export interface ContainerResourceHistoryPoint {
@@ -117,6 +131,10 @@ export interface ContainerResourceHistoryPoint {
   memory_usage: string
   memory_limit: string
   memory_percent?: number | null
+  disk_read_bytes?: number | null
+  disk_write_bytes?: number | null
+  network_rx_bytes?: number | null
+  network_tx_bytes?: number | null
 }
 
 export interface ContainerResourceHistory {

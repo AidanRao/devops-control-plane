@@ -112,6 +112,21 @@ watch(
           />
           <small>单位：分钟，范围 1-60。</small>
         </label>
+        <label class="service-create-field service-build-settings__multi">
+          <span>GitHub webhook</span>
+          <ElSwitch v-model="form.githubWebhookEnabled" :disabled="disabled" />
+        </label>
+        <label v-if="form.githubWebhookEnabled" class="service-create-field">
+          <span>Webhook Secret</span>
+          <ElInput
+            v-model="form.githubWebhookSecret"
+            type="password"
+            show-password
+            :disabled="disabled"
+            placeholder="GitHub webhook secret"
+          />
+          <small>/api/webhooks/github</small>
+        </label>
       </div>
     </div>
 

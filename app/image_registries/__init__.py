@@ -7,6 +7,8 @@ from .clients import (
     RegistryConnectionError,
     RegistryResponseError,
     RegistryRepositoryNotFoundError,
+    TencentTcrPersonalRegistryClient,
+    UnsupportedRegistryOperationError,
     create_registry_client,
 )
 from .domain import (
@@ -53,6 +55,8 @@ __all__ = [
     "RegistryResponseError",
     "RegistryRepositoryNotFoundError",
     "RepositoryInUseError",
+    "TencentTcrPersonalRegistryClient",
+    "UnsupportedRegistryOperationError",
     "create_registry_client",
     "parse_image_reference",
     "utcnow",

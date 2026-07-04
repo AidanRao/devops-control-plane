@@ -3,15 +3,46 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { ElButton } from 'element-plus'
 import * as echarts from 'echarts/core'
-import { GridComponent, LegendComponent, TooltipComponent, type GridComponentOption } from 'echarts/components'
+import {
+  DataZoomComponent,
+  GridComponent,
+  LegendComponent,
+  ToolboxComponent,
+  TooltipComponent,
+  type DataZoomComponentOption,
+  type GridComponentOption,
+  type LegendComponentOption,
+  type ToolboxComponentOption,
+  type TooltipComponentOption,
+} from 'echarts/components'
 import { LineChart, type LineSeriesOption } from 'echarts/charts'
 import { CanvasRenderer } from 'echarts/renderers'
 import type { ComposeOption, ECharts } from 'echarts/core'
 import type { ContainerResourceHistory, ContainerStatus } from '@/entities/service'
 
-echarts.use([GridComponent, LegendComponent, TooltipComponent, LineChart, CanvasRenderer])
+echarts.use([DataZoomComponent, GridComponent, LegendComponent, ToolboxComponent, TooltipComponent, LineChart, CanvasRenderer])
 
-type ChartOption = ComposeOption<GridComponentOption | LineSeriesOption>
+type ChartOption = ComposeOption<
+  | DataZoomComponentOption
+  | GridComponentOption
+  | LegendComponentOption
+  | LineSeriesOption
+  | ToolboxComponentOption
+  | TooltipComponentOption
+>
+
+interface ChartSeries {
+  name: string
+  color: string
+  values: Array<number | null>
+}
+
+interface TooltipPoint {
+  dataIndex?: number
+  marker?: string
+  seriesName?: string
+  value?: unknown
+}
 
 const props = defineProps<{
   containerStatus: ContainerStatus | null
@@ -27,8 +58,12 @@ const emit = defineEmits<{
 
 const cpuChartEl = ref<HTMLDivElement | null>(null)
 const memoryChartEl = ref<HTMLDivElement | null>(null)
+const diskChartEl = ref<HTMLDivElement | null>(null)
+const networkChartEl = ref<HTMLDivElement | null>(null)
 let cpuChart: ECharts | null = null
 let memoryChart: ECharts | null = null
+let diskChart: ECharts | null = null
+let networkChart: ECharts | null = null
 let resizeObserver: ResizeObserver | null = null
 
 const historyItems = computed(() => props.resourceHistory?.items ?? [])
@@ -44,8 +79,69 @@ const memoryLimit = computed(() => {
   return latestWithLimit?.memory_limit || props.containerStatus?.resources?.memory_limit || '-'
 })
 
+const latestCpu = computed(() => {
+  const latest = latestNumber((item) => item.cpu_percent)
+  return latest === null ? '-' : `${latest.toFixed(2)}%`
+})
+
+const latestMemoryUsage = computed(() => {
+  const latestWithUsage = [...historyItems.value].reverse().find((item) => item.memory_usage)
+  return latestWithUsage?.memory_usage || props.containerStatus?.resources?.memory_usage || '-'
+})
+
+const latestDiskRead = computed(() => formatBytes(latestNumber((item) => item.disk_read_bytes)))
+const latestDiskWrite = computed(() => formatBytes(latestNumber((item) => item.disk_write_bytes)))
+const latestNetworkRx = computed(() => formatBytes(latestNumber((item) => item.network_rx_bytes)))
+const latestNetworkTx = computed(() => formatBytes(latestNumber((item) => item.network_tx_bytes)))
+
 function percentValue(value?: number | null) {
   return typeof value === 'number' && Number.isFinite(value) ? Number(value.toFixed(2)) : null
+}
+
+function byteValue(value?: number | null) {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.round(value)) : null
+}
+
+function parseMemoryBytes(value?: string | null) {
+  if (!value) return null
+  const match = value.trim().match(/^([\d.]+)\s*([a-zA-Z]+)?$/)
+  if (!match) return null
+  const amount = Number(match[1])
+  if (!Number.isFinite(amount)) return null
+  const unit = (match[2] || 'B').toUpperCase()
+  const multipliers: Record<string, number> = {
+    B: 1,
+    KB: 1000,
+    KIB: 1024,
+    MB: 1000 ** 2,
+    MIB: 1024 ** 2,
+    GB: 1000 ** 3,
+    GIB: 1024 ** 3,
+    TB: 1000 ** 4,
+    TIB: 1024 ** 4,
+  }
+  return Math.round(amount * (multipliers[unit] ?? 1))
+}
+
+function latestNumber(accessor: (item: ContainerResourceHistory['items'][number]) => number | null | undefined) {
+  for (const item of [...historyItems.value].reverse()) {
+    const value = accessor(item)
+    if (typeof value === 'number' && Number.isFinite(value)) return value
+  }
+  return null
+}
+
+function formatBytes(value?: number | null) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let amount = Math.max(0, value)
+  let unitIndex = 0
+  while (amount >= 1000 && unitIndex < units.length - 1) {
+    amount /= 1000
+    unitIndex += 1
+  }
+  const digits = amount >= 100 || unitIndex === 0 ? 0 : amount >= 10 ? 1 : 2
+  return `${amount.toFixed(digits)}${units[unitIndex]}`
 }
 
 function formatDateTime(value: string) {
@@ -60,6 +156,19 @@ function formatDateTime(value: string) {
   })
 }
 
+function formatTooltipTime(value: string) {
+  if (!value) return '-'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  })
+}
+
 function formatTime(value: string) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
@@ -69,23 +178,51 @@ function formatTime(value: string) {
   })
 }
 
-function buildLineOption(title: string, color: string, values: Array<number | null>): ChartOption {
+function formatTooltip(params: unknown, valueFormatter: (value?: number | null) => string) {
+  const points = (Array.isArray(params) ? params : [params]) as TooltipPoint[]
+  const firstPoint = points[0]
+  const item = typeof firstPoint?.dataIndex === 'number' ? historyItems.value[firstPoint.dataIndex] : null
+  const title = item ? formatTooltipTime(item.sampled_at) : ''
+  const rows = points.map((point) => {
+    const value = typeof point.value === 'number' ? valueFormatter(point.value) : '-'
+    return `${point.marker ?? ''}${point.seriesName ?? ''}: ${value}`
+  })
+  return [title, ...rows].filter(Boolean).join('<br/>')
+}
+
+function buildLineOption(series: ChartSeries[], valueFormatter: (value?: number | null) => string, max?: number): ChartOption {
   return {
-    color: [color],
+    color: series.map((item) => item.color),
     tooltip: {
       trigger: 'axis',
-      valueFormatter: (value: unknown) => (typeof value === 'number' ? `${value.toFixed(2)}%` : '-'),
+      formatter: (params: unknown) => formatTooltip(params, valueFormatter),
     },
     legend: {
+      bottom: 0,
+      right: 0,
+      itemWidth: 44,
+      itemHeight: 14,
+      data: series.map((item) => item.name),
+      textStyle: {
+        color: '#111827',
+      },
+    },
+    toolbox: {
       top: 0,
       right: 0,
-      data: [title],
+      itemSize: 16,
+      feature: {
+        dataZoom: {
+          yAxisIndex: 'none',
+        },
+        restore: {},
+      },
     },
     grid: {
-      top: 36,
-      right: 16,
-      bottom: 28,
-      left: 42,
+      top: 32,
+      right: 20,
+      bottom: 42,
+      left: 48,
       containLabel: true,
     },
     xAxis: {
@@ -104,53 +241,96 @@ function buildLineOption(title: string, color: string, values: Array<number | nu
     yAxis: {
       type: 'value',
       min: 0,
-      max: 100,
+      max,
       axisLabel: {
-        color: '#64748b',
-        formatter: '{value}%',
+        color: '#111827',
+        formatter: (value: number) => valueFormatter(value),
       },
       splitLine: {
         lineStyle: {
-          color: '#edf2f7',
+          color: '#c9d1dd',
         },
       },
     },
-    series: [
-      {
-        name: title,
+    series: series.map((item) => ({
+        name: item.name,
         type: 'line',
-        smooth: true,
-        showSymbol: false,
+        smooth: false,
+        showSymbol: true,
+        symbolSize: 4,
         connectNulls: false,
-        data: values,
+        data: item.values,
         lineStyle: {
           width: 2,
         },
-        areaStyle: {
-          opacity: 0.08,
-        },
-      },
-    ],
+      })),
   }
 }
 
 function renderCharts() {
-  if (!cpuChartEl.value || !memoryChartEl.value) return
+  if (!cpuChartEl.value || !memoryChartEl.value || !diskChartEl.value || !networkChartEl.value) return
   cpuChart ??= echarts.init(cpuChartEl.value)
   memoryChart ??= echarts.init(memoryChartEl.value)
+  diskChart ??= echarts.init(diskChartEl.value)
+  networkChart ??= echarts.init(networkChartEl.value)
 
   cpuChart.setOption(
     buildLineOption(
-      'CPU 使用率',
-      '#2563eb',
-      historyItems.value.map((item) => percentValue(item.cpu_percent)),
+      [
+        {
+          name: 'CPU',
+          color: '#2563eb',
+          values: historyItems.value.map((item) => percentValue(item.cpu_percent)),
+        },
+      ],
+      (value) => `${(value ?? 0).toFixed(2)}%`,
+      100,
     ),
   )
   memoryChart.setOption(
     buildLineOption(
-      '内存使用率',
-      '#10b981',
-      historyItems.value.map((item) => percentValue(item.memory_percent)),
+      [
+        {
+          name: 'Memory',
+          color: '#2563eb',
+          values: historyItems.value.map((item) => parseMemoryBytes(item.memory_usage)),
+        },
+      ],
+      formatBytes,
+    ),
+  )
+  diskChart.setOption(
+    buildLineOption(
+      [
+        {
+          name: 'Data read',
+          color: '#2563eb',
+          values: historyItems.value.map((item) => byteValue(item.disk_read_bytes)),
+        },
+        {
+          name: 'Data write',
+          color: '#b45309',
+          values: historyItems.value.map((item) => byteValue(item.disk_write_bytes)),
+        },
+      ],
+      formatBytes,
+    ),
+  )
+  networkChart.setOption(
+    buildLineOption(
+      [
+        {
+          name: 'Data received',
+          color: '#2563eb',
+          values: historyItems.value.map((item) => byteValue(item.network_rx_bytes)),
+        },
+        {
+          name: 'Data sent',
+          color: '#b45309',
+          values: historyItems.value.map((item) => byteValue(item.network_tx_bytes)),
+        },
+      ],
+      formatBytes,
     ),
   )
 }
@@ -158,6 +338,8 @@ function renderCharts() {
 function resizeCharts() {
   cpuChart?.resize()
   memoryChart?.resize()
+  diskChart?.resize()
+  networkChart?.resize()
 }
 
 watch(
@@ -176,6 +358,8 @@ onMounted(async () => {
     resizeObserver = new ResizeObserver(resizeCharts)
     if (cpuChartEl.value) resizeObserver.observe(cpuChartEl.value)
     if (memoryChartEl.value) resizeObserver.observe(memoryChartEl.value)
+    if (diskChartEl.value) resizeObserver.observe(diskChartEl.value)
+    if (networkChartEl.value) resizeObserver.observe(networkChartEl.value)
   }
   window.addEventListener('resize', resizeCharts)
 })
@@ -186,8 +370,12 @@ onBeforeUnmount(() => {
   resizeObserver = null
   cpuChart?.dispose()
   memoryChart?.dispose()
+  diskChart?.dispose()
+  networkChart?.dispose()
   cpuChart = null
   memoryChart = null
+  diskChart = null
+  networkChart = null
 })
 </script>
 
@@ -232,10 +420,32 @@ onBeforeUnmount(() => {
         <div v-else-if="!hasHistory" class="empty-state">暂无资源历史数据</div>
         <div v-show="hasHistory" class="chart-grid">
           <div class="chart-panel">
+            <div class="chart-title">
+              <strong>CPU usage:</strong>
+              <span>{{ latestCpu }}</span>
+            </div>
             <div ref="cpuChartEl" class="resource-chart"></div>
           </div>
           <div class="chart-panel">
+            <div class="chart-title">
+              <strong>Memory usage:</strong>
+              <span>{{ latestMemoryUsage }} / {{ memoryLimit }}</span>
+            </div>
             <div ref="memoryChartEl" class="resource-chart"></div>
+          </div>
+          <div class="chart-panel">
+            <div class="chart-title">
+              <strong>Disk read/write:</strong>
+              <span>{{ latestDiskRead }} / {{ latestDiskWrite }}</span>
+            </div>
+            <div ref="diskChartEl" class="resource-chart"></div>
+          </div>
+          <div class="chart-panel">
+            <div class="chart-title">
+              <strong>Network I/O:</strong>
+              <span>{{ latestNetworkRx }} / {{ latestNetworkTx }}</span>
+            </div>
+            <div ref="networkChartEl" class="resource-chart"></div>
           </div>
         </div>
       </div>

@@ -17,6 +17,8 @@ defineProps<{
     multiPlatformBuildEnabled: boolean
     buildPlatforms: BuildPlatform[]
     buildTimeoutMinutes: number
+    githubWebhookEnabled: boolean
+    githubWebhookSecret: string
   }
 }>()
 
@@ -66,6 +68,14 @@ const emit = defineEmits<{
         <span class="text-xs text-slate-500">最长构建时间</span>
         <span class="text-[13px] text-slate-800">{{ service.build_timeout_minutes }} 分钟</span>
       </div>
+      <div v-if="service.build_enabled" class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
+        <span class="text-xs text-slate-500">GitHub webhook</span>
+        <span class="text-[13px] text-slate-800">{{ service.github_webhook_enabled ? '已启用' : '未启用' }}</span>
+      </div>
+      <div v-if="service.build_enabled && service.github_webhook_enabled" class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
+        <span class="text-xs text-slate-500">Webhook URL</span>
+        <span class="font-mono text-[13px] text-slate-800">/api/webhooks/github</span>
+      </div>
     </div>
     <div v-else>
       <div class="mb-4 flex items-center gap-3">
@@ -91,6 +101,17 @@ const emit = defineEmits<{
           :min="1"
           :max="60"
           :step="1"
+        />
+        <div class="mb-4 flex items-center gap-3">
+          <span class="text-sm text-slate-500">GitHub webhook</span>
+          <ElSwitch v-model="form.githubWebhookEnabled" />
+        </div>
+        <ElInput
+          v-if="form.githubWebhookEnabled"
+          v-model="form.githubWebhookSecret"
+          type="password"
+          show-password
+          placeholder="GitHub webhook secret"
         />
       </div>
     </div>

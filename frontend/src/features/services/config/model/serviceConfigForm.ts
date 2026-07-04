@@ -1,6 +1,7 @@
 import type {
   BuildPlatform,
   DockerService,
+  ServiceEnvironmentConfigPayload,
   ServiceEnvironmentPayload,
   ServicePayload,
 } from '@/entities/service'
@@ -24,6 +25,12 @@ export interface VolumeRow {
   mode: string
 }
 
+export interface EnvironmentConfigRow {
+  environmentName: string
+  enabled: boolean
+  agentId: string
+}
+
 export interface ServiceConfigForm {
   name: string
   defaultAgentId: string
@@ -39,18 +46,21 @@ export interface ServiceConfigForm {
   multiPlatformBuildEnabled: boolean
   buildPlatforms: BuildPlatform[]
   buildTimeoutMinutes: number
+  githubWebhookEnabled: boolean
+  githubWebhookSecret: string
   networkIds: string[]
   networkNames: string[]
   networkDockerNames: string[]
   memoryLimitMb: number
   cpuLimit: number
   restartPolicy: string
+  healthCheckEnabled: boolean
   healthCheckPort: number
   healthCheckPath: string
   healthCheckTimeoutSeconds: number
   healthCheckIntervalSeconds: number
   healthCheckRetries: number
-  enabledEnvironmentNames: string[]
+  environmentConfigs: EnvironmentConfigRow[]
   ports: PortRow[]
   env: EnvRow[]
   volumes: VolumeRow[]
@@ -106,18 +116,21 @@ export function createServiceConfigForm(): ServiceConfigForm {
     multiPlatformBuildEnabled: false,
     buildPlatforms: [],
     buildTimeoutMinutes: 10,
+    githubWebhookEnabled: false,
+    githubWebhookSecret: '',
     networkIds: [],
     networkNames: [],
     networkDockerNames: [],
     memoryLimitMb: 1024,
     cpuLimit: 2,
     restartPolicy: 'unless-stopped',
+    healthCheckEnabled: false,
     healthCheckPort: 0,
     healthCheckPath: '/',
     healthCheckTimeoutSeconds: 5,
     healthCheckIntervalSeconds: 2,
     healthCheckRetries: 5,
-    enabledEnvironmentNames: [],
+    environmentConfigs: [],
     ports: [],
     env: [],
     volumes: [],
@@ -144,6 +157,8 @@ export function serviceConfigToForm(
     multiPlatformBuildEnabled: config?.multi_platform_build_enabled ?? false,
     buildPlatforms: [...(config?.build_platforms ?? [])],
     buildTimeoutMinutes: config?.build_timeout_minutes ?? 10,
+    githubWebhookEnabled: config?.github_webhook_enabled ?? false,
+    githubWebhookSecret: config?.github_webhook_secret ?? '',
     networkIds: [...(config?.network_ids ?? [])],
     networkNames:
       config && 'networks' in config
@@ -156,14 +171,19 @@ export function serviceConfigToForm(
     memoryLimitMb: config?.memory_limit_mb ?? 1024,
     cpuLimit: config?.cpu_limit ?? 2,
     restartPolicy: config?.restart_policy ?? 'unless-stopped',
+    healthCheckEnabled: Boolean(config?.health_check_port),
     healthCheckPort: config?.health_check_port ?? 0,
     healthCheckPath: config?.health_check_path ?? '/',
     healthCheckTimeoutSeconds: config?.health_check_timeout_seconds ?? 5,
     healthCheckIntervalSeconds: config?.health_check_interval_seconds ?? 2,
     healthCheckRetries: config?.health_check_retries ?? 5,
-    enabledEnvironmentNames:
+    environmentConfigs:
       config && 'environments' in config
-        ? config.environments?.filter((item) => item.enabled).map((item) => item.environment_name) ?? []
+        ? config.environments?.map((item) => ({
+            environmentName: item.environment_name,
+            enabled: item.enabled,
+            agentId: item.agent_id,
+          })) ?? []
         : [],
     ports: (config?.ports ?? []).map(parsePort),
     env: Object.entries(config?.env ?? {}).map(([key, value]) => ({
@@ -219,10 +239,25 @@ function compactVolumes(form: ServiceConfigForm) {
   return volumes
 }
 
+function compactEnvironmentConfigs(form: ServiceConfigForm): ServiceEnvironmentConfigPayload[] {
+  return form.environmentConfigs.map((row) => ({
+    environment_name: row.environmentName.trim(),
+    enabled: row.enabled,
+    agent_id: row.enabled ? row.agentId.trim() : '',
+  })).filter((row) => row.environment_name)
+}
+
+function resolveDefaultAgentId(form: ServiceConfigForm, environmentConfigs: ServiceEnvironmentConfigPayload[]) {
+  const configuredDefault = form.defaultAgentId.trim()
+  if (configuredDefault) return configuredDefault
+  return environmentConfigs.find((row) => row.enabled && row.agent_id)?.agent_id ?? ''
+}
+
 export function serviceConfigFormToPayload(form: ServiceConfigForm): ServicePayload {
+  const environmentConfigs = compactEnvironmentConfigs(form)
   const payload: ServicePayload = {
     name: form.name.trim(),
-    default_agent_id: form.defaultAgentId.trim(),
+    default_agent_id: resolveDefaultAgentId(form, environmentConfigs),
     container_name: form.containerName.trim(),
     image_repository_id: form.imageRepositoryId.trim(),
     build_enabled: form.buildEnabled,
@@ -237,6 +272,11 @@ export function serviceConfigFormToPayload(form: ServiceConfigForm): ServicePayl
         ? [...new Set(form.buildPlatforms)]
         : [],
     build_timeout_minutes: Number(form.buildTimeoutMinutes) || 10,
+    github_webhook_enabled: form.buildEnabled && form.githubWebhookEnabled,
+    github_webhook_secret:
+      form.buildEnabled && form.githubWebhookEnabled
+        ? form.githubWebhookSecret.trim()
+        : '',
     ports: compactPorts(form),
     env: compactEnv(form),
     volumes: compactVolumes(form),
@@ -244,12 +284,12 @@ export function serviceConfigFormToPayload(form: ServiceConfigForm): ServicePayl
     memory_limit_mb: Number(form.memoryLimitMb),
     cpu_limit: Number(form.cpuLimit),
     restart_policy: form.restartPolicy.trim() || 'unless-stopped',
-    health_check_port: Number(form.healthCheckPort) || 0,
-    health_check_path: form.healthCheckPath.trim() || '/',
+    health_check_port: form.healthCheckEnabled ? Number(form.healthCheckPort) || 0 : 0,
+    health_check_path: form.healthCheckEnabled ? form.healthCheckPath.trim() || '/' : '/',
     health_check_timeout_seconds: Number(form.healthCheckTimeoutSeconds) || 5,
     health_check_interval_seconds: Number(form.healthCheckIntervalSeconds) || 2,
     health_check_retries: Number(form.healthCheckRetries) || 5,
-    enabled_environment_names: [...new Set(form.enabledEnvironmentNames.map((name) => name.trim()).filter(Boolean))],
+    environment_configs: environmentConfigs,
   }
 
   validateServicePayload(payload)
@@ -284,6 +324,14 @@ export function serviceConfigFormToEnvironmentPayload(form: ServiceConfigForm): 
 export function validateServicePayload(payload: ServicePayload) {
   if (!payload.name || !payload.default_agent_id || !payload.container_name || !payload.image_repository_id) {
     throw new Error('服务名称、Agent、容器名和镜像仓库不能为空')
+  }
+  if (!payload.environment_configs.some((environment) => environment.enabled)) {
+    throw new Error('请至少启用一个服务环境')
+  }
+  for (const environment of payload.environment_configs) {
+    if (environment.enabled && !environment.agent_id.trim()) {
+      throw new Error(`请为 ${environment.environment_name} 环境选择运行 Agent`)
+    }
   }
 
   if (

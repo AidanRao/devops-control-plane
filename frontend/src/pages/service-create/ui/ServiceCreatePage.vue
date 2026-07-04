@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowLeft, Upload } from '@element-plus/icons-vue'
-import { ElButton, ElMessage, ElTooltip } from 'element-plus'
+import { ElButton, ElDialog, ElMessage, ElRadio, ElRadioGroup, ElTooltip } from 'element-plus'
 import { fetchAgents, type AgentInfo } from '@/entities/agent'
 import {
   createService,
@@ -17,7 +17,9 @@ import {
   type BuildPrecheck,
 } from '@/features/services/create/api/serviceBuildPrecheckApi'
 import {
+  fetchImageRegistries,
   fetchImageRepositories,
+  type ImageRegistry,
   type ImageRepository,
 } from '@/entities/image-registry'
 import {
@@ -32,6 +34,7 @@ import ServiceBasicStep from '@/features/services/create/ui/ServiceBasicStep.vue
 import ServiceBuildStep from '@/features/services/create/ui/ServiceBuildStep.vue'
 import ServiceCreatePreview from '@/features/services/create/ui/ServiceCreatePreview.vue'
 import ServiceCreateSteps from '@/features/services/create/ui/ServiceCreateSteps.vue'
+import ServiceHealthCheckStep from '@/features/services/create/ui/ServiceHealthCheckStep.vue'
 import ServiceReviewStep from '@/features/services/create/ui/ServiceReviewStep.vue'
 import ServiceRuntimeStep from '@/features/services/create/ui/ServiceRuntimeStep.vue'
 import {
@@ -42,7 +45,10 @@ import {
 } from '@/features/services/create/model/serviceBuildPrecheck'
 import {
   buildComposePreview,
+  extractComposeImageReference,
+  findComposeImageRepositoryCandidates,
   firstInvalidStep,
+  SERVICE_CREATE_STEPS,
   validateWizardStep,
 } from '@/features/services/create/model/serviceCreateWizard'
 import '@/features/services/create/styles/serviceCreate.css'
@@ -54,12 +60,19 @@ const activeStep = ref(0)
 const project = ref<Project | null>(null)
 const projectEnvironments = ref<ProjectEnvironment[]>([])
 const agents = ref<AgentInfo[]>([])
+const registries = ref<ImageRegistry[]>([])
 const repositories = ref<ImageRepository[]>([])
 const networks = ref<ProjectNetwork[]>([])
 const loading = ref(false)
 const saving = ref(false)
 const importingCompose = ref(false)
 const composeFileName = ref('')
+const composeCandidateDialogVisible = ref(false)
+const composeCandidateImage = ref('')
+const composeCandidateContent = ref('')
+const composeCandidateFileName = ref('')
+const composeCandidateRepositories = ref<ImageRepository[]>([])
+const selectedComposeRepositoryId = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 const form = reactive(createServiceConfigForm())
 const precheck = ref<BuildPrecheck | null>(null)
@@ -68,6 +81,7 @@ let precheckTimer: number | undefined
 let precheckGeneration = 0
 
 const composePreview = computed(() => buildComposePreview(form))
+const lastStepIndex = computed(() => SERVICE_CREATE_STEPS.length - 1)
 const defaultAgentName = computed(
   () => agents.value.find((agent) => agent.device_id === form.defaultAgentId)?.remark
     || form.defaultAgentId,
@@ -84,28 +98,48 @@ const precheckState = computed<'idle' | 'running' | 'passed' | 'failed' | 'stale
   return 'running'
 })
 
+function syncEnvironmentConfigs() {
+  const existing = new Map(form.environmentConfigs.map((environment) => [
+    environment.environmentName,
+    environment,
+  ]))
+  form.environmentConfigs = projectEnvironments.value.map((environment) => {
+    const current = existing.get(environment.name)
+    return {
+      environmentName: environment.name,
+      enabled: current?.enabled ?? environment.is_default,
+      agentId: current?.agentId ?? '',
+    }
+  })
+  syncDefaultAgentId()
+}
+
+function syncDefaultAgentId() {
+  form.defaultAgentId =
+    form.environmentConfigs.find((environment) => environment.enabled && environment.agentId.trim())?.agentId.trim()
+    ?? ''
+}
+
 async function load() {
   loading.value = true
   try {
-    const [projectData, environmentData, agentData, repositoryData, networkData] = await Promise.all([
+    const [projectData, environmentData, agentData, registryData, repositoryData, networkData] = await Promise.all([
       fetchProject(props.projectId),
       fetchProjectEnvironments(props.projectId),
       fetchAgents(),
+      fetchImageRegistries(),
       fetchImageRepositories(),
       fetchProjectNetworks(props.projectId),
     ])
     project.value = projectData
     projectEnvironments.value = environmentData
     agents.value = agentData
+    registries.value = registryData
     repositories.value = repositoryData
     networks.value = networkData
     const firstAgentId = agentData[0]?.device_id ?? ''
-    if (!form.defaultAgentId) form.defaultAgentId = firstAgentId
     if (!form.buildAgentId) form.buildAgentId = firstAgentId
-    if (!form.enabledEnvironmentNames.length) {
-      const defaultEnvironment = environmentData.find((environment) => environment.is_default) ?? environmentData[0]
-      form.enabledEnvironmentNames = defaultEnvironment ? [defaultEnvironment.name] : []
-    }
+    syncEnvironmentConfigs()
   } catch (error: any) {
     ElMessage.error(error?.response?.data?.detail || '加载新建服务页面失败')
   } finally {
@@ -124,7 +158,7 @@ function nextStep() {
     return
   }
   if (activeStep.value === 1 && !guardBuildStep()) return
-  activeStep.value = Math.min(activeStep.value + 1, 3)
+  activeStep.value = Math.min(activeStep.value + 1, lastStepIndex.value)
 }
 
 function previousStep() {
@@ -165,6 +199,64 @@ function syncSelectedNetworks() {
 
 function openComposePicker() {
   fileInput.value?.click()
+}
+
+function applyParsedComposeConfig(parsed: Parameters<typeof serviceConfigToForm>[0], fileName: string) {
+  const nextForm = serviceConfigToForm(parsed, form.defaultAgentId || agents.value[0]?.device_id)
+  nextForm.imageRepositoryName =
+    repositories.value.find((repository) => repository.id === nextForm.imageRepositoryId)?.full_name ?? ''
+  Object.assign(form, nextForm)
+  syncEnvironmentConfigs()
+  resetPrecheck()
+  composeFileName.value = fileName
+  activeStep.value = 0
+}
+
+function replaceComposeImageReference(content: string, imageReference: string) {
+  return content.replace(
+    /^(\s*image\s*:\s*)['"]?[^'"\n#]+['"]?(\s*(?:#.*)?)$/m,
+    `$1${JSON.stringify(imageReference)}$2`,
+  )
+}
+
+function openComposeRepositorySelector(content: string, fileName: string, imageReference: string, candidates: ImageRepository[]) {
+  composeCandidateImage.value = imageReference
+  composeCandidateContent.value = content
+  composeCandidateFileName.value = fileName
+  composeCandidateRepositories.value = candidates
+  selectedComposeRepositoryId.value = candidates[0]?.id ?? ''
+  composeCandidateDialogVisible.value = true
+}
+
+function registryTitle(repository: ImageRepository) {
+  return registries.value.find((registry) => registry.id === repository.registry_id)?.name
+    || repository.registry_url
+    || '镜像源'
+}
+
+async function confirmComposeRepository() {
+  const repository = composeCandidateRepositories.value.find(
+    (item) => item.id === selectedComposeRepositoryId.value,
+  )
+  if (!repository) {
+    ElMessage.warning('请选择镜像仓库')
+    return
+  }
+
+  importingCompose.value = true
+  try {
+    const parsed = await parseComposeServiceConfig(
+      props.projectId,
+      replaceComposeImageReference(composeCandidateContent.value, repository.full_name),
+    )
+    applyParsedComposeConfig(parsed, composeCandidateFileName.value)
+    composeCandidateDialogVisible.value = false
+    ElMessage.success('已使用选择的镜像仓库填充服务配置')
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.detail || error?.message || '解析 Docker Compose 失败')
+  } finally {
+    importingCompose.value = false
+  }
 }
 
 function stopPrecheckPolling() {
@@ -264,16 +356,18 @@ async function importCompose(event: Event) {
 
   importingCompose.value = true
   try {
-    const parsed = await parseComposeServiceConfig(props.projectId, await file.text())
-    const nextForm = serviceConfigToForm(parsed, form.defaultAgentId || agents.value[0]?.device_id)
-    nextForm.imageRepositoryName =
-      repositories.value.find((repository) => repository.id === nextForm.imageRepositoryId)?.full_name ?? ''
-    Object.assign(form, nextForm)
-    resetPrecheck()
-    composeFileName.value = file.name
-    activeStep.value = 0
+    const content = await file.text()
+    const parsed = await parseComposeServiceConfig(props.projectId, content)
+    applyParsedComposeConfig(parsed, file.name)
     ElMessage.success('已从 Docker Compose 填充服务配置')
   } catch (error: any) {
+    const content = await file.text()
+    const imageReference = extractComposeImageReference(content)
+    const candidates = findComposeImageRepositoryCandidates(imageReference, repositories.value)
+    if (candidates.length) {
+      openComposeRepositorySelector(content, file.name, imageReference, candidates)
+      return
+    }
     ElMessage.error(error?.response?.data?.detail || error?.message || '解析 Docker Compose 失败')
   } finally {
     importingCompose.value = false
@@ -314,6 +408,7 @@ watch(() => form.buildEnabled, (enabled) => {
   if (!enabled) resetPrecheck()
 })
 watch(() => form.networkIds, syncSelectedNetworks, { deep: true })
+watch(() => form.environmentConfigs, syncDefaultAgentId, { deep: true })
 
 onMounted(load)
 onBeforeUnmount(stopPrecheckPolling)
@@ -359,6 +454,7 @@ onBeforeUnmount(stopPrecheckPolling)
           v-if="activeStep === 0"
           :form="form"
           :agents="agents"
+          :project-environments="projectEnvironments"
           :repositories="repositories"
           :disabled="saving"
         />
@@ -375,7 +471,6 @@ onBeforeUnmount(stopPrecheckPolling)
           v-else-if="activeStep === 2"
           :form="form"
           :networks="networks"
-          :project-environments="projectEnvironments"
           :disabled="saving"
           @add-port="addPort"
           @remove-port="removePort"
@@ -383,6 +478,11 @@ onBeforeUnmount(stopPrecheckPolling)
           @remove-env="removeEnv"
           @add-volume="addVolume"
           @remove-volume="removeVolume"
+        />
+        <ServiceHealthCheckStep
+          v-else-if="activeStep === 3"
+          :form="form"
+          :disabled="saving"
         />
         <ServiceReviewStep
           v-else
@@ -398,7 +498,7 @@ onBeforeUnmount(stopPrecheckPolling)
           <ElTooltip content="暂未开放" placement="top">
             <span><ElButton disabled>保存草稿</ElButton></span>
           </ElTooltip>
-          <ElButton v-if="activeStep < 3" type="primary" :disabled="saving" @click="nextStep">
+          <ElButton v-if="activeStep < lastStepIndex" type="primary" :disabled="saving" @click="nextStep">
             下一步
           </ElButton>
           <ElButton v-else type="primary" :loading="saving" @click="submit">创建服务</ElButton>
@@ -411,5 +511,36 @@ onBeforeUnmount(stopPrecheckPolling)
         :agent-name="defaultAgentName"
       />
     </div>
+
+    <ElDialog
+      v-model="composeCandidateDialogVisible"
+      title="选择镜像仓库"
+      width="640px"
+      :close-on-click-modal="!importingCompose"
+    >
+      <div class="compose-repository-dialog">
+        <p>
+          Docker Compose 中的镜像 <strong>{{ composeCandidateImage }}</strong>
+          不是完整仓库路径，已根据仓库名称自动匹配到以下候选项。请确认新服务要使用的镜像仓库。
+        </p>
+        <ElRadioGroup v-model="selectedComposeRepositoryId" class="compose-repository-options">
+          <ElRadio
+            v-for="repository in composeCandidateRepositories"
+            :key="repository.id"
+            :label="repository.id"
+            border
+          >
+            <span class="compose-repository-option">
+              <span class="compose-repository-option__path">{{ repository.full_name }}</span>
+              <span class="compose-repository-option__badge">{{ registryTitle(repository) }}</span>
+            </span>
+          </ElRadio>
+        </ElRadioGroup>
+      </div>
+      <template #footer>
+        <ElButton :disabled="importingCompose" @click="composeCandidateDialogVisible = false">取消</ElButton>
+        <ElButton type="primary" :loading="importingCompose" @click="confirmComposeRepository">确认使用</ElButton>
+      </template>
+    </ElDialog>
   </main>
 </template>

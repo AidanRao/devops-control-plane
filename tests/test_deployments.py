@@ -44,6 +44,10 @@ class ContainerResourceHistoryStoreTests(unittest.IsolatedAsyncioTestCase):
                 memory_usage="128MiB",
                 memory_limit="1GiB",
                 memory_percent=12.5,
+                disk_read_bytes=1024,
+                disk_write_bytes=2048,
+                network_rx_bytes=512,
+                network_tx_bytes=256,
             ),
             now=now,
         )
@@ -52,6 +56,10 @@ class ContainerResourceHistoryStoreTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(history.items), 1)
         self.assertEqual(history.items[0].cpu_percent, 10.0)
+        self.assertEqual(history.items[0].disk_read_bytes, 1024)
+        self.assertEqual(history.items[0].disk_write_bytes, 2048)
+        self.assertEqual(history.items[0].network_rx_bytes, 512)
+        self.assertEqual(history.items[0].network_tx_bytes, 256)
         self.assertEqual(history.agent_id, "agent-1")
         self.assertEqual(history.container_name, "billing-api")
 
@@ -179,7 +187,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             self.project_repo,
             self.environment_repo,
             self.service_environment_repo,
-            agent_exists=lambda agent_id: agent_id == "agent-1",
+            agent_exists=lambda agent_id: agent_id in {"agent-1", "agent-2"},
             image_registry_service=self.image_registry_service,
             network_repository=self.network_repo,
         )
@@ -205,6 +213,19 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             image_registry_service=self.image_registry_service,
         )
 
+    def make_image_build_service(self, build_number_store):
+        from app.deployments.services import ImageBuildService
+
+        return ImageBuildService(
+            self.image_build_repo,
+            self.service_repo,
+            self.project_repo,
+            self.image_build_runner,
+            agent_online=lambda agent_id: agent_id == "agent-1",
+            image_registry_service=self.image_registry_service,
+            build_number_store=build_number_store,
+        )
+
     def register_image_repository(self, name: str):
         return self.image_registry_service.create_repository(
             self.image_namespace.id,
@@ -219,6 +240,225 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             f"image repository is used by service: {service.name}",
         ):
             self.image_registry_service.delete_repository(self.image_repository.id)
+
+    def test_in_memory_build_number_store_increments_per_service(self) -> None:
+        from app.deployments.redis_store import InMemoryBuildNumberStore
+
+        store = InMemoryBuildNumberStore()
+
+        self.assertEqual(store.next_build_number("service-a", lambda: 0), 1)
+        self.assertEqual(store.next_build_number("service-a", lambda: 0), 2)
+        self.assertEqual(store.next_build_number("service-b", lambda: 0), 1)
+
+    def test_in_memory_build_number_store_restores_missing_counter(self) -> None:
+        from app.deployments.redis_store import InMemoryBuildNumberStore
+
+        store = InMemoryBuildNumberStore()
+
+        self.assertEqual(store.next_build_number("service-a", lambda: 41), 42)
+        self.assertEqual(store.next_build_number("service-a", lambda: 99), 43)
+
+    def test_in_memory_delivery_idempotency_rejects_duplicate_delivery(self) -> None:
+        from app.deployments.redis_store import InMemoryBuildNumberStore
+
+        store = InMemoryBuildNumberStore()
+
+        self.assertTrue(store.claim_delivery("delivery-1", ttl_seconds=86400))
+        self.assertFalse(store.claim_delivery("delivery-1", ttl_seconds=86400))
+
+    def test_service_persists_github_webhook_settings(self) -> None:
+        project, service = self.create_buildable_service()
+
+        updated = self.service_service.update_service(
+            project.id,
+            service.id,
+            github_webhook_enabled=True,
+            github_webhook_secret="secret-1",
+        )
+
+        reloaded = self.service_repo.get_service(service.id)
+        self.assertTrue(updated.github_webhook_enabled)
+        self.assertEqual(updated.github_webhook_secret, "secret-1")
+        self.assertTrue(reloaded.github_webhook_enabled)
+        self.assertEqual(reloaded.github_webhook_secret, "secret-1")
+
+    def test_auto_build_generates_service_build_number_tag(self) -> None:
+        from app.deployments.redis_store import InMemoryBuildNumberStore
+
+        project, service = self.create_buildable_service()
+        image_build_service = self.make_image_build_service(
+            build_number_store=InMemoryBuildNumberStore()
+        )
+
+        build = image_build_service.start_auto_build_from_commit(
+            project.id,
+            service.id,
+            git_ref="refs/heads/release/2026.06",
+            commit_sha="a1b2c3d4e5f6",
+            trigger_payload={"delivery_id": "delivery-1"},
+        )
+
+        self.assertEqual(build.build_number, 1)
+        self.assertEqual(build.image_tag, "1-a1b2c3d")
+        self.assertEqual(build.commit_sha, "a1b2c3d4e5f6")
+        self.assertEqual(build.trigger_type, "GithubWebhook")
+        self.assertEqual(build.trigger_ref, "refs/heads/release/2026.06")
+
+    def test_auto_build_number_restores_from_repository_history(self) -> None:
+        from app.deployments.redis_store import InMemoryBuildNumberStore
+
+        project, service = self.create_buildable_service()
+        self.image_build_repo.create_build(
+            project_id=project.id,
+            service_id=service.id,
+            agent_id="agent-1",
+            git_repository=service.git_repository,
+            git_branch="main",
+            build_context_dir=".",
+            image_tag="api-8-deadbee",
+            resolved_image=f"{service.image_repository}:api-8-deadbee",
+            build_number=8,
+            commit_sha="deadbeef",
+            trigger_type="GithubWebhook",
+            trigger_ref="refs/heads/main",
+            status="Succeeded",
+        )
+        image_build_service = self.make_image_build_service(
+            build_number_store=InMemoryBuildNumberStore()
+        )
+
+        build = image_build_service.start_auto_build_from_commit(
+            project.id,
+            service.id,
+            git_ref="refs/heads/release/2026.06",
+            commit_sha="a1b2c3d4e5f6",
+            trigger_payload={"delivery_id": "delivery-2"},
+        )
+
+        self.assertEqual(build.build_number, 9)
+        self.assertEqual(build.image_tag, "9-a1b2c3d")
+
+    def test_github_signature_validation_accepts_valid_sha256(self) -> None:
+        import hashlib
+        import hmac
+        from app.deployments.github_webhooks import verify_github_signature
+
+        body = b'{"zen":"ok"}'
+        signature = "sha256=" + hmac.new(b"secret", body, hashlib.sha256).hexdigest()
+
+        self.assertTrue(verify_github_signature(body, signature, "secret"))
+
+    def test_repository_identity_normalization_matches_github_forms(self) -> None:
+        from app.deployments.github_webhooks import repository_matches
+
+        self.assertTrue(repository_matches("git@github.com:org/api.git", ["org/api"]))
+        self.assertTrue(repository_matches("https://github.com/org/api.git", ["org/api"]))
+        self.assertTrue(repository_matches("https://github.com/org/api", ["git@github.com:org/api.git"]))
+        self.assertFalse(repository_matches("https://github.com/other/api.git", ["org/api"]))
+
+    def test_parse_push_payload_extracts_build_relevant_fields(self) -> None:
+        from app.deployments.github_webhooks import parse_github_push
+
+        event = parse_github_push(
+            {
+                "ref": "refs/heads/main",
+                "after": "a1b2c3d4e5f6",
+                "repository": {
+                    "full_name": "org/api",
+                    "clone_url": "https://github.com/org/api.git",
+                    "ssh_url": "git@github.com:org/api.git",
+                    "html_url": "https://github.com/org/api",
+                },
+                "sender": {"login": "octocat"},
+            },
+            delivery_id="delivery-1",
+            event_name="push",
+        )
+
+        self.assertEqual(event.ref, "refs/heads/main")
+        self.assertEqual(event.commit_sha, "a1b2c3d4e5f6")
+        self.assertIn("org/api", event.repository_identities)
+        self.assertEqual(event.audit_payload["sender_login"], "octocat")
+
+    def test_github_webhook_rejects_bad_signature(self) -> None:
+        from app.api.webhook_routes import handle_github_webhook_delivery
+        from app.deployments.redis_store import InMemoryBuildNumberStore
+        from fastapi import BackgroundTasks, HTTPException
+
+        project, service = self.create_buildable_service()
+        service.git_repository = "git@github.com:org/api.git"
+        service.github_webhook_enabled = True
+        service.github_webhook_secret = "secret"
+        self.service_repo.save_service(service)
+        build_number_store = InMemoryBuildNumberStore()
+        image_build_service = self.make_image_build_service(build_number_store)
+
+        body = (
+            b'{"ref":"refs/heads/release/2026.06","after":"a1b2c3d4e5f6",'
+            b'"repository":{"full_name":"org/api","ssh_url":"git@github.com:org/api.git"}}'
+        )
+
+        with self.assertRaises(HTTPException) as context:
+            handle_github_webhook_delivery(
+                body=body,
+                headers={
+                    "X-GitHub-Event": "push",
+                    "X-GitHub-Delivery": "delivery-1",
+                    "X-Hub-Signature-256": "sha256=bad",
+                },
+                background_tasks=BackgroundTasks(),
+                image_build_service=image_build_service,
+                service_repository=self.service_repo,
+                build_number_store=build_number_store,
+            )
+
+        self.assertEqual(context.exception.status_code, 403)
+
+    def test_github_webhook_queues_matching_default_branch_build(self) -> None:
+        import hashlib
+        import hmac
+        import json
+
+        from app.api.webhook_routes import handle_github_webhook_delivery
+        from app.deployments.redis_store import InMemoryBuildNumberStore
+        from fastapi import BackgroundTasks
+
+        project, service = self.create_buildable_service()
+        service.git_repository = "git@github.com:org/api.git"
+        service.github_webhook_enabled = True
+        service.github_webhook_secret = "secret"
+        self.service_repo.save_service(service)
+        build_number_store = InMemoryBuildNumberStore()
+        image_build_service = self.make_image_build_service(build_number_store)
+        payload = {
+            "ref": "refs/heads/release/2026.06",
+            "after": "a1b2c3d4e5f6",
+            "repository": {
+                "full_name": "org/api",
+                "clone_url": "https://github.com/org/api.git",
+                "ssh_url": "git@github.com:org/api.git",
+            },
+            "sender": {"login": "octocat"},
+        }
+        body = json.dumps(payload).encode()
+        signature = "sha256=" + hmac.new(b"secret", body, hashlib.sha256).hexdigest()
+
+        response = handle_github_webhook_delivery(
+            body=body,
+            headers={
+                "X-GitHub-Event": "push",
+                "X-GitHub-Delivery": "delivery-1",
+                "X-Hub-Signature-256": signature,
+            },
+            background_tasks=BackgroundTasks(),
+            image_build_service=image_build_service,
+            service_repository=self.service_repo,
+            build_number_store=build_number_store,
+        )
+
+        self.assertEqual(response["status"], "queued")
+        build = self.image_build_repo.get_build(response["queued"][0]["build_id"])
+        self.assertEqual(build.image_tag, "1-a1b2c3d")
 
     def create_service(self):
         project = self.project_service.create_project("Billing", "core billing")
@@ -301,12 +541,14 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         service = self.service_service.create_service(
             project_id=project.id,
             name="api",
-            agent_id="agent-1",
-            container_base_name="api",
+            container_name="api",
             image_repository_id=self.image_repository.id,
             ports=["8080:80"],
             env={"APP_ENV": "dev"},
             restart_policy="always",
+            environment_configs=[
+                {"environment_name": "dev", "enabled": True, "agent_id": "agent-1"},
+            ],
         )
 
         self.assertEqual(service.default_environment_name, "dev")
@@ -355,9 +597,10 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(prod.container_name, "billing_prod_billing_api")
         self.assertEqual(prod.ports, ["8080:80"])
 
-    def test_create_service_enables_requested_project_environments(self) -> None:
+    def test_create_service_uses_per_environment_agent_configs(self) -> None:
         project = self.project_service.create_project("Billing")
         self.environment_service.create_environment(project.id, "prod")
+        self.environment_service.create_environment(project.id, "stage")
 
         service = self.service_service.create_service(
             project_id=project.id,
@@ -365,18 +608,35 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             default_agent_id="agent-1",
             container_name="billing-api",
             image_repository_id=self.image_repository.id,
-            ports=["8080:80"],
-            enabled_environment_names=["dev", "prod"],
+            environment_configs=[
+                {"environment_name": "dev", "enabled": True, "agent_id": "agent-1"},
+                {"environment_name": "prod", "enabled": True, "agent_id": "agent-2"},
+                {"environment_name": "stage", "enabled": False, "agent_id": ""},
+            ],
         )
 
-        self.assertEqual(
-            [environment.environment_name for environment in service.environments],
-            ["dev", "prod"],
-        )
-        prod = service.environments[1]
-        self.assertEqual(prod.agent_id, "agent-1")
-        self.assertEqual(prod.container_base_name, "billing-api")
-        self.assertEqual(prod.container_name, "billing_prod_billing_api")
+        environments = {
+            environment.environment_name: environment
+            for environment in service.environments
+        }
+        self.assertEqual(sorted(environments), ["dev", "prod"])
+        self.assertEqual(environments["dev"].agent_id, "agent-1")
+        self.assertEqual(environments["prod"].agent_id, "agent-2")
+        self.assertEqual(environments["prod"].container_name, "billing_prod_billing_api")
+
+    def test_create_service_requires_enabled_environment_config(self) -> None:
+        project = self.project_service.create_project("Billing")
+
+        with self.assertRaisesRegex(ValueError, "at least one service environment is required"):
+            self.service_service.create_service(
+                project_id=project.id,
+                name="api",
+                container_name="billing-api",
+                image_repository_id=self.image_repository.id,
+                environment_configs=[
+                    {"environment_name": "dev", "enabled": False, "agent_id": ""},
+                ],
+            )
 
     def test_logical_network_creates_environment_networks(self) -> None:
         project = self.project_service.create_project("Billing")
@@ -528,9 +788,11 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             self.service_service.create_service(
                 project_id=project.id,
                 name="api",
-                default_agent_id="missing-agent",
                 container_name="billing-api",
                 image_repository_id=self.image_repository.id,
+                environment_configs=[
+                    {"environment_name": "dev", "enabled": True, "agent_id": "missing-agent"},
+                ],
             )
 
     def test_service_rejects_missing_image_repository_id(self) -> None:
@@ -697,11 +959,53 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
 
         branches = await self.image_build_service.list_remote_branches(project.id, service.id)
 
-        self.assertEqual(branches, ["main", "release/2026.06"])
+        self.assertEqual([branch.name for branch in branches], ["main", "release/2026.06"])
+        self.assertEqual([branch.commit_sha for branch in branches], ["abc123", "def456"])
+        self.assertEqual([branch.short_commit for branch in branches], ["abc123", "def456"])
         self.assertEqual(
             self.executor.commands,
             ["git ls-remote --heads git@example.com:billing/api.git"],
         )
+
+    def test_image_build_branches_response_accepts_domain_branch_objects(self) -> None:
+        from app.deployments.domain import ImageBuildBranch
+        from app.schemas.rest import ImageBuildBranchesResponse
+
+        response = ImageBuildBranchesResponse(
+            items=[
+                ImageBuildBranch(
+                    name="main",
+                    commit_sha="5b71117234567890",
+                    short_commit="5b71117",
+                )
+            ]
+        )
+
+        self.assertEqual(response.items[0].name, "main")
+        self.assertEqual(response.items[0].commit_sha, "5b71117234567890")
+
+    def test_manual_image_build_can_auto_generate_tag_from_commit(self) -> None:
+        from app.deployments.redis_store import InMemoryBuildNumberStore
+
+        project, service = self.create_buildable_service()
+        image_build_service = self.make_image_build_service(
+            build_number_store=InMemoryBuildNumberStore()
+        )
+
+        build = image_build_service.start_build(
+            project.id,
+            service.id,
+            git_branch="main",
+            image_tag="",
+            tag_mode="Auto",
+            commit_sha="5b71117234567890",
+        )
+
+        self.assertEqual(build.build_number, 1)
+        self.assertEqual(build.image_tag, "1-5b71117")
+        self.assertEqual(build.commit_sha, "5b71117234567890")
+        self.assertEqual(build.trigger_type, "Manual")
+        self.assertEqual(build.trigger_ref, "main")
 
     async def test_successful_image_build_records_git_docker_and_push_steps(self) -> None:
         project, service = self.create_buildable_service()
@@ -1345,7 +1649,8 @@ services:
             ),
             FakeCommandResult(
                 0,
-                '{"CPUPerc":"12.50%","MemUsage":"128MiB / 1GiB","MemPerc":"12.50%"}\n',
+                '{"CPUPerc":"12.50%","MemUsage":"128MiB / 1GiB","MemPerc":"12.50%",'
+                '"BlockIO":"976.6kB / 4.74MB","NetIO":"872B / 126B"}\n',
                 "",
             ),
         ]
@@ -1375,8 +1680,45 @@ services:
         self.assertEqual(status.resources.memory_usage, "128MiB")
         self.assertEqual(status.resources.memory_limit, "1GiB")
         self.assertEqual(status.resources.memory_percent, 12.5)
+        self.assertEqual(status.resources.disk_read_bytes, 976600)
+        self.assertEqual(status.resources.disk_write_bytes, 4740000)
+        self.assertEqual(status.resources.network_rx_bytes, 872)
+        self.assertEqual(status.resources.network_tx_bytes, 126)
         self.assertEqual(self.executor.commands[0], "docker inspect --format '{{json .}}' billing_dev_billing_api")
         self.assertEqual(self.executor.commands[1], "docker stats --no-stream --format '{{json .}}' billing_dev_billing_api")
+
+    async def test_container_resource_parser_reads_disk_and_network_io(self):
+        from app.deployments.containers import ContainerRuntimeService
+
+        self.executor.results = [
+            FakeCommandResult(
+                0,
+                '{"CPUPerc":"7.25%","MemUsage":"64MiB / 512MiB","MemPerc":"12.50%",'
+                '"BlockIO":"1.5MB / 2kB","NetIO":"3kB / 4B"}\n',
+                "",
+            )
+        ]
+        runtime = ContainerRuntimeService(
+            self.service_repo,
+            self.project_repo,
+            self.service_environment_repo,
+            self.environment_repo,
+            self.executor,
+            agent_online=lambda agent_id: True,
+        )
+
+        resources = await runtime._read_resources("agent-1", "billing_dev_billing_api")
+
+        self.assertIsNotNone(resources)
+        assert resources is not None
+        self.assertEqual(resources.cpu_percent, 7.25)
+        self.assertEqual(resources.memory_usage, "64MiB")
+        self.assertEqual(resources.memory_limit, "512MiB")
+        self.assertEqual(resources.memory_percent, 12.5)
+        self.assertEqual(resources.disk_read_bytes, 1500000)
+        self.assertEqual(resources.disk_write_bytes, 2000)
+        self.assertEqual(resources.network_rx_bytes, 3000)
+        self.assertEqual(resources.network_tx_bytes, 4)
 
     async def test_resource_sampler_stores_running_container_stats(self):
         from app.deployments.containers import (
@@ -1396,7 +1738,8 @@ services:
             ),
             FakeCommandResult(
                 0,
-                '{"CPUPerc":"22.25%","MemUsage":"256MiB / 2GiB","MemPerc":"12.50%"}\n',
+                '{"CPUPerc":"22.25%","MemUsage":"256MiB / 2GiB","MemPerc":"12.50%",'
+                '"BlockIO":"1.25MB / 512kB","NetIO":"2.5kB / 1kB"}\n',
                 "",
             ),
         ]
@@ -1423,6 +1766,10 @@ services:
         self.assertEqual(history.items[0].memory_usage, "256MiB")
         self.assertEqual(history.items[0].memory_limit, "2GiB")
         self.assertEqual(history.items[0].memory_percent, 12.5)
+        self.assertEqual(history.items[0].disk_read_bytes, 1250000)
+        self.assertEqual(history.items[0].disk_write_bytes, 512000)
+        self.assertEqual(history.items[0].network_rx_bytes, 2500)
+        self.assertEqual(history.items[0].network_tx_bytes, 1000)
 
     async def test_resource_sampler_continues_after_missing_container(self):
         from app.deployments.containers import (
@@ -1531,6 +1878,10 @@ services:
                         memory_usage="128MiB",
                         memory_limit="1GiB",
                         memory_percent=12.5,
+                        disk_read_bytes=1024,
+                        disk_write_bytes=2048,
+                        network_rx_bytes=4096,
+                        network_tx_bytes=8192,
                     )
                 ],
             )
@@ -1540,6 +1891,10 @@ services:
         self.assertEqual(view.container_name, "billing-api")
         self.assertEqual(view.items[0].sampled_at, sampled_at)
         self.assertEqual(view.items[0].cpu_percent, 12.5)
+        self.assertEqual(view.items[0].disk_read_bytes, 1024)
+        self.assertEqual(view.items[0].disk_write_bytes, 2048)
+        self.assertEqual(view.items[0].network_rx_bytes, 4096)
+        self.assertEqual(view.items[0].network_tx_bytes, 8192)
 
     async def test_container_logs_reads_logs_with_dedicated_call(self):
         from app.deployments.containers import ContainerRuntimeService

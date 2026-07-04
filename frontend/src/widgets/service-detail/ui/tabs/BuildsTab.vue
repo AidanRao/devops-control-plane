@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElButton, ElInput, ElOption, ElPagination, ElSelect, ElTag } from 'element-plus'
-import type { ImageBuild } from '@/entities/image-build'
+import { ElButton, ElInput, ElOption, ElPagination, ElRadioButton, ElRadioGroup, ElSelect, ElTag } from 'element-plus'
+import type { ImageBuild, ImageBuildBranch } from '@/entities/image-build'
 import type { DockerService } from '@/entities/service'
 
 const props = defineProps<{
@@ -13,7 +13,8 @@ const props = defineProps<{
   total: number
   buildBranch: string
   buildTag: string
-  imageBuildBranches: string[]
+  buildTagMode: 'Auto' | 'Manual'
+  imageBuildBranches: ImageBuildBranch[]
   buildingImage: boolean
   branchesLoading: boolean
 }>()
@@ -21,6 +22,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:buildBranch': [value: string]
   'update:buildTag': [value: string]
+  'update:buildTagMode': [value: 'Auto' | 'Manual']
   build: []
   loadBranches: []
   'page-change': [page: number]
@@ -38,8 +40,21 @@ const localBuildTag = computed({
   set: (value) => emit('update:buildTag', value),
 })
 
+const localBuildTagMode = computed({
+  get: () => props.buildTagMode,
+  set: (value) => emit('update:buildTagMode', value),
+})
+
+const selectedBranch = computed(() => props.imageBuildBranches.find((branch) => branch.name === props.buildBranch))
+
 const buildImagePreview = computed(() => {
-  if (!props.service || !props.buildTag.trim()) return ''
+  if (!props.service) return ''
+  if (props.buildTagMode === 'Auto') {
+    return selectedBranch.value?.short_commit
+      ? `${props.service.image_repository}:<构建号>-${selectedBranch.value.short_commit}`
+      : `${props.service.image_repository}:<构建号>-<commit>`
+  }
+  if (!props.buildTag.trim()) return ''
   return `${props.service.image_repository}:${props.buildTag.trim()}`
 })
 
@@ -52,6 +67,10 @@ function statusType(status: string): 'success' | 'warning' | 'danger' | 'info' {
 
 function viewBuild(buildId: string) {
   router.push({ name: 'image-build-detail', params: { buildId } })
+}
+
+function shortCommit(build: ImageBuild) {
+  return build.commit_sha ? build.commit_sha.slice(0, 7) : '-'
 }
 </script>
 
@@ -66,9 +85,24 @@ function viewBuild(buildId: string) {
           :loading="branchesLoading"
           :disabled="buildingImage"
         >
-          <ElOption v-for="branch in imageBuildBranches" :key="branch" :label="branch" :value="branch" />
+          <ElOption
+            v-for="branch in imageBuildBranches"
+            :key="branch.name"
+            :label="branch.name"
+            :value="branch.name"
+          >
+            <div class="branch-option">
+              <span>{{ branch.name }}</span>
+              <span class="branch-commit">{{ branch.short_commit }}</span>
+            </div>
+          </ElOption>
         </ElSelect>
+        <ElRadioGroup v-model="localBuildTagMode" :disabled="buildingImage">
+          <ElRadioButton label="Auto">自动 tag</ElRadioButton>
+          <ElRadioButton label="Manual">手动 tag</ElRadioButton>
+        </ElRadioGroup>
         <ElInput
+          v-if="buildTagMode === 'Manual'"
           v-model="localBuildTag"
           placeholder="镜像 tag"
           :disabled="buildingImage"
@@ -93,6 +127,9 @@ function viewBuild(buildId: string) {
           <thead>
             <tr>
               <th>镜像标签</th>
+              <th>构建号</th>
+              <th>Commit</th>
+              <th>触发</th>
               <th>分支</th>
               <th>状态</th>
               <th>构建时间</th>
@@ -102,6 +139,9 @@ function viewBuild(buildId: string) {
           <tbody>
             <tr v-for="build in imageBuilds" :key="build.id">
               <td>{{ build.image_tag }}</td>
+              <td>{{ build.build_number > 0 ? `#${build.build_number}` : '-' }}</td>
+              <td class="font-mono">{{ shortCommit(build) }}</td>
+              <td>{{ build.trigger_type || 'Manual' }}</td>
               <td>{{ build.git_branch }}</td>
               <td>
                 <ElTag size="small" :type="statusType(build.status)">{{ build.status }}</ElTag>

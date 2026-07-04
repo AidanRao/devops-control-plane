@@ -45,7 +45,7 @@ const emit = defineEmits<{
 
 const newEnvironmentName = ref('')
 
-const enabledEnvironmentNames = computed(() => {
+const enabledEnvironmentNameSet = computed(() => {
   return new Set(props.service?.environments.filter((environment) => environment.enabled).map((environment) => environment.environment_name) ?? [])
 })
 
@@ -120,10 +120,10 @@ function createEnvironment() {
             <div>
               <strong>{{ environment.name }}</strong>
               <ElTag v-if="environment.is_default" size="small" type="info">默认</ElTag>
-              <ElTag v-if="enabledEnvironmentNames.has(environment.name)" size="small" type="success">已启用</ElTag>
+              <ElTag v-if="enabledEnvironmentNameSet.has(environment.name)" size="small" type="success">已启用</ElTag>
             </div>
             <ElButton
-              v-if="!enabledEnvironmentNames.has(environment.name)"
+              v-if="!enabledEnvironmentNameSet.has(environment.name)"
               size="small"
               type="primary"
               link

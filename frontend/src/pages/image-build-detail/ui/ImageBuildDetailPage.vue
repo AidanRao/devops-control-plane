@@ -115,6 +115,9 @@ onBeforeUnmount(stopPolling)
       <el-descriptions :column="2" border size="small">
         <el-descriptions-item label="镜像">{{ build.resolved_image }}</el-descriptions-item>
         <el-descriptions-item label="Tag">{{ build.image_tag }}</el-descriptions-item>
+        <el-descriptions-item label="构建号">{{ build.build_number > 0 ? `#${build.build_number}` : '-' }}</el-descriptions-item>
+        <el-descriptions-item label="Commit">{{ build.commit_sha ? build.commit_sha.slice(0, 7) : '-' }}</el-descriptions-item>
+        <el-descriptions-item label="触发来源">{{ build.trigger_type || 'Manual' }}</el-descriptions-item>
         <el-descriptions-item label="分支">{{ build.git_branch }}</el-descriptions-item>
         <el-descriptions-item label="Agent">{{ build.agent_id }}</el-descriptions-item>
         <el-descriptions-item label="Git 仓库">{{ build.git_repository }}</el-descriptions-item>

@@ -8,13 +8,11 @@ import {
   ElSelect,
 } from 'element-plus'
 import type { ProjectNetwork } from '@/entities/project-network'
-import type { ProjectEnvironment } from '@/entities/project'
 import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
 
 defineProps<{
   form: ServiceConfigForm
   networks: ProjectNetwork[]
-  projectEnvironments: ProjectEnvironment[]
   disabled: boolean
 }>()
 const emit = defineEmits<{
@@ -34,34 +32,7 @@ const emit = defineEmits<{
         <p>STEP 3</p>
         <h2>运行配置</h2>
       </div>
-      <span>配置容器网络、数据和健康检查</span>
-    </div>
-
-    <div class="service-runtime-group">
-      <div class="service-runtime-group__head">
-        <div><strong>服务环境</strong><span>选择这个服务要启用的项目环境</span></div>
-      </div>
-      <div class="service-create-field-grid">
-        <label class="service-create-field service-create-field--wide">
-          <span>启用环境</span>
-          <ElSelect
-            v-model="form.enabledEnvironmentNames"
-            multiple
-            collapse-tags
-            collapse-tags-tooltip
-            :disabled="disabled"
-            placeholder="选择服务使用的环境"
-          >
-            <ElOption
-              v-for="environment in projectEnvironments"
-              :key="environment.name"
-              :label="environment.is_default ? `${environment.name}（默认）` : environment.name"
-              :value="environment.name"
-            />
-          </ElSelect>
-          <small>未启用的环境不会出现在服务概览、发布和运行环境选择中</small>
-        </label>
-      </div>
+      <span>配置容器网络、数据和资源策略</span>
     </div>
 
     <div class="service-runtime-group">
@@ -192,49 +163,6 @@ const emit = defineEmits<{
             <ElOption label="on-failure" value="on-failure" />
             <ElOption label="no" value="no" />
           </ElSelect>
-        </label>
-      </div>
-    </div>
-
-    <div class="service-runtime-group">
-      <div class="service-runtime-group__head">
-        <div><strong>健康检查</strong><span>端口为 0 时跳过 HTTP 健康检查</span></div>
-      </div>
-      <div class="service-health-grid">
-        <label class="service-create-field">
-          <span>容器端口</span>
-          <ElInputNumber v-model="form.healthCheckPort" :min="0" :disabled="disabled" controls-position="right" />
-        </label>
-        <label class="service-create-field service-create-field--wide">
-          <span>检查路径</span>
-          <ElInput v-model="form.healthCheckPath" :disabled="disabled" placeholder="/health" />
-        </label>
-        <label class="service-create-field">
-          <span>超时（秒）</span>
-          <ElInputNumber
-            v-model="form.healthCheckTimeoutSeconds"
-            :min="1"
-            :disabled="disabled"
-            controls-position="right"
-          />
-        </label>
-        <label class="service-create-field">
-          <span>间隔（秒）</span>
-          <ElInputNumber
-            v-model="form.healthCheckIntervalSeconds"
-            :min="0"
-            :disabled="disabled"
-            controls-position="right"
-          />
-        </label>
-        <label class="service-create-field">
-          <span>重试次数</span>
-          <ElInputNumber
-            v-model="form.healthCheckRetries"
-            :min="1"
-            :disabled="disabled"
-            controls-position="right"
-          />
         </label>
       </div>
     </div>

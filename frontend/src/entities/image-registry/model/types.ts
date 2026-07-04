@@ -1,7 +1,10 @@
+export type RegistryType = 'aliyun_acr' | 'tencent_tcr_personal'
+export type HealthStatus = 'ok' | 'error' | 'unknown'
+
 export interface ImageRegistry {
   id: string
   name: string
-  registry_type: string
+  registry_type: RegistryType | string
   registry_url: string
   auth_config: Record<string, string>
   created_at: string
@@ -10,7 +13,7 @@ export interface ImageRegistry {
 
 export interface ImageRegistryPayload {
   name: string
-  registry_type: string
+  registry_type: RegistryType | string
   registry_url: string
   auth_config: Record<string, string>
 }
@@ -22,6 +25,7 @@ export interface ImageNamespace {
   username: string
   has_password: boolean
   is_healthy: boolean
+  health_status: HealthStatus
   last_checked_at: string
   repository_count: number
   created_at: string
@@ -44,6 +48,7 @@ export interface ImageRepository {
   registry_url: string
   full_name: string
   is_healthy: boolean
+  health_status: HealthStatus
   last_checked_at: string
   last_synced_at?: string | null
   created_at: string
@@ -53,6 +58,16 @@ export interface ImageRepository {
 export interface ImageRepositoryPayload {
   namespace_id: string
   name: string
+}
+
+export interface RemoteRepositoryCheckResponse {
+  exists: boolean
+}
+
+export interface NamespaceRepositorySyncResponse {
+  items: ImageRepository[]
+  created_count: number
+  existing_count: number
 }
 
 export interface ImageRegistryCatalogItem extends ImageRegistry {

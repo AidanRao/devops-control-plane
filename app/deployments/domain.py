@@ -85,6 +85,8 @@ class DockerService:
     multi_platform_build_enabled: bool = False
     build_platforms: List[str] = field(default_factory=list)
     build_timeout_minutes: int = 10
+    github_webhook_enabled: bool = False
+    github_webhook_secret: str = ""
     ports: List[str] = field(default_factory=list)
     env: Dict[str, str] = field(default_factory=dict)
     volumes: List[str] = field(default_factory=list)
@@ -140,6 +142,13 @@ class ImageBuildStep:
 
 
 @dataclass
+class ImageBuildBranch:
+    name: str
+    commit_sha: str
+    short_commit: str
+
+
+@dataclass
 class Deployment:
     id: str
     project_id: str
@@ -171,6 +180,11 @@ class ImageBuild:
     multi_platform_build_enabled: bool = False
     build_platforms: List[str] = field(default_factory=list)
     build_timeout_minutes: int = 10
+    build_number: int = 0
+    commit_sha: str = ""
+    trigger_type: str = "Manual"
+    trigger_ref: str = ""
+    trigger_payload: Dict[str, object] = field(default_factory=dict)
     status: str = "Pending"
     steps: List[ImageBuildStep] = field(default_factory=list)
     created_at: datetime = field(default_factory=utcnow)

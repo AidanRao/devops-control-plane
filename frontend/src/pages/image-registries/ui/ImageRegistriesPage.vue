@@ -14,7 +14,6 @@ import {
   createImageRegistry,
   createImageRepository,
   deleteImageNamespace,
-  deleteImageRepository,
   fetchImageRegistryCatalog,
   updateImageNamespace,
   updateImageRegistry,
@@ -27,10 +26,19 @@ import {
 import {
   filterRepositoryRows,
   flattenRepositories,
+  healthStatusClass,
+  healthStatusLabel,
+  namespaceCredentialLabels,
   namespaceOptions,
   repositoryCount,
+  registryTypeLabel,
   resolveSelectedRegistryId,
 } from '@/features/image-registries/manage/model/registryWorkspace'
+import {
+  deleteRepositoryWithOptionalRemote,
+  ensureRemoteRepositoryForCreate,
+  syncRemoteNamespaceRepositories,
+} from '@/features/image-registries/manage/model/registryRemoteActions'
 
 const router = useRouter()
 const catalog = ref<ImageRegistryCatalogItem[]>([])
@@ -44,9 +52,12 @@ const namespaceFilterId = ref('')
 const registryDialogVisible = ref(false)
 const namespaceDialogVisible = ref(false)
 const repositoryDialogVisible = ref(false)
+const repositoryDeleteDialogVisible = ref(false)
 const editingRegistryId = ref('')
 const editingNamespaceId = ref('')
 const editingRepositoryId = ref('')
+const repositoryPendingDelete = ref<ImageRepository | null>(null)
+const deleteRemoteRepositoryToo = ref(false)
 
 const registryForm = reactive({
   name: '',
@@ -66,6 +77,12 @@ const repositoryForm = reactive({
 
 const selectedRegistry = computed(() =>
   catalog.value.find(item => item.id === selectedRegistryId.value),
+)
+const selectedRegistryType = computed(() =>
+  selectedRegistry.value?.registry_type ?? 'aliyun_acr',
+)
+const credentialLabels = computed(() =>
+  namespaceCredentialLabels(selectedRegistryType.value),
 )
 const selectedRepositoryCount = computed(() =>
   selectedRegistry.value ? repositoryCount(selectedRegistry.value) : 0,
@@ -109,10 +126,6 @@ async function loadCatalog(preferredRegistryId = selectedRegistryId.value) {
   } finally {
     loading.value = false
   }
-}
-
-function registryTypeLabel(type: string) {
-  return type === 'aliyun_acr' ? '阿里云 ACR' : type
 }
 
 function handleRegistryCommand(command: string) {
@@ -213,15 +226,21 @@ async function submitNamespace() {
 async function submitRepository() {
   saving.value = true
   try {
+    const payload = { ...repositoryForm }
+    if (!editingRepositoryId.value) {
+      await ensureRemoteRepositoryForCreate(selectedRegistryType.value, payload)
+    }
+
     if (editingRepositoryId.value) {
-      await updateImageRepository(editingRepositoryId.value, repositoryForm)
+      await updateImageRepository(editingRepositoryId.value, payload)
     } else {
-      await createImageRepository(repositoryForm)
+      await createImageRepository(payload)
     }
     repositoryDialogVisible.value = false
     await loadCatalog()
     ElMessage.success(editingRepositoryId.value ? '仓库已更新' : '仓库已创建')
-  } catch (error) {
+  } catch (error: any) {
+    if (error === 'cancel' || error === 'close') return
     ElMessage.error(errorMessage(error, '保存仓库失败'))
   } finally {
     saving.value = false
@@ -244,19 +263,42 @@ async function removeNamespace(namespace: ImageNamespace) {
   }
 }
 
-async function removeRepository(repository: ImageRepository) {
+function removeRepository(repository: ImageRepository) {
+  repositoryPendingDelete.value = repository
+  deleteRemoteRepositoryToo.value = false
+  repositoryDeleteDialogVisible.value = true
+}
+
+async function confirmRepositoryDelete() {
+  const repository = repositoryPendingDelete.value
+  if (!repository) return
+  saving.value = true
   try {
-    await ElMessageBox.confirm(
-      `确认删除仓库「${repository.name}」？`,
-      '删除仓库',
-      { type: 'warning' },
+    await deleteRepositoryWithOptionalRemote(
+      repository,
+      deleteRemoteRepositoryToo.value,
     )
-    await deleteImageRepository(repository.id)
+    repositoryDeleteDialogVisible.value = false
+    repositoryPendingDelete.value = null
     await loadCatalog()
     ElMessage.success('仓库已删除')
-  } catch (error: any) {
-    if (error === 'cancel' || error === 'close') return
+  } catch (error) {
     ElMessage.error(errorMessage(error, '删除仓库失败'))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function syncNamespace(namespace: ImageNamespace) {
+  saving.value = true
+  try {
+    const result = await syncRemoteNamespaceRepositories(namespace)
+    await loadCatalog()
+    ElMessage.success(`已同步 ${result.created_count} 个远端仓库`)
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '同步远端仓库失败'))
+  } finally {
+    saving.value = false
   }
 }
 
@@ -393,8 +435,8 @@ onMounted(() => loadCatalog())
               </el-table-column>
               <el-table-column label="状态" width="110">
                 <template #default="{ row }">
-                  <span :class="['health-status', { unhealthy: !row.is_healthy }]">
-                    {{ row.is_healthy ? '正常' : '异常' }}
+                  <span :class="['health-status', healthStatusClass(row.health_status)]">
+                    {{ healthStatusLabel(row.health_status) }}
                   </span>
                 </template>
               </el-table-column>
@@ -467,14 +509,22 @@ onMounted(() => loadCatalog())
               <el-table-column prop="repository_count" label="仓库数" width="110" />
               <el-table-column label="状态" width="110">
                 <template #default="{ row }">
-                  <span :class="['health-status', { unhealthy: !row.is_healthy }]">
-                    {{ row.is_healthy ? '正常' : '异常' }}
+                  <span :class="['health-status', healthStatusClass(row.health_status)]">
+                    {{ healthStatusLabel(row.health_status) }}
                   </span>
                 </template>
               </el-table-column>
               <el-table-column label="操作" min-width="160" fixed="right">
                 <template #default="{ row }">
                   <div class="table-actions">
+                    <el-button
+                      v-if="selectedRegistryType === 'tencent_tcr_personal'"
+                      link
+                      type="primary"
+                      @click="syncNamespace(row)"
+                    >
+                      同步远端仓库
+                    </el-button>
                     <el-button link type="primary" @click="openNamespaceDialog(row)">
                       编辑
                     </el-button>
@@ -534,6 +584,7 @@ onMounted(() => loadCatalog())
         <el-form-item label="类型">
           <el-select v-model="registryForm.registry_type" style="width: 100%">
             <el-option label="阿里云 ACR" value="aliyun_acr" />
+            <el-option label="腾讯云 TCR 个人版" value="tencent_tcr_personal" />
           </el-select>
         </el-form-item>
         <el-form-item label="Registry 地址">
@@ -563,10 +614,14 @@ onMounted(() => loadCatalog())
         <el-form-item label="命名空间">
           <el-input v-model="namespaceForm.name" />
         </el-form-item>
-        <el-form-item label="用户名">
+        <el-form-item :label="credentialLabels.username">
           <el-input v-model="namespaceForm.username" />
         </el-form-item>
-        <el-form-item :label="editingNamespaceId ? '密码（留空则不修改）' : '密码'">
+        <el-form-item
+          :label="editingNamespaceId
+            ? credentialLabels.passwordEditing
+            : credentialLabels.password"
+        >
           <el-input
             v-model="namespaceForm.password"
             type="password"
@@ -610,6 +665,38 @@ onMounted(() => loadCatalog())
         <el-button @click="repositoryDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="submitRepository">
           保存
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="repositoryDeleteDialogVisible"
+      title="删除仓库"
+      width="520px"
+    >
+      <p class="danger-copy">
+        确认删除本地仓库「{{ repositoryPendingDelete?.name }}」？
+      </p>
+      <el-checkbox
+        v-if="selectedRegistryType === 'tencent_tcr_personal'"
+        v-model="deleteRemoteRepositoryToo"
+      >
+        同时删除腾讯云远端仓库及其中镜像数据
+      </el-checkbox>
+      <p
+        v-if="selectedRegistryType === 'tencent_tcr_personal' && deleteRemoteRepositoryToo"
+        class="danger-copy strong"
+      >
+        远端删除是高危操作，会删除腾讯云仓库及镜像数据，操作不可逆。
+      </p>
+      <template #footer>
+        <el-button @click="repositoryDeleteDialogVisible = false">取消</el-button>
+        <el-button
+          type="danger"
+          :loading="saving"
+          @click="confirmRepositoryDelete"
+        >
+          删除
         </el-button>
       </template>
     </el-dialog>
@@ -859,6 +946,14 @@ h1 {
   background: #ef4444;
 }
 
+.health-status.unknown {
+  color: #64748b;
+}
+
+.health-status.unknown::before {
+  background: #94a3b8;
+}
+
 .table-actions {
   display: flex;
   align-items: center;
@@ -868,6 +963,18 @@ h1 {
 .disabled-menu-label {
   display: block;
   width: 100%;
+}
+
+.danger-copy {
+  margin: 0 0 12px;
+  color: #4b5563;
+  line-height: 1.6;
+}
+
+.danger-copy.strong {
+  margin-top: 12px;
+  color: #b91c1c;
+  font-weight: 700;
 }
 
 :deep(.registry-dropdown .is-selected-registry) {

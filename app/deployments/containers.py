@@ -32,6 +32,10 @@ class ContainerResourceUsage:
     memory_usage: str = ""
     memory_limit: str = ""
     memory_percent: Optional[float] = None
+    disk_read_bytes: Optional[int] = None
+    disk_write_bytes: Optional[int] = None
+    network_rx_bytes: Optional[int] = None
+    network_tx_bytes: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -41,6 +45,10 @@ class ContainerResourceHistorySample:
     memory_usage: str = ""
     memory_limit: str = ""
     memory_percent: Optional[float] = None
+    disk_read_bytes: Optional[int] = None
+    disk_write_bytes: Optional[int] = None
+    network_rx_bytes: Optional[int] = None
+    network_tx_bytes: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -142,6 +150,10 @@ class InMemoryContainerResourceHistoryStore:
                 memory_usage=item.memory_usage,
                 memory_limit=item.memory_limit,
                 memory_percent=item.memory_percent,
+                disk_read_bytes=item.disk_read_bytes,
+                disk_write_bytes=item.disk_write_bytes,
+                network_rx_bytes=item.network_rx_bytes,
+                network_tx_bytes=item.network_tx_bytes,
             )
             if current is None or normalized.sampled_at >= current.sampled_at:
                 buckets[bucket_key] = normalized
@@ -406,11 +418,17 @@ class ContainerRuntimeService:
         except json.JSONDecodeError:
             return None
         memory_usage, memory_limit = self._split_memory_usage(str(payload.get("MemUsage") or ""))
+        disk_read_bytes, disk_write_bytes = self._split_io_bytes(str(payload.get("BlockIO") or ""))
+        network_rx_bytes, network_tx_bytes = self._split_io_bytes(str(payload.get("NetIO") or ""))
         return ContainerResourceUsage(
             cpu_percent=self._parse_percent(payload.get("CPUPerc")),
             memory_usage=memory_usage,
             memory_limit=memory_limit,
             memory_percent=self._parse_percent(payload.get("MemPerc")),
+            disk_read_bytes=disk_read_bytes,
+            disk_write_bytes=disk_write_bytes,
+            network_rx_bytes=network_rx_bytes,
+            network_tx_bytes=network_tx_bytes,
         )
 
     async def _sample_running_container_resources(
@@ -438,6 +456,10 @@ class ContainerRuntimeService:
             memory_usage=resources.memory_usage,
             memory_limit=resources.memory_limit,
             memory_percent=resources.memory_percent,
+            disk_read_bytes=resources.disk_read_bytes,
+            disk_write_bytes=resources.disk_write_bytes,
+            network_rx_bytes=resources.network_rx_bytes,
+            network_tx_bytes=resources.network_tx_bytes,
         )
 
     def _require_service(self, project_id: str, service_id: str):
@@ -525,3 +547,41 @@ class ContainerRuntimeService:
             return value.strip(), ""
         used, limit = value.split(" / ", 1)
         return used.strip(), limit.strip()
+
+    def _split_io_bytes(self, value: str) -> tuple[Optional[int], Optional[int]]:
+        if " / " not in value:
+            parsed = self._parse_byte_value(value)
+            return parsed, None
+        first, second = value.split(" / ", 1)
+        return self._parse_byte_value(first), self._parse_byte_value(second)
+
+    def _parse_byte_value(self, value: str) -> Optional[int]:
+        text = value.strip()
+        if not text:
+            return None
+        number = ""
+        unit = ""
+        for character in text:
+            if character.isdigit() or character == ".":
+                number += character
+            elif not character.isspace():
+                unit += character
+        if not number:
+            return None
+        try:
+            amount = float(number)
+        except ValueError:
+            return None
+        unit_multipliers = {
+            "B": 1,
+            "KB": 1000,
+            "KIB": 1024,
+            "MB": 1000**2,
+            "MIB": 1024**2,
+            "GB": 1000**3,
+            "GIB": 1024**3,
+            "TB": 1000**4,
+            "TIB": 1024**4,
+        }
+        multiplier = unit_multipliers.get(unit.upper(), 1)
+        return int(amount * multiplier)

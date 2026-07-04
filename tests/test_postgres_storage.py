@@ -280,11 +280,18 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("multi_platform_build_enabled", columns)
         self.assertIn("build_platforms", columns)
         self.assertIn("build_timeout_minutes", columns)
+        self.assertIn("github_webhook_enabled", columns)
+        self.assertIn("github_webhook_secret", columns)
 
         build_columns = {item["name"] for item in inspect(engine).get_columns("image_builds")}
         self.assertIn("multi_platform_build_enabled", build_columns)
         self.assertIn("build_platforms", build_columns)
         self.assertIn("build_timeout_minutes", build_columns)
+        self.assertIn("build_number", build_columns)
+        self.assertIn("commit_sha", build_columns)
+        self.assertIn("trigger_type", build_columns)
+        self.assertIn("trigger_ref", build_columns)
+        self.assertIn("trigger_payload", build_columns)
 
         deployment_step_columns = {
             item["name"] for item in inspect(engine).get_columns("deployment_steps")
@@ -379,6 +386,74 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reloaded.resolved_image, "registry.example.com/billing/api:20260621")
         self.assertEqual(reloaded.steps[-1].name, "Push image")
         self.assertEqual(reloaded.steps[-1].stdout, "pushed\n")
+
+    def test_image_build_trigger_metadata_round_trips(self) -> None:
+        from app.deployments.repositories import (
+            PostgresImageBuildRepository,
+            PostgresProjectEnvironmentRepository,
+            PostgresProjectNetworkRepository,
+            PostgresProjectRepository,
+            PostgresServiceEnvironmentRepository,
+            PostgresServiceRepository,
+        )
+        from app.deployments.services import ProjectService, ServiceService
+        from app.image_registries import ImageRegistryService
+        from app.image_registries.repositories import PostgresImageRegistryRepository
+
+        project_repo = PostgresProjectRepository(self.session_factory)
+        environment_repo = PostgresProjectEnvironmentRepository(self.session_factory)
+        network_repo = PostgresProjectNetworkRepository(self.session_factory)
+        service_repo = PostgresServiceRepository(self.session_factory)
+        service_environment_repo = PostgresServiceEnvironmentRepository(self.session_factory)
+        build_repo = PostgresImageBuildRepository(self.session_factory)
+        image_registry_service = ImageRegistryService(
+            PostgresImageRegistryRepository(self.session_factory),
+            client_factory=lambda registry: HealthyRegistryClient(),
+        )
+        registry = image_registry_service.create_registry("Example", "generic", "registry.example.com")
+        namespace = image_registry_service.create_namespace(registry.id, "billing")
+        image_repository = image_registry_service.create_repository(namespace.id, "api")
+        project = ProjectService(project_repo, environment_repo).create_project("Billing")
+        service = ServiceService(
+            service_repo,
+            project_repo,
+            environment_repo,
+            service_environment_repo,
+            agent_exists=lambda agent_id: agent_id == "agent-1",
+            image_registry_service=image_registry_service,
+            network_repository=network_repo,
+        ).create_service(
+            project_id=project.id,
+            name="api",
+            default_agent_id="agent-1",
+            container_name="billing-api",
+            image_repository_id=image_repository.id,
+        )
+
+        build = build_repo.create_build(
+            project_id=project.id,
+            service_id=service.id,
+            agent_id="agent-1",
+            git_repository="git@github.com:org/api.git",
+            git_branch="main",
+            build_context_dir=".",
+            image_tag="api-7-a1b2c3d",
+            resolved_image="registry.example.com/billing/api:api-7-a1b2c3d",
+            build_number=7,
+            commit_sha="a1b2c3d4e5f6",
+            trigger_type="GithubWebhook",
+            trigger_ref="refs/heads/main",
+            trigger_payload={"delivery_id": "delivery-1", "event": "push"},
+            status="Succeeded",
+        )
+
+        reloaded = build_repo.get_build(build.id)
+
+        self.assertEqual(reloaded.build_number, 7)
+        self.assertEqual(reloaded.commit_sha, "a1b2c3d4e5f6")
+        self.assertEqual(reloaded.trigger_type, "GithubWebhook")
+        self.assertEqual(reloaded.trigger_ref, "refs/heads/main")
+        self.assertEqual(reloaded.trigger_payload["delivery_id"], "delivery-1")
 
     def test_updating_service_preserves_deployment_and_image_build_history(self) -> None:
         from sqlalchemy import create_engine, event

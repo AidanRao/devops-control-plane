@@ -24,6 +24,7 @@ import {
   createImageBuild,
   fetchImageBuildBranches,
   fetchImageBuilds,
+  type ImageBuildBranch,
   type ImageBuild,
 } from '@/entities/image-build'
 import {
@@ -73,7 +74,7 @@ const deployments = ref<Deployment[]>([])
 const imageBuilds = ref<ImageBuild[]>([])
 const imageBuildPage = ref(1)
 const imageBuildTotal = ref(0)
-const imageBuildBranches = ref<string[]>([])
+const imageBuildBranches = ref<ImageBuildBranch[]>([])
 const agents = ref<AgentInfo[]>([])
 const networks = ref<ProjectNetwork[]>([])
 const loading = ref(false)
@@ -98,6 +99,7 @@ const imageTag = ref('')
 const deployEnvironmentName = ref('')
 const buildBranch = ref('main')
 const buildTag = ref('')
+const buildTagMode = ref<'Auto' | 'Manual'>('Auto')
 const editingSection = ref('') // 当前正在编辑的区块名称，空字符串表示未编辑
 
 const configForm = reactive(createServiceConfigForm())
@@ -509,17 +511,35 @@ async function submitImageBuild() {
   }
   const branch = buildBranch.value.trim()
   const tag = buildTag.value.trim()
-  if (!branch || !tag) {
-    ElMessage.warning('分支和镜像 tag 不能为空')
+  const tagMode = buildTagMode.value
+  const selectedBranch = imageBuildBranches.value.find((item) => item.name === branch)
+  const commitSha = selectedBranch?.commit_sha || ''
+  if (!branch) {
+    ElMessage.warning('请选择构建分支')
     return
   }
-  if (tag.includes('/') || tag.includes(':')) {
+  if (tagMode === 'Auto' && !commitSha) {
+    ElMessage.warning('自动生成 tag 需要先刷新分支 commit')
+    return
+  }
+  if (tagMode === 'Manual' && !tag) {
+    ElMessage.warning('镜像 tag 不能为空')
+    return
+  }
+  if (tagMode === 'Manual' && (tag.includes('/') || tag.includes(':'))) {
     ElMessage.warning('只填写 tag，不填写完整镜像')
     return
   }
   buildingImage.value = true
   try {
-    const build = await createImageBuild(props.projectId, props.serviceId, branch, tag)
+    const build = await createImageBuild(
+      props.projectId,
+      props.serviceId,
+      branch,
+      tagMode === 'Manual' ? tag : '',
+      tagMode,
+      tagMode === 'Auto' ? commitSha : '',
+    )
     buildTag.value = ''
     imageBuildPage.value = 1
     await load()
@@ -629,6 +649,7 @@ watch(() => route.query.env, () => {
               :total="imageBuildTotal"
               v-model:build-branch="buildBranch"
               v-model:build-tag="buildTag"
+              v-model:build-tag-mode="buildTagMode"
               :image-build-branches="imageBuildBranches"
               :building-image="buildingImage"
               :branches-loading="branchesLoading"

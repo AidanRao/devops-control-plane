@@ -11,6 +11,7 @@ from .domain import (
     Deployment,
     DockerService,
     ImageBuild,
+    ImageBuildBranch,
     ImageBuildPage,
     Project,
     ProjectEnvironment,
@@ -450,7 +451,23 @@ class ServiceService:
 
     def create_service(self, project_id: str, **values: object) -> DockerService:
         project = self._require_project(project_id)
-        agent_id = str(values.get("agent_id") or values.get("default_agent_id") or "").strip()
+        default_environment = self.environment_repository.get_default_environment(project_id)
+        if default_environment is None:
+            raise ValueError("project default environment is required")
+        environment_configs = self._normalize_environment_configs(
+            values.get("environment_configs"),
+        )
+        if not environment_configs:
+            raise ValueError("at least one service environment is required")
+        agent_id = str(
+            values.get("agent_id")
+            or values.get("default_agent_id")
+            or environment_configs.get(default_environment.name, {}).get("agent_id")
+            or next(
+                (config["agent_id"] for config in environment_configs.values() if config.get("agent_id")),
+                "",
+            )
+        ).strip()
         container_base_name = str(
             values.get("container_base_name") or values.get("container_name") or values.get("name") or ""
         ).strip()
@@ -472,6 +489,8 @@ class ServiceService:
             ),
             build_platforms=list(values.get("build_platforms") or []),
             build_timeout_minutes=int(values.get("build_timeout_minutes") or 10),
+            github_webhook_enabled=bool(values.get("github_webhook_enabled") or False),
+            github_webhook_secret=str(values.get("github_webhook_secret") or "").strip(),
             ports=list(values.get("ports") or []),
             env=dict(values.get("env") or {}),
             volumes=list(values.get("volumes") or []),
@@ -487,26 +506,43 @@ class ServiceService:
         )
         self._validate_service(service)
         saved = self.repository.save_service(service)
-        default_environment = self.environment_repository.get_default_environment(project_id)
-        if default_environment is None:
-            raise ValueError("project default environment is required")
         self.service_environment_repository.save_environment(
             self._build_service_environment(
                 project=project,
                 service=saved,
                 environment_name=default_environment.name,
-                values={**values, "agent_id": agent_id, "container_base_name": container_base_name},
+                values={
+                    **values,
+                    "agent_id": environment_configs.get(default_environment.name, {}).get("agent_id") or agent_id,
+                    "container_base_name": container_base_name,
+                    "enabled": default_environment.name in environment_configs,
+                },
             )
         )
-        enabled_environment_names = [
-            slugify_name(str(name))
-            for name in list(values.get("enabled_environment_names") or [])
-            if str(name or "").strip()
-        ]
-        for environment_name in dict.fromkeys([default_environment.name, *enabled_environment_names]):
+        configured_environment_names = list(environment_configs)
+        for environment_name in dict.fromkeys([default_environment.name, *configured_environment_names]):
             if environment_name == default_environment.name:
                 continue
-            self.enable_environment(project_id, saved.id, environment_name)
+            config = environment_configs.get(environment_name, {})
+            if config:
+                target_environment = self.environment_repository.get_environment(project_id, environment_name)
+                if target_environment is None:
+                    raise KeyError("project environment not found")
+                self.service_environment_repository.save_environment(
+                    self._build_service_environment(
+                        project=project,
+                        service=saved,
+                        environment_name=target_environment.name,
+                        values={
+                            **values,
+                            "agent_id": config.get("agent_id") or agent_id,
+                            "container_base_name": container_base_name,
+                            "network_ids": [],
+                        },
+                    )
+                )
+            else:
+                self.enable_environment(project_id, saved.id, environment_name)
         return self._attach_service_details(saved)
 
     def update_service(
@@ -540,6 +576,8 @@ class ServiceService:
         service.multi_platform_build_enabled = bool(service.multi_platform_build_enabled)
         service.build_platforms = list(dict.fromkeys(service.build_platforms or []))
         service.build_timeout_minutes = int(service.build_timeout_minutes or 10)
+        service.github_webhook_enabled = bool(service.github_webhook_enabled)
+        service.github_webhook_secret = service.github_webhook_secret.strip()
         if not service.multi_platform_build_enabled:
             service.build_platforms = []
         service.network_ids = [str(item).strip() for item in list(service.network_ids or [])]
@@ -589,7 +627,7 @@ class ServiceService:
             memory_limit_mb=source.memory_limit_mb,
             cpu_limit=source.cpu_limit,
             restart_policy=source.restart_policy,
-            enabled=True,
+            enabled=bool(values.get("enabled", True)),
         )
         self._validate_service_environment(copy)
         return self.service_environment_repository.save_environment(copy)
@@ -687,6 +725,25 @@ class ServiceService:
         )
         self._validate_service_environment(environment)
         return environment
+
+    def _normalize_environment_configs(
+        self,
+        raw_configs: object,
+    ) -> dict[str, dict[str, str]]:
+        configs: dict[str, dict[str, str]] = {}
+        for raw_config in list(raw_configs or []):
+            if not isinstance(raw_config, Mapping):
+                continue
+            environment_name = slugify_name(str(raw_config.get("environment_name") or ""))
+            if not environment_name:
+                continue
+            if not bool(raw_config.get("enabled")):
+                continue
+            agent_id = str(raw_config.get("agent_id") or "").strip()
+            if not agent_id:
+                raise ValueError(f"agent is required for {environment_name} environment")
+            configs[environment_name] = {"agent_id": agent_id}
+        return configs
 
     def _validate_service_environment(self, environment: ServiceEnvironment) -> None:
         if not environment.environment_name:
@@ -925,13 +982,17 @@ class ImageBuildService:
         runner,
         agent_online: Callable[[str], bool],
         image_registry_service: ImageRegistryService,
+        build_number_store=None,
     ) -> None:
+        from .redis_store import InMemoryBuildNumberStore
+
         self.repository = repository
         self.service_repository = service_repository
         self.project_repository = project_repository
         self.runner = runner
         self.agent_online = agent_online
         self.image_registry_service = image_registry_service
+        self.build_number_store = build_number_store or InMemoryBuildNumberStore()
 
     def list_builds(
         self,
@@ -958,7 +1019,7 @@ class ImageBuildService:
     def get_build(self, build_id: str) -> Optional[ImageBuild]:
         return self.repository.get_build(build_id)
 
-    async def list_remote_branches(self, project_id: str, service_id: str) -> List[str]:
+    async def list_remote_branches(self, project_id: str, service_id: str) -> List[ImageBuildBranch]:
         service = self._require_buildable_service(project_id, service_id)
         if not self.agent_online(service.build_agent_id):
             raise ValueError("agent is offline")
@@ -972,15 +1033,30 @@ class ImageBuildService:
         project_id: str,
         service_id: str,
         git_branch: str,
-        image_tag: str,
+        image_tag: str = "",
+        tag_mode: str = "Manual",
+        commit_sha: str = "",
     ) -> ImageBuild:
         service = self._require_buildable_service(project_id, service_id)
 
         clean_branch = git_branch.strip()
+        clean_tag_mode = tag_mode.strip() or "Manual"
         clean_tag = image_tag.strip()
+        clean_commit = commit_sha.strip()
         if not clean_branch:
             raise ValueError("git branch is required")
-        if not clean_tag:
+        if clean_tag_mode not in {"Auto", "Manual"}:
+            raise ValueError("unsupported image tag mode")
+        build_number = 0
+        if clean_tag_mode == "Auto":
+            if not clean_commit or set(clean_commit) == {"0"}:
+                raise ValueError("commit sha is required")
+            build_number = self.build_number_store.next_build_number(
+                service.id,
+                lambda: self.repository.max_build_number(service.id),
+            )
+            clean_tag = f"{build_number}-{clean_commit[:7]}"
+        elif not clean_tag:
             raise ValueError("image tag is required")
         if "/" in clean_tag or ":" in clean_tag:
             raise ValueError("image tag must not include a repository or ':'")
@@ -1005,6 +1081,59 @@ class ImageBuildService:
             multi_platform_build_enabled=service.multi_platform_build_enabled,
             build_platforms=service.build_platforms,
             build_timeout_minutes=service.build_timeout_minutes,
+            build_number=build_number,
+            commit_sha=clean_commit if clean_tag_mode == "Auto" else "",
+            trigger_type="Manual",
+            trigger_ref=clean_branch,
+            trigger_payload={"tag_mode": clean_tag_mode},
+            status="Running",
+        )
+        build.started_at = utcnow()
+        self.repository.save_build(build)
+        return build
+
+    def start_auto_build_from_commit(
+        self,
+        project_id: str,
+        service_id: str,
+        git_ref: str,
+        commit_sha: str,
+        trigger_payload: dict,
+    ) -> ImageBuild:
+        service = self._require_buildable_service(project_id, service_id)
+        clean_commit = commit_sha.strip()
+        if not clean_commit or set(clean_commit) == {"0"}:
+            raise ValueError("commit sha is required")
+        if self.repository.find_active(service.build_agent_id, service.id):
+            raise ValueError("image build already running for this agent and service")
+        if not self.agent_online(service.build_agent_id):
+            raise ValueError("agent is offline")
+
+        build_number = self.build_number_store.next_build_number(
+            service.id,
+            lambda: self.repository.max_build_number(service.id),
+        )
+        image_tag = f"{build_number}-{clean_commit[:7]}"
+        image_repository = self.image_registry_service.resolve_repository_full_name(
+            service.image_repository_id
+        )
+        build = self.repository.create_build(
+            project_id=project_id,
+            service_id=service_id,
+            agent_id=service.build_agent_id,
+            git_repository=service.git_repository,
+            git_branch=service.default_git_branch,
+            build_context_dir=service.build_context_dir,
+            image_tag=image_tag,
+            resolved_image=f"{image_repository}:{image_tag}",
+            multi_platform_build_enabled=service.multi_platform_build_enabled,
+            build_platforms=service.build_platforms,
+            build_timeout_minutes=service.build_timeout_minutes,
+            build_number=build_number,
+            commit_sha=clean_commit,
+            trigger_type="GithubWebhook",
+            trigger_ref=git_ref,
+            trigger_payload=trigger_payload,
             status="Running",
         )
         build.started_at = utcnow()

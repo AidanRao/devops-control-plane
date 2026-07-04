@@ -7,8 +7,15 @@ from fastapi.staticfiles import StaticFiles
 from .config import settings
 from .api import routes as api_routes
 from .api import auth_routes
+from .api import webhook_routes
 from .db import init_database
-from .deployments import container_runtime_service, image_registry_sync_scheduler
+from .deployments import (
+    build_number_store,
+    container_runtime_service,
+    image_build_service,
+    image_registry_sync_scheduler,
+    service_repository,
+)
 from .services.sso_auth import auth_login_url, get_current_user, require_sso_config, require_sso_user
 from .ws import routes as ws_routes
 
@@ -47,6 +54,14 @@ async def ready() -> dict:
 app.include_router(auth_routes.router)
 
 # REST API 前缀 /api
+app.include_router(
+    webhook_routes.create_github_webhook_router(
+        image_build_service,
+        service_repository,
+        build_number_store,
+    ),
+    prefix="/api",
+)
 app.include_router(api_routes.router, prefix="/api", dependencies=[Depends(require_sso_user)])
 
 # WebSocket 路由，直接挂在根路径下，路径为 /ws

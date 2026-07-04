@@ -194,6 +194,17 @@ watch(
           </el-select>
           <el-input v-model="form.gitRepository" placeholder="Git 仓库，例如 git@example.com:team/app.git" />
           <el-input v-model="form.buildContextDir" placeholder="构建工作目录，例如 . 或 services/api" />
+          <div class="section-head">
+            <span>GitHub webhook</span>
+            <el-switch v-model="form.githubWebhookEnabled" :disabled="saving" />
+          </div>
+          <el-input
+            v-if="form.githubWebhookEnabled"
+            v-model="form.githubWebhookSecret"
+            type="password"
+            show-password
+            placeholder="GitHub webhook secret"
+          />
         </div>
       </section>
 

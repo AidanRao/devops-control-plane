@@ -2,6 +2,8 @@ import { http, type ItemsResponse } from '@/shared/api'
 import type {
   ImageNamespace,
   ImageNamespacePayload,
+  NamespaceRepositorySyncResponse,
+  RemoteRepositoryCheckResponse,
   ImageRegistry,
   ImageRegistryCatalogItem,
   ImageRegistryPayload,
@@ -53,6 +55,13 @@ export async function deleteImageNamespace(id: string) {
   await http.delete(`/api/image-namespaces/${encodeURIComponent(id)}`)
 }
 
+export async function syncNamespaceRepositories(namespaceId: string) {
+  const { data } = await http.post<NamespaceRepositorySyncResponse>(
+    `/api/image-namespaces/${encodeURIComponent(namespaceId)}/sync-repositories`,
+  )
+  return data
+}
+
 export async function fetchImageRepositories() {
   const { data } = await http.get<ItemsResponse<ImageRepository>>('/api/image-repositories')
   return data.items ?? []
@@ -73,6 +82,24 @@ export async function updateImageRepository(id: string, payload: ImageRepository
 
 export async function deleteImageRepository(id: string) {
   await http.delete(`/api/image-repositories/${encodeURIComponent(id)}`)
+}
+
+export async function checkRemoteImageRepository(payload: ImageRepositoryPayload) {
+  const { data } = await http.post<RemoteRepositoryCheckResponse>(
+    '/api/image-repositories/check-remote',
+    payload,
+  )
+  return data
+}
+
+export async function createRemoteImageRepository(payload: ImageRepositoryPayload) {
+  await http.post('/api/image-repositories/create-remote', payload)
+}
+
+export async function deleteRemoteImageRepository(repositoryId: string) {
+  await http.post(
+    `/api/image-repositories/${encodeURIComponent(repositoryId)}/delete-remote`,
+  )
 }
 
 export async function fetchImageRepositoryDetail(repositoryId: string) {

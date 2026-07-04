@@ -6,3 +6,4 @@ pynacl
 PyYAML
 SQLAlchemy
 psycopg[binary]
+redis

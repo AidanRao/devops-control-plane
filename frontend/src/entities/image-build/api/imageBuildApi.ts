@@ -1,15 +1,22 @@
 import { http, type CreatedTask } from '@/shared/api'
-import type { ImageBuild, ImageBuildsResponse } from '../model/types'
+import type { ImageBuild, ImageBuildBranch, ImageBuildsResponse } from '../model/types'
 
 export async function createImageBuild(
   projectId: string,
   serviceId: string,
   gitBranch: string,
   imageTag: string,
+  tagMode: 'Auto' | 'Manual' = 'Auto',
+  commitSha = '',
 ): Promise<CreatedTask> {
   const { data } = await http.post<CreatedTask>(
     `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/image-builds`,
-    { git_branch: gitBranch, image_tag: imageTag },
+    {
+      git_branch: gitBranch,
+      image_tag: imageTag,
+      tag_mode: tagMode,
+      commit_sha: commitSha,
+    },
   )
   return data
 }
@@ -40,8 +47,8 @@ export async function fetchImageBuild(buildId: string): Promise<ImageBuild> {
 export async function fetchImageBuildBranches(
   projectId: string,
   serviceId: string,
-): Promise<string[]> {
-  const { data } = await http.get<{ items: string[] }>(
+): Promise<ImageBuildBranch[]> {
+  const { data } = await http.get<{ items: ImageBuildBranch[] }>(
     `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/image-build-branches`,
   )
   return data?.items ?? []

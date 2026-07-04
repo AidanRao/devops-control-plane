@@ -14,6 +14,7 @@ from .domain import (
     DeploymentStep,
     DockerService,
     ImageBuild,
+    ImageBuildBranch,
     ImageBuildStep,
     ServiceEnvironment,
     utcnow,
@@ -344,7 +345,7 @@ class DockerImageBuildRunner:
     def __init__(self, executor: CommandExecutor) -> None:
         self.executor = executor
 
-    async def list_remote_branches(self, agent_id: str, git_repository: str) -> list[str]:
+    async def list_remote_branches(self, agent_id: str, git_repository: str) -> list[ImageBuildBranch]:
         result = await self.executor.execute(
             agent_id,
             f"git ls-remote --heads {shlex.quote(git_repository)}",
@@ -450,16 +451,23 @@ class DockerImageBuildRunner:
         if record_progress:
             record_progress(build)
 
-    def _parse_remote_branches(self, output: str) -> list[str]:
-        branches: list[str] = []
+    def _parse_remote_branches(self, output: str) -> list[ImageBuildBranch]:
+        branches: list[ImageBuildBranch] = []
         prefix = "refs/heads/"
         for line in output.splitlines():
-            _commit, separator, ref = line.strip().partition("\t")
+            commit, separator, ref = line.strip().partition("\t")
             if not separator or not ref.startswith(prefix):
                 continue
             branch = ref[len(prefix):].strip()
-            if branch:
-                branches.append(branch)
+            commit_sha = commit.strip()
+            if branch and commit_sha:
+                branches.append(
+                    ImageBuildBranch(
+                        name=branch,
+                        commit_sha=commit_sha,
+                        short_commit=commit_sha[:7],
+                    )
+                )
         return branches
 
     async def _execute_step(

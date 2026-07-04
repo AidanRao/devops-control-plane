@@ -3,8 +3,11 @@ import type { ImageRegistryCatalogItem } from '@/entities/image-registry'
 import {
   filterRepositoryRows,
   flattenRepositories,
+  healthStatusLabel,
+  namespaceCredentialLabels,
   namespaceOptions,
   repositoryCount,
+  registryTypeLabel,
   resolveSelectedRegistryId,
 } from './registryWorkspace'
 
@@ -27,6 +30,7 @@ function registry(
       username: 'user',
       has_password: true,
       is_healthy: true,
+      health_status: 'ok',
       last_checked_at: '2026-06-25T00:00:00Z',
       repository_count: count,
       created_at: '2026-06-25T00:00:00Z',
@@ -40,6 +44,7 @@ function registry(
         registry_url: `${id}.example.com`,
         full_name: `${id}.example.com/namespace-${namespaceIndex}/repository-${repositoryIndex}`,
         is_healthy: true,
+        health_status: 'ok',
         last_checked_at: '2026-06-25T00:00:00Z',
         created_at: '2026-06-25T00:00:00Z',
         updated_at: '2026-06-25T00:00:00Z',
@@ -94,4 +99,19 @@ it('combines case-insensitive repository-name and namespace filters', () => {
     .toEqual(['API-Service'])
   expect(filterRepositoryRows(rows, 'API', '').map(row => row.name))
     .toEqual(['API-Service', 'api-console'])
+})
+
+it('labels Tencent registry type and credentials', () => {
+  expect(registryTypeLabel('tencent_tcr_personal')).toBe('腾讯云 TCR 个人版')
+  expect(namespaceCredentialLabels('tencent_tcr_personal')).toEqual({
+    username: 'Client ID',
+    password: 'Client Secret',
+    passwordEditing: 'Client Secret（留空则不修改）',
+  })
+})
+
+it('labels tri-state health status', () => {
+  expect(healthStatusLabel('ok')).toBe('正常')
+  expect(healthStatusLabel('error')).toBe('异常')
+  expect(healthStatusLabel('unknown')).toBe('未知')
 })

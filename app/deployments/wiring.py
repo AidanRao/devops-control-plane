@@ -26,6 +26,16 @@ from .services import (
 )
 from .containers import ContainerRuntimeService, InMemoryContainerResourceHistoryStore
 from .prechecks import BuildPrecheckService, InMemoryBuildPrecheckStore
+from .redis_store import RedisBuildNumberStore, UnavailableBuildNumberStore
+
+
+def _build_number_store():
+    try:
+        import redis
+    except ImportError:
+        return UnavailableBuildNumberStore("redis dependency is not installed")
+    client = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+    return RedisBuildNumberStore(client)
 
 
 def _agent_exists(agent_id: str) -> bool:
@@ -86,6 +96,7 @@ service_service = ServiceService(
 )
 deployment_runner = DockerDeploymentRunner(runtime_operation_service)
 image_build_runner = DockerImageBuildRunner(AgentCommandExecutor())
+build_number_store = _build_number_store()
 build_precheck_service = BuildPrecheckService(
     InMemoryBuildPrecheckStore(),
     AgentCommandExecutor(),
@@ -118,4 +129,5 @@ image_build_service = ImageBuildService(
     image_build_runner,
     agent_online=_agent_online,
     image_registry_service=image_registry_service,
+    build_number_store=build_number_store,
 )

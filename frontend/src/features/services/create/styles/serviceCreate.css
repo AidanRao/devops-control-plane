@@ -193,6 +193,10 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+.service-health-grid--standalone {
+  margin-top: 16px;
+}
+
 .service-create-field {
   display: flex;
   min-width: 0;
@@ -218,6 +222,93 @@
 
 .service-create-field--wide {
   grid-column: span 2;
+}
+
+.compose-repository-dialog {
+  display: grid;
+  gap: 14px;
+}
+
+.compose-repository-dialog p {
+  margin: 0;
+  color: #475569;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.compose-repository-dialog strong {
+  color: #0f172a;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
+
+.compose-repository-options {
+  display: grid;
+  gap: 12px;
+}
+
+.compose-repository-options .el-radio {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 76px;
+  height: auto;
+  margin-right: 0;
+  padding: 18px 24px 18px 18px;
+  border-color: #dbe3ef;
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  white-space: normal;
+}
+
+.compose-repository-options .el-radio.is-checked {
+  border-color: #93c5fd;
+  background: #fbfdff;
+}
+
+.compose-repository-options .el-radio__label {
+  flex: 1;
+  min-width: 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
+.compose-repository-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 24px;
+  width: 100%;
+  min-width: 0;
+}
+
+.compose-repository-option__path {
+  min-width: 0;
+  color: #172033;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.compose-repository-option__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 128px;
+  min-height: 34px;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 5px 11px;
+  border: 1px solid #fed7aa;
+  border-radius: 7px;
+  background: #fff7ed;
+  color: #f97316;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .service-build-toggle,
@@ -504,6 +595,7 @@
 }
 
 .service-entry-table,
+.service-environment-table,
 .service-runtime-group > .service-create-field-grid,
 .service-runtime-group > .service-health-grid {
   padding: 12px 13px 14px;
@@ -533,6 +625,32 @@
 
 .service-entry-grid--volumes {
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.15fr) minmax(90px, .55fr) 36px;
+}
+
+.service-entry-grid--environment-agents {
+  grid-template-columns: 64px minmax(110px, .7fr) minmax(0, 1.3fr);
+}
+
+.service-entry-grid--environment-agents strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: #334155;
+  font-size: 13px;
+}
+
+.service-entry-grid--environment-agents small {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #eef6ff;
+  color: #2563eb;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.service-create-environments {
+  margin-top: 16px;
 }
 
 .service-entry-empty {
@@ -686,7 +804,8 @@
   .service-review-grid,
   .service-entry-grid--ports,
   .service-entry-grid--env,
-  .service-entry-grid--volumes {
+  .service-entry-grid--volumes,
+  .service-entry-grid--environment-agents {
     grid-template-columns: 1fr;
   }
 
