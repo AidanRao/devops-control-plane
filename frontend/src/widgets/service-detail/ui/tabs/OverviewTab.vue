@@ -16,9 +16,16 @@ import {
   View,
   Warning,
 } from '@element-plus/icons-vue'
+import { GitBranch, GitCommitHorizontal } from 'lucide-vue-next'
 import type { Deployment } from '@/entities/deployment'
 import type { ImageBuild } from '@/entities/image-build'
 import type { ContainerStatus, DockerService, ServiceEnvironment } from '@/entities/service'
+import {
+  cpuLimitPercentFromDockerPercent,
+  cpuUsedCoresFromDockerPercent,
+  formatCpuLimitPercent,
+  formatCpuCores,
+} from '../../model/cpuUsage'
 
 const props = defineProps<{
   service: DockerService | null
@@ -93,9 +100,14 @@ function memoryPercent(environment: ServiceEnvironment) {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0
 }
 
-function cpuPercent(environment: ServiceEnvironment) {
+function cpuUsedCores(environment: ServiceEnvironment) {
   const value = environmentStatus(environment)?.resources?.cpu_percent
-  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0
+  return cpuUsedCoresFromDockerPercent(value)
+}
+
+function cpuMeterPercent(environment: ServiceEnvironment) {
+  const value = environmentStatus(environment)?.resources?.cpu_percent
+  return cpuLimitPercentFromDockerPercent(value, cpuLimit(environment))
 }
 
 function cpuLimit(environment: ServiceEnvironment) {
@@ -130,6 +142,18 @@ function formatMinuteTime(value?: string | null) {
 function portsText(environment: ServiceEnvironment) {
   if (!environment.ports.length) return '-'
   return environment.ports.join(', ')
+}
+
+function imageBuildInfo(environment: ServiceEnvironment) {
+  return environmentStatus(environment)?.image_build ?? null
+}
+
+function sourceBranchLabel(environment: ServiceEnvironment) {
+  return imageBuildInfo(environment)?.git_branch || '-'
+}
+
+function sourceCommitMessage(environment: ServiceEnvironment) {
+  return imageBuildInfo(environment)?.commit_info?.trim() || ''
 }
 
 function healthCheckLabel(environment: ServiceEnvironment) {
@@ -263,10 +287,10 @@ function openBuild(build: ImageBuild) {
           <div class="environment-card-metrics">
             <div class="environment-meter">
               <span>CPU 使用率</span>
-              <strong>{{ Math.round(cpuPercent(environment)) }}%</strong>
-              <em>{{ cpuPercent(environment).toFixed(2) }} / {{ cpuLimitText(environment) }}</em>
+              <strong>{{ formatCpuLimitPercent(cpuMeterPercent(environment)) }}</strong>
+              <em>{{ formatCpuCores(cpuUsedCores(environment)) }} vCPU / {{ cpuLimitText(environment) }}</em>
               <div class="meter-line">
-                <i :style="{ width: `${cpuPercent(environment)}%` }" />
+                <i :style="{ width: `${cpuMeterPercent(environment)}%` }" />
               </div>
             </div>
             <div class="environment-meter">
@@ -280,6 +304,19 @@ function openBuild(build: ImageBuild) {
             <div class="environment-info-cell environment-port-cell">
               <span>端口</span>
               <strong class="mono truncate">{{ portsText(environment) }}</strong>
+            </div>
+            <div v-if="imageBuildInfo(environment)" class="environment-info-cell environment-source-cell">
+              <span>构建来源</span>
+              <div class="environment-source-row">
+                <GitBranch :size="14" />
+                <strong class="environment-source-pill mono">{{ sourceBranchLabel(environment) }}</strong>
+              </div>
+              <div v-if="sourceCommitMessage(environment)" class="environment-source-row">
+                <GitCommitHorizontal :size="14" />
+                <span class="environment-source-message">
+                  {{ sourceCommitMessage(environment) }}
+                </span>
+              </div>
             </div>
           </div>
           <div class="environment-card-actions">

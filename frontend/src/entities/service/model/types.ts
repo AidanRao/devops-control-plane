@@ -143,6 +143,12 @@ export interface ContainerResourceHistory {
   items: ContainerResourceHistoryPoint[]
 }
 
+export interface ContainerImageBuildMetadata {
+  git_branch: string
+  commit_sha: string
+  commit_info: string
+}
+
 export interface ContainerStatus {
   agent_id: string
   container_name: string
@@ -150,12 +156,14 @@ export interface ContainerStatus {
   running: boolean
   status: string
   image: string
+  command: string
   started_at: string
   finished_at: string
   restart_count: number
   env: Record<string, string>
   ports: ContainerPort[]
   resources?: ContainerResourceUsage | null
+  image_build?: ContainerImageBuildMetadata | null
 }
 
 export interface ContainerLogs {

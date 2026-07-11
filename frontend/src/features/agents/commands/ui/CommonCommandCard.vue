@@ -167,14 +167,14 @@ const emit = defineEmits<{
 }
 
 .preset-prompt {
-  font-family: 'JetBrains Mono Variable', monospace;
+  font-family: var(--app-font-mono);
   color: #2563eb;
   font-weight: 700;
   line-height: 1.5;
 }
 
 .preset-command {
-  font-family: 'JetBrains Mono Variable', monospace;
+  font-family: var(--app-font-mono);
   font-size: 12px;
   line-height: 1.6;
   color: #1f2937;

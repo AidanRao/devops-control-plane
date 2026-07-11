@@ -38,6 +38,8 @@ class ImageNamespace:
     name: str
     username: str = ""
     password: str = ""
+    api_client_id: str = ""
+    api_client_secret: str = ""
     is_healthy: bool = True
     last_checked_at: datetime = field(default_factory=utcnow)
     created_at: datetime = field(default_factory=utcnow)

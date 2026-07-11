@@ -105,6 +105,8 @@ image_namespaces = Table(
     Column("name", String(200), nullable=False),
     Column("username", String(300), nullable=False, default=""),
     Column("password", String(1000), nullable=False, default=""),
+    Column("api_client_id", String(300), nullable=False, default=""),
+    Column("api_client_secret", String(1000), nullable=False, default=""),
     Column("is_healthy", Boolean, nullable=False),
     Column("last_checked_at", DateTime(timezone=True), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),

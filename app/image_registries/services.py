@@ -100,6 +100,8 @@ class ImageRegistryService:
         name: str,
         username: str = "",
         password: str = "",
+        api_client_id: str = "",
+        api_client_secret: str = "",
     ) -> ImageNamespace:
         registry = self._require_registry(registry_id)
         checked_at = utcnow()
@@ -109,6 +111,8 @@ class ImageRegistryService:
             name=self._require_clean_string(name, "namespace is required"),
             username=str(username or "").strip(),
             password=str(password or ""),
+            api_client_id=str(api_client_id or "").strip(),
+            api_client_secret=str(api_client_secret or ""),
             is_healthy=True,
             last_checked_at=checked_at,
         )
@@ -122,6 +126,8 @@ class ImageRegistryService:
         name: str,
         username: str = "",
         password: str = "",
+        api_client_id: str = "",
+        api_client_secret: str = "",
     ) -> ImageNamespace:
         namespace = self._require_namespace(namespace_id)
         registry = self._require_registry(registry_id)
@@ -131,6 +137,10 @@ class ImageRegistryService:
             name=self._require_clean_string(name, "namespace is required"),
             username=str(username or "").strip(),
             password=str(password) if password else namespace.password,
+            api_client_id=str(api_client_id or "").strip(),
+            api_client_secret=(
+                str(api_client_secret) if api_client_secret else namespace.api_client_secret
+            ),
             is_healthy=True,
             last_checked_at=utcnow(),
             created_at=namespace.created_at,
@@ -140,6 +150,8 @@ class ImageRegistryService:
         namespace.name = candidate.name
         namespace.username = candidate.username
         namespace.password = candidate.password
+        namespace.api_client_id = candidate.api_client_id
+        namespace.api_client_secret = candidate.api_client_secret
         namespace.is_healthy = candidate.is_healthy
         namespace.last_checked_at = candidate.last_checked_at
         return self.repository.save_namespace(namespace)
@@ -385,6 +397,18 @@ class ImageRegistryService:
 
     def resolve_repository_full_name(self, repository_id: str) -> str:
         return self._require_repository(repository_id).full_name
+
+    def resolve_repository_runtime_auth(self, repository_id: str) -> dict[str, str] | None:
+        image_repository = self._require_repository(repository_id)
+        namespace = self._require_namespace(image_repository.namespace_id)
+        if not namespace.username or not namespace.password:
+            return None
+        registry = self._require_registry(namespace.registry_id)
+        return {
+            "registryUrl": registry.registry_url,
+            "username": namespace.username,
+            "password": namespace.password,
+        }
 
     def find_repository_for_image(self, image_reference: str) -> ImageRepository:
         parsed = parse_image_reference(image_reference)

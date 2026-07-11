@@ -24,6 +24,8 @@ export interface ImageNamespace {
   name: string
   username: string
   has_password: boolean
+  api_client_id: string
+  has_api_client_secret: boolean
   is_healthy: boolean
   health_status: HealthStatus
   last_checked_at: string
@@ -37,6 +39,8 @@ export interface ImageNamespacePayload {
   name: string
   username: string
   password: string
+  api_client_id: string
+  api_client_secret: string
 }
 
 export interface ImageRepository {

@@ -12,6 +12,7 @@ from ..schemas.rest import (
     BuildPrecheckRequest,
     BuildPrecheckView,
     ContainerActionResponse,
+    ContainerImageBuildMetadataView,
     ContainerLogsView,
     ContainerResourceHistoryPointView,
     ContainerResourceHistoryView,
@@ -264,6 +265,8 @@ def _image_namespace_view(
         name=namespace.name,
         username=namespace.username,
         has_password=bool(namespace.password),
+        api_client_id=namespace.api_client_id,
+        has_api_client_secret=bool(namespace.api_client_secret),
         is_healthy=namespace.is_healthy,
         health_status=_namespace_health_status(namespace, registry, repositories),
         last_checked_at=namespace.last_checked_at,
@@ -483,6 +486,7 @@ def _container_status_view(status) -> ContainerStatusView:
         running=status.running,
         status=status.status,
         image=status.image,
+        command=status.command,
         started_at=status.started_at,
         finished_at=status.finished_at,
         restart_count=status.restart_count,
@@ -509,6 +513,15 @@ def _container_status_view(status) -> ContainerStatusView:
                 network_tx_bytes=status.resources.network_tx_bytes,
             )
             if status.resources
+            else None
+        ),
+        image_build=(
+            ContainerImageBuildMetadataView(
+                git_branch=status.image_build.git_branch,
+                commit_sha=status.image_build.commit_sha,
+                commit_info=status.image_build.commit_info,
+            )
+            if status.image_build
             else None
         ),
     )

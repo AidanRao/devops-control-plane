@@ -282,6 +282,49 @@
   padding: 10px 12px;
 }
 
+.service-detail-page .environment-source-cell {
+  justify-content: center;
+  gap: 5px;
+  padding: 8px 12px;
+}
+
+.service-detail-page .environment-source-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  color: #2563eb;
+}
+
+.service-detail-page .environment-source-row span {
+  min-width: 0;
+  color: #334155;
+  font-size: 12px;
+}
+
+.service-detail-page .environment-source-pill {
+  display: inline-flex;
+  max-width: 96px;
+  min-width: 0;
+  align-items: center;
+  overflow: hidden;
+  padding: 2px 5px;
+  color: #111827;
+  font-size: 12px;
+  line-height: 1.25;
+  background: #f3f4f6;
+  border-radius: 4px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-detail-page .environment-source-message {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .service-detail-page .environment-card-actions {
   display: flex;
   justify-content: flex-end;
@@ -526,106 +569,6 @@
   grid-template-columns: 1fr;
 }
 
-.service-detail-page .config-group {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.service-detail-page .config-group-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 2px;
-}
-
-.service-detail-page .config-group-head h3 {
-  margin: 0;
-  font-size: 16px;
-  color: #0f172a;
-}
-
-.service-detail-page .config-group-head span {
-  font-size: 12px;
-  color: #64748b;
-}
-
-.service-detail-page .config-group-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.service-detail-page .environment-management {
-  padding: 16px;
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-}
-
-.service-detail-page .environment-management__head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-
-.service-detail-page .environment-management__head > div:first-child {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.service-detail-page .environment-management__head strong {
-  font-size: 14px;
-  color: #0f172a;
-}
-
-.service-detail-page .environment-management__head span {
-  font-size: 12px;
-  color: #64748b;
-}
-
-.service-detail-page .environment-management__create {
-  display: flex;
-  min-width: 280px;
-  align-items: center;
-  gap: 8px;
-}
-
-.service-detail-page .environment-management__list {
-  display: grid;
-  gap: 8px;
-}
-
-.service-detail-page .environment-management__item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 40px;
-  padding: 8px 10px;
-  background: #f8fafc;
-  border: 1px solid #edf2f7;
-  border-radius: 6px;
-}
-
-.service-detail-page .environment-management__item > div {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-}
-
-.service-detail-page .environment-management__item strong {
-  font-size: 13px;
-  color: #0f172a;
-}
-
 .service-detail-page .runtime-toolbar {
   display: flex;
   align-items: flex-end;
@@ -640,6 +583,431 @@
   gap: 8px;
 }
 
+.service-detail-page .runtime-overview-card {
+  overflow: hidden;
+  background: #ffffff;
+  border: 1px solid #dce4ef;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.04);
+}
+
+.service-detail-page .runtime-overview-layout {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 22px;
+  padding: 24px 28px 28px;
+}
+
+.service-detail-page .runtime-status-panel {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  min-width: 0;
+  padding: 34px 26px 28px;
+  background: linear-gradient(180deg, #f5fbf7 0%, #f8fcfa 100%);
+  border-radius: 8px;
+}
+
+.service-detail-page .runtime-status-name {
+  overflow: hidden;
+  width: 100%;
+  margin: 18px 0 12px;
+  color: #0f172a;
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.25;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-detail-page .runtime-status-health {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 28px;
+  padding: 12px 14px;
+  color: #b45309;
+  font-size: 15px;
+  font-weight: 700;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 8px;
+}
+
+.service-detail-page .runtime-status-health.is-ok {
+  color: #16a34a;
+  background: #effaf3;
+  border-color: #bfe8cc;
+}
+
+.service-detail-page .runtime-status-divider {
+  width: 100%;
+  height: 1px;
+  margin: 30px 0 22px;
+  background: #dce4ef;
+}
+
+.service-detail-page .runtime-status-uptime {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 14px;
+}
+
+.service-detail-page .runtime-status-uptime-icon {
+  display: grid;
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  color: #1f2937;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 50%;
+}
+
+.service-detail-page .runtime-status-uptime span {
+  display: block;
+  margin-bottom: 6px;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.service-detail-page .runtime-status-uptime strong {
+  color: #0f172a;
+  font-size: 18px;
+}
+
+.service-detail-page .runtime-info-grid {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 22px;
+}
+
+.service-detail-page .runtime-info-column {
+  display: flex;
+  grid-column: 2;
+  min-width: 0;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.service-detail-page .runtime-overview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px 10px;
+}
+
+.service-detail-page .runtime-overview-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.service-detail-page .runtime-overview-title h3 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.service-detail-page .runtime-health {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  color: #b45309;
+  font-size: 13px;
+  font-weight: 700;
+  background: #fff7ed;
+  border-radius: 8px;
+}
+
+.service-detail-page .runtime-health.is-ok {
+  color: #16a34a;
+  background: #eaf8ef;
+}
+
+.service-detail-page .runtime-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 20px 16px;
+}
+
+.service-detail-page .runtime-hero-icon {
+  display: grid;
+  flex: 0 0 auto;
+  width: 76px;
+  height: 76px;
+  place-items: center;
+  color: #2fac66;
+  background: radial-gradient(circle at 50% 50%, #dff6e8 0%, #ecfaf2 58%, #f3fbf6 100%);
+  border-radius: 8px;
+}
+
+.service-detail-page .runtime-hero-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.service-detail-page .runtime-container-line {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.service-detail-page .runtime-container-line strong {
+  min-width: 0;
+  overflow: hidden;
+  color: #0f172a;
+  font-size: 28px;
+  max-width: 680px;
+  font-weight: 800;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-detail-page .runtime-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 0 20px 16px;
+}
+
+.service-detail-page .runtime-detail-item {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+  min-height: 154px;
+  padding: 22px 24px;
+  background: #ffffff;
+  border: 1px solid #dce4ef;
+  border-radius: 8px;
+}
+
+.service-detail-page .runtime-detail-icon {
+  display: grid;
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: 50%;
+}
+
+.service-detail-page .runtime-detail-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.service-detail-page .runtime-detail-copy span {
+  color: #64748b;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.service-detail-page .runtime-detail-copy strong {
+  min-width: 0;
+  overflow: hidden;
+  color: #0f172a;
+  font-size: 16px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.service-detail-page .runtime-detail-item.is-blue .runtime-detail-icon {
+  color: #2563eb;
+  background: #eaf1ff;
+}
+
+.service-detail-page .runtime-detail-item.is-purple .runtime-detail-icon {
+  color: #7c3aed;
+  background: #f1e8ff;
+}
+
+.service-detail-page .runtime-detail-item.is-indigo .runtime-detail-icon {
+  color: #4f46e5;
+  background: #eef2ff;
+}
+
+.service-detail-page .runtime-detail-item.is-teal .runtime-detail-icon {
+  color: #0f766e;
+  background: #e2f5f0;
+}
+
+.service-detail-page .runtime-detail-item.is-sky .runtime-detail-icon {
+  color: #2284d5;
+  background: #e6f4ff;
+}
+
+.service-detail-page .runtime-detail-item.is-orange .runtime-detail-icon {
+  color: #ea7b22;
+  background: #fff1e2;
+}
+
+.service-detail-page .runtime-build-info {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  background: #fbfdff;
+  border: 1px solid #dce4ef;
+  border-radius: 8px;
+}
+
+.service-detail-page .runtime-build-label {
+  color: #64748b;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.service-detail-page .runtime-build-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  color: #2563eb;
+}
+
+.service-detail-page .runtime-build-row span {
+  color: #334155;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.service-detail-page .runtime-build-pill {
+  display: inline-flex;
+  max-width: 160px;
+  min-width: 0;
+  align-items: center;
+  overflow: hidden;
+  padding: 2px 6px;
+  color: #0f172a;
+  font-size: 13px;
+  line-height: 1.35;
+  background: #f3f4f6;
+  border-radius: 4px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-detail-page .runtime-build-message {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-detail-page .runtime-resource-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin: 0 28px 28px;
+  padding: 14px 18px;
+  border: 1px solid #e5edf6;
+  border-radius: 8px;
+}
+
+.service-detail-page .runtime-resource-title,
+.service-detail-page .runtime-monitor-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.service-detail-page .runtime-resource-title {
+  color: #334155;
+  font-size: 14px;
+}
+
+.service-detail-page .runtime-resource-group {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 18px;
+}
+
+.service-detail-page .runtime-resource-separator {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 24px;
+  background: #e5edf6;
+}
+
+.service-detail-page .runtime-resource-meter {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: auto auto minmax(120px, 220px);
+  align-items: center;
+  gap: 10px;
+  color: #475569;
+  font-size: 14px;
+}
+
+.service-detail-page .runtime-resource-meter.is-cpu {
+  grid-template-columns: auto auto;
+}
+
+.service-detail-page .runtime-resource-meter strong {
+  overflow: hidden;
+  color: #0f172a;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-detail-page .runtime-mini-bar {
+  overflow: hidden;
+  height: 7px;
+  background: #e8edf3;
+  border-radius: 999px;
+}
+
+.service-detail-page .runtime-mini-bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #48aa74, #7ccda0);
+  border-radius: inherit;
+}
+
+.service-detail-page .runtime-monitor-button {
+  flex: 0 0 auto;
+  padding: 0;
+  font-weight: 600;
+}
+
+.runtime-monitor-dialog .monitor-content {
+  padding: 0;
+}
+
+.runtime-monitor-dialog .monitor-section {
+  padding: 0;
+  border: 0;
+}
+
+.runtime-monitor-dialog .history-section {
+  margin-top: 0;
+}
+
 .service-detail-page .deploy-form,
 .service-detail-page .build-form {
   display: flex;
@@ -649,7 +1017,7 @@
 
 .service-detail-page .deploy-preview {
   margin-top: 12px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--app-font-mono);
   font-size: 12px;
   color: #64748b;
 }
@@ -664,7 +1032,7 @@
 
 .branch-commit {
   color: #94a3b8;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--app-font-mono);
   font-size: 12px;
 }
 
@@ -879,7 +1247,7 @@
 }
 
 .service-detail-page .mono {
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--app-font-mono);
 }
 
 .service-detail-page .environment-toolbar {
@@ -898,7 +1266,7 @@
 
 .service-detail-deploy-dialog .dialog-preview {
   margin-top: 12px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--app-font-mono);
   font-size: 12px;
   color: #64748b;
 }
@@ -927,6 +1295,25 @@
 
   .service-detail-page .chart-grid {
     grid-template-columns: 1fr;
+  }
+
+  .service-detail-page .runtime-overview-layout {
+    grid-template-columns: 260px minmax(0, 1fr);
+    gap: 16px;
+    padding: 18px;
+  }
+
+  .service-detail-page .runtime-info-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .service-detail-page .runtime-detail-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .service-detail-page .runtime-monitor-button {
+    justify-content: center;
   }
 
   .service-detail-page .chart-panel,
@@ -965,6 +1352,98 @@
   .service-detail-page .resource-grid,
   .service-detail-page .facts-grid {
     grid-template-columns: 1fr;
+  }
+
+  .service-detail-page .runtime-overview-head,
+  .service-detail-page .runtime-hero {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .service-detail-page .runtime-overview-layout {
+    grid-template-columns: 1fr;
+    padding: 16px;
+  }
+
+  .service-detail-page .runtime-status-panel {
+    padding: 24px 18px;
+  }
+
+  .service-detail-page .runtime-info-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .service-detail-page .runtime-info-column {
+    grid-column: 1;
+  }
+
+  .service-detail-page .runtime-overview-head,
+  .service-detail-page .runtime-hero,
+  .service-detail-page .runtime-detail-grid {
+    padding-right: 16px;
+    padding-left: 16px;
+  }
+
+  .service-detail-page .runtime-overview-title {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .service-detail-page .runtime-overview-title h3 {
+    font-size: 20px;
+  }
+
+  .service-detail-page .runtime-hero-icon {
+    width: 86px;
+    height: 86px;
+  }
+
+  .service-detail-page .runtime-container-line {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .service-detail-page .runtime-container-line strong {
+    width: 100%;
+    font-size: 22px;
+  }
+
+  .service-detail-page .runtime-detail-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .service-detail-page .runtime-detail-item {
+    min-height: 96px;
+    padding: 16px;
+  }
+
+  .service-detail-page .runtime-resource-strip {
+    align-items: stretch;
+    flex-direction: column;
+    padding: 14px 16px;
+  }
+
+  .service-detail-page .runtime-resource-group {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .service-detail-page .runtime-resource-separator {
+    width: 100%;
+    height: 1px;
+  }
+
+  .service-detail-page .runtime-resource-meter {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .service-detail-page .runtime-resource-meter.is-cpu {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .service-detail-page .runtime-resource-meter .runtime-mini-bar {
+    grid-column: 1 / -1;
   }
 
   .service-detail-page .history-header {

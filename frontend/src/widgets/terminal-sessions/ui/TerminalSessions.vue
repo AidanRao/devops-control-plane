@@ -278,7 +278,7 @@ watch(
   background: transparent;
   color: rgba(203, 213, 225, 0.92);
   cursor: pointer;
-  font-family: 'JetBrains Mono Variable', 'SFMono-Regular', Menlo, Consolas, monospace;
+  font-family: var(--app-font-mono);
   font-size: 12px;
   white-space: nowrap;
   overflow: hidden;

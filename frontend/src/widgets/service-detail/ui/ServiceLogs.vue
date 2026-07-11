@@ -231,7 +231,7 @@ watch(() => props.logs, () => {
   overflow: auto;
   padding: 12px;
   background: #111827;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--app-font-mono);
   font-size: 12px;
   line-height: 1.6;
 }

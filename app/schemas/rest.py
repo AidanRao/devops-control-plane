@@ -233,6 +233,8 @@ class ImageNamespacePayload(BaseModel):
     name: str = Field(..., max_length=300)
     username: str = Field(default="", max_length=300)
     password: str = Field(default="", max_length=1000)
+    api_client_id: str = Field(default="", max_length=300)
+    api_client_secret: str = Field(default="", max_length=1000)
 
 
 class ImageNamespaceView(BaseModel):
@@ -241,6 +243,8 @@ class ImageNamespaceView(BaseModel):
     name: str
     username: str = ""
     has_password: bool = False
+    api_client_id: str = ""
+    has_api_client_secret: bool = False
     is_healthy: bool
     health_status: str = "unknown"
     last_checked_at: datetime
@@ -457,6 +461,12 @@ class ContainerResourceHistoryView(BaseModel):
     items: List[ContainerResourceHistoryPointView] = Field(default_factory=list)
 
 
+class ContainerImageBuildMetadataView(BaseModel):
+    git_branch: str = ""
+    commit_sha: str = ""
+    commit_info: str = ""
+
+
 class ContainerStatusView(BaseModel):
     agent_id: str
     container_name: str
@@ -464,12 +474,14 @@ class ContainerStatusView(BaseModel):
     running: bool
     status: str
     image: str = ""
+    command: str = ""
     started_at: str = ""
     finished_at: str = ""
     restart_count: int = 0
     env: dict[str, str] = Field(default_factory=dict)
     ports: List[ContainerPortView] = Field(default_factory=list)
     resources: Optional[ContainerResourceUsageView] = None
+    image_build: Optional[ContainerImageBuildMetadataView] = None
 
 
 class ContainerLogsView(BaseModel):

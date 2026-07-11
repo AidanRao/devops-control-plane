@@ -480,7 +480,9 @@ class ServiceService:
             image_repository_id=str(values.get("image_repository_id") or "").strip(),
             build_enabled=bool(values.get("build_enabled") or False),
             build_agent_id=str(values.get("build_agent_id") or "").strip(),
-            git_repository=str(values.get("git_repository") or "").strip(),
+            github_installation_id=int(values.get("github_installation_id") or 0),
+            github_repository_id=int(values.get("github_repository_id") or 0),
+            github_repository_full_name=str(values.get("github_repository_full_name") or "").strip(),
             default_git_branch=str(values.get("default_git_branch") or "main").strip() or "main",
             dockerfile_path=str(values.get("dockerfile_path") or "Dockerfile").strip() or "Dockerfile",
             build_context_dir=str(values.get("build_context_dir") or ".").strip() or ".",
@@ -489,8 +491,6 @@ class ServiceService:
             ),
             build_platforms=list(values.get("build_platforms") or []),
             build_timeout_minutes=int(values.get("build_timeout_minutes") or 10),
-            github_webhook_enabled=bool(values.get("github_webhook_enabled") or False),
-            github_webhook_secret=str(values.get("github_webhook_secret") or "").strip(),
             ports=list(values.get("ports") or []),
             env=dict(values.get("env") or {}),
             volumes=list(values.get("volumes") or []),
@@ -569,15 +569,15 @@ class ServiceService:
         service.image_repository_id = service.image_repository_id.strip()
         service.build_enabled = bool(service.build_enabled)
         service.build_agent_id = service.build_agent_id.strip()
-        service.git_repository = service.git_repository.strip()
+        service.github_installation_id = int(service.github_installation_id or 0)
+        service.github_repository_id = int(service.github_repository_id or 0)
+        service.github_repository_full_name = service.github_repository_full_name.strip().strip("/")
         service.default_git_branch = service.default_git_branch.strip() or "main"
         service.dockerfile_path = service.dockerfile_path.strip() or "Dockerfile"
         service.build_context_dir = service.build_context_dir.strip() or "."
         service.multi_platform_build_enabled = bool(service.multi_platform_build_enabled)
         service.build_platforms = list(dict.fromkeys(service.build_platforms or []))
         service.build_timeout_minutes = int(service.build_timeout_minutes or 10)
-        service.github_webhook_enabled = bool(service.github_webhook_enabled)
-        service.github_webhook_secret = service.github_webhook_secret.strip()
         if not service.multi_platform_build_enabled:
             service.build_platforms = []
         service.network_ids = [str(item).strip() for item in list(service.network_ids or [])]
@@ -792,8 +792,10 @@ class ServiceService:
                 raise ValueError("build agent is required")
             if not self.agent_exists(service.build_agent_id):
                 raise ValueError("unknown build agent")
-            if not service.git_repository:
-                raise ValueError("git repository is required")
+            if service.github_installation_id <= 0:
+                raise ValueError("GitHub App installation is required")
+            if service.github_repository_id <= 0 or "/" not in service.github_repository_full_name:
+                raise ValueError("GitHub repository binding is required")
             if not service.default_git_branch:
                 raise ValueError("default git branch is required")
             if not service.dockerfile_path:
@@ -961,8 +963,17 @@ class DeploymentService:
             deployment.updated_at = deployment.finished_at
             self.repository.save_deployment(deployment)
             return deployment
+        registry_auth = self.image_registry_service.resolve_repository_runtime_auth(
+            service.image_repository_id
+        )
         try:
-            await self.runner.run(deployment, service, service_environment, self.repository.save_deployment)
+            await self.runner.run(
+                deployment,
+                service,
+                service_environment,
+                registry_auth,
+                self.repository.save_deployment,
+            )
         except Exception:
             deployment.status = "Failed"
             raise
@@ -982,6 +993,7 @@ class ImageBuildService:
         runner,
         agent_online: Callable[[str], bool],
         image_registry_service: ImageRegistryService,
+        github_credentials=None,
         build_number_store=None,
     ) -> None:
         from .redis_store import InMemoryBuildNumberStore
@@ -992,6 +1004,7 @@ class ImageBuildService:
         self.runner = runner
         self.agent_online = agent_online
         self.image_registry_service = image_registry_service
+        self.github_credentials = github_credentials
         self.build_number_store = build_number_store or InMemoryBuildNumberStore()
 
     def list_builds(
@@ -1023,9 +1036,9 @@ class ImageBuildService:
         service = self._require_buildable_service(project_id, service_id)
         if not self.agent_online(service.build_agent_id):
             raise ValueError("agent is offline")
+        credential = self._issue_github_credential(service)
         return await self.runner.list_remote_branches(
-            service.build_agent_id,
-            service.git_repository,
+            service.build_agent_id, credential.clone_url, credential.token
         )
 
     def start_build(
@@ -1073,7 +1086,7 @@ class ImageBuildService:
             project_id=project_id,
             service_id=service_id,
             agent_id=service.build_agent_id,
-            git_repository=service.git_repository,
+            git_repository=self._github_clone_url(service),
             git_branch=clean_branch,
             build_context_dir=service.build_context_dir,
             image_tag=clean_tag,
@@ -1121,7 +1134,7 @@ class ImageBuildService:
             project_id=project_id,
             service_id=service_id,
             agent_id=service.build_agent_id,
-            git_repository=service.git_repository,
+            git_repository=self._github_clone_url(service),
             git_branch=service.default_git_branch,
             build_context_dir=service.build_context_dir,
             image_tag=image_tag,
@@ -1154,8 +1167,18 @@ class ImageBuildService:
             build.updated_at = build.finished_at
             self.repository.save_build(build)
             return build
+        registry_auth = self.image_registry_service.resolve_repository_runtime_auth(
+            service.image_repository_id
+        )
+        credential = self._issue_github_credential(service)
         try:
-            await self.runner.run(build, service, self.repository.save_build)
+            await self.runner.run(
+                build,
+                service,
+                credential.token,
+                registry_auth,
+                self.repository.save_build,
+            )
         except Exception:
             build.status = "Failed"
             raise
@@ -1175,8 +1198,22 @@ class ImageBuildService:
             raise ValueError("image build is not enabled")
         if not service.build_agent_id:
             raise ValueError("build agent is required")
-        if not service.git_repository:
-            raise ValueError("git repository is required")
+        if not service.github_installation_id:
+            raise ValueError("GitHub App installation is required")
+        if not service.github_repository_id or not service.github_repository_full_name:
+            raise ValueError("GitHub repository binding is required")
         if not service.build_context_dir:
             raise ValueError("build context directory is required")
         return service
+
+    def _issue_github_credential(self, service: DockerService):
+        if self.github_credentials is None:
+            raise RuntimeError("GitHub App credential provider is not configured")
+        return self.github_credentials.issue_repository_credential(
+            service.github_installation_id,
+            service.github_repository_id,
+            service.github_repository_full_name,
+        )
+
+    def _github_clone_url(self, service: DockerService) -> str:
+        return f"https://github.com/{service.github_repository_full_name}.git"

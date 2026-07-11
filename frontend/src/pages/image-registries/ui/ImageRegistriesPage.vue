@@ -69,6 +69,8 @@ const namespaceForm = reactive({
   name: '',
   username: '',
   password: '',
+  api_client_id: '',
+  api_client_secret: '',
 })
 const repositoryForm = reactive({
   namespace_id: '',
@@ -163,6 +165,8 @@ function openNamespaceDialog(namespace?: ImageNamespace) {
     name: namespace?.name ?? '',
     username: namespace?.username ?? '',
     password: '',
+    api_client_id: namespace?.api_client_id ?? '',
+    api_client_secret: '',
   })
   namespaceDialogVisible.value = true
 }
@@ -614,6 +618,24 @@ onMounted(() => loadCatalog())
         <el-form-item label="命名空间">
           <el-input v-model="namespaceForm.name" />
         </el-form-item>
+        <template v-if="selectedRegistryType === 'tencent_tcr_personal'">
+          <div class="credential-group-title">腾讯云 API</div>
+          <el-form-item :label="credentialLabels.apiClientId">
+            <el-input v-model="namespaceForm.api_client_id" />
+          </el-form-item>
+          <el-form-item
+            :label="editingNamespaceId
+              ? credentialLabels.apiClientSecretEditing
+              : credentialLabels.apiClientSecret"
+          >
+            <el-input
+              v-model="namespaceForm.api_client_secret"
+              type="password"
+              show-password
+            />
+          </el-form-item>
+          <div class="credential-group-title">Docker Registry</div>
+        </template>
         <el-form-item :label="credentialLabels.username">
           <el-input v-model="namespaceForm.username" />
         </el-form-item>
@@ -819,7 +841,7 @@ h1 {
   overflow: hidden;
   margin-top: 4px;
   color: #64748b;
-  font-family: "JetBrains Mono Variable", monospace;
+  font-family: var(--app-font-mono);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -919,7 +941,7 @@ h1 {
 
 .repository-address {
   color: #536174;
-  font-family: "JetBrains Mono Variable", monospace;
+  font-family: var(--app-font-mono);
   font-size: 12px;
 }
 
@@ -963,6 +985,13 @@ h1 {
 .disabled-menu-label {
   display: block;
   width: 100%;
+}
+
+.credential-group-title {
+  margin: 12px 0 8px;
+  color: #536174;
+  font-size: 13px;
+  font-weight: 650;
 }
 
 .danger-copy {

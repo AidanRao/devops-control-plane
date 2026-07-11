@@ -238,7 +238,7 @@
 
 .compose-repository-dialog strong {
   color: #0f172a;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-family: var(--app-font-mono);
 }
 
 .compose-repository-options {
@@ -284,7 +284,7 @@
 .compose-repository-option__path {
   min-width: 0;
   color: #172033;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-family: var(--app-font-mono);
   font-size: 14px;
   font-weight: 700;
   line-height: 1.65;
@@ -753,7 +753,7 @@
   border-radius: 8px;
   background: #0f172a;
   color: #dbeafe;
-  font: 11px/1.65 'JetBrains Mono Variable', monospace;
+  font: 11px/1.65 var(--app-font-mono);
 }
 
 .service-preview-compose > small {

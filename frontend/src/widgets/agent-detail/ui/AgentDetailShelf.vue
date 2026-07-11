@@ -218,7 +218,7 @@ function openCreatePreset() {
 }
 
 .trigger-meta {
-  font-family: 'JetBrains Mono Variable', monospace;
+  font-family: var(--app-font-mono);
   font-size: 11px;
   color: #64748b;
 }

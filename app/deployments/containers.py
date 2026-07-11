@@ -38,6 +38,13 @@ class ContainerResourceUsage:
     network_tx_bytes: Optional[int] = None
 
 
+@dataclass
+class ContainerImageBuildMetadata:
+    git_branch: str = ""
+    commit_sha: str = ""
+    commit_info: str = ""
+
+
 @dataclass(frozen=True)
 class ContainerResourceHistorySample:
     sampled_at: datetime
@@ -66,12 +73,14 @@ class ContainerRuntimeStatus:
     running: bool
     status: str
     image: str = ""
+    command: str = ""
     started_at: str = ""
     finished_at: str = ""
     restart_count: int = 0
     env: Dict[str, str] = field(default_factory=dict)
     ports: List[ContainerPortMapping] = field(default_factory=list)
     resources: Optional[ContainerResourceUsage] = None
+    image_build: Optional[ContainerImageBuildMetadata] = None
 
 
 @dataclass
@@ -246,12 +255,14 @@ class ContainerRuntimeService:
             running=running,
             status=str(state.get("Status") or ("running" if running else "unknown")),
             image=str((payload.get("Config") or {}).get("Image") or ""),
+            command=self._parse_command(payload.get("Config") or {}),
             started_at=str(state.get("StartedAt") or ""),
             finished_at=str(state.get("FinishedAt") or ""),
             restart_count=int(state.get("RestartCount") or 0),
             env=self._parse_env((payload.get("Config") or {}).get("Env") or []),
             ports=self._parse_ports((payload.get("NetworkSettings") or {}).get("Ports") or {}),
             resources=resources,
+            image_build=self._parse_image_build((payload.get("Config") or {}).get("Labels") or {}),
         )
 
     async def get_logs(
@@ -530,6 +541,34 @@ class ContainerRuntimeService:
                     )
                 )
         return ports
+
+    def _parse_command(self, config: dict) -> str:
+        parts = self._shell_parts(config.get("Entrypoint")) + self._shell_parts(config.get("Cmd"))
+        return shlex.join(parts) if parts else ""
+
+    def _shell_parts(self, value: object) -> List[str]:
+        if value is None:
+            return []
+        if isinstance(value, list):
+            return [str(item) for item in value if str(item)]
+        text = str(value).strip()
+        return [text] if text else []
+
+    def _parse_image_build(self, labels: dict) -> Optional[ContainerImageBuildMetadata]:
+        git_branch = str(labels.get("devops-control-plane.git.branch") or "")
+        commit_sha = str(
+            labels.get("devops-control-plane.git.commit")
+            or labels.get("org.opencontainers.image.revision")
+            or ""
+        )
+        commit_info = str(labels.get("devops-control-plane.git.commit_info") or "")
+        if not any([git_branch, commit_sha, commit_info]):
+            return None
+        return ContainerImageBuildMetadata(
+            git_branch=git_branch,
+            commit_sha=commit_sha,
+            commit_info=commit_info,
+        )
 
     def _parse_percent(self, value: object) -> Optional[float]:
         if value is None:

@@ -158,7 +158,7 @@ watch(() => props.repositoryId, loadPage)
 .back-link:hover { color: #2563eb; }
 .breadcrumb { margin-bottom: 5px; color: #8a97aa; font-size: 12px; }
 h1 { margin: 0 0 8px; font-size: 28px; letter-spacing: -.02em; }
-code { color: #475569; font-family: "JetBrains Mono Variable", monospace; font-size: 13px; }
+code { color: #475569; font-family: var(--app-font-mono); font-size: 13px; }
 .detail-grid { display: grid; grid-template-columns: minmax(260px, 30%) minmax(0, 1fr); gap: 18px; align-items: start; }
 .panel { overflow: hidden; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; box-shadow: 0 10px 28px rgba(15, 23, 42, .04); }
 .panel-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px; border-bottom: 1px solid #edf1f6; }
@@ -175,7 +175,7 @@ h2 { margin: 0; font-size: 16px; }
 .service-item small { color: #8491a5; font-size: 12px; }
 .service-arrow { color: #94a3b8; }
 .tag-table { border: 0; }
-:deep(.tag-table .tag-cell) { font-family: "JetBrains Mono Variable", monospace; font-weight: 650; }
+:deep(.tag-table .tag-cell) { font-family: var(--app-font-mono); font-weight: 650; }
 @media (max-width: 900px) { .detail-grid { grid-template-columns: 1fr; } }
 @media (max-width: 640px) {
   .detail-page { padding: 18px 12px; }

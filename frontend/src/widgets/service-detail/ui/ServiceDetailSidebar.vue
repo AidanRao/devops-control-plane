@@ -259,7 +259,7 @@ function hasHealthCheck() {
 }
 
 .mono {
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--app-font-mono);
   font-size: 12px;
 }
 

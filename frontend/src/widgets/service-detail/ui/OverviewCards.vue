@@ -182,7 +182,7 @@ function formatRepo(repo: string): string {
 }
 
 .mono {
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--app-font-mono);
 }
 
 .truncate {

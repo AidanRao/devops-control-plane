@@ -78,15 +78,15 @@ class DockerService:
     image_repository: str = ""
     build_enabled: bool = False
     build_agent_id: str = ""
-    git_repository: str = ""
+    github_installation_id: int = 0
+    github_repository_id: int = 0
+    github_repository_full_name: str = ""
     default_git_branch: str = "main"
     dockerfile_path: str = "Dockerfile"
     build_context_dir: str = "."
     multi_platform_build_enabled: bool = False
     build_platforms: List[str] = field(default_factory=list)
     build_timeout_minutes: int = 10
-    github_webhook_enabled: bool = False
-    github_webhook_secret: str = ""
     ports: List[str] = field(default_factory=list)
     env: Dict[str, str] = field(default_factory=dict)
     volumes: List[str] = field(default_factory=list)

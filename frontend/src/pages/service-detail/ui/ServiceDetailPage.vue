@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { ElButton, ElDialog, ElInput, ElMessage, ElOption, ElSelect, ElTabPane, ElTabs } from 'element-plus'
+import { ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTabs } from 'element-plus'
 import {
   fetchContainerLogs,
-  fetchContainerResourceHistory,
   fetchContainerStatus,
   fetchService,
   deleteServiceEnvironment,
@@ -14,7 +13,6 @@ import {
   updateService,
   updateServiceEnvironment,
   type ContainerLogs,
-  type ContainerResourceHistory,
   type ContainerStatus,
   type DockerService,
   type ServiceEnvironment,
@@ -84,13 +82,10 @@ const branchesLoading = ref(false)
 const savingService = ref(false)
 const containerStatus = ref<ContainerStatus | null>(null)
 const environmentStatuses = ref<Record<string, ContainerStatus | null>>({})
-const containerResourceHistory = ref<ContainerResourceHistory | null>(null)
 const containerLogs = ref<ContainerLogs | null>(null)
 const containerLoading = ref(false)
-const resourceHistoryLoading = ref(false)
 const logsLoading = ref(false)
 const containerError = ref('')
-const resourceHistoryError = ref('')
 const logsError = ref('')
 const stopping = ref(false)
 const restarting = ref(false)
@@ -330,25 +325,6 @@ async function refreshContainerStatus(showMessage = true) {
   }
 }
 
-async function refreshContainerResourceHistory(showMessage = true) {
-  resourceHistoryLoading.value = true
-  try {
-    containerResourceHistory.value = await fetchContainerResourceHistory(
-      props.projectId,
-      props.serviceId,
-      selectedEnvironmentName.value,
-    )
-    resourceHistoryError.value = ''
-    if (showMessage) ElMessage.success('资源历史已刷新')
-  } catch (e: any) {
-    containerResourceHistory.value = null
-    resourceHistoryError.value = e?.response?.data?.detail || '读取资源历史失败'
-    if (showMessage) ElMessage.error(resourceHistoryError.value)
-  } finally {
-    resourceHistoryLoading.value = false
-  }
-}
-
 async function refreshContainerLogs(showMessage = true) {
   logsLoading.value = true
   try {
@@ -367,10 +343,9 @@ async function refreshContainerLogs(showMessage = true) {
 async function refreshRuntime(showMessage = true) {
   await Promise.all([
     refreshContainerStatus(false),
-    refreshContainerResourceHistory(false),
     refreshContainerLogs(false),
   ])
-  if (showMessage && !containerError.value && !resourceHistoryError.value && !logsError.value) {
+  if (showMessage && !containerError.value && !logsError.value) {
     ElMessage.success('容器运行信息已刷新')
   }
 }
@@ -660,13 +635,12 @@ watch(() => route.query.env, () => {
           </ElTabPane>
           <ElTabPane label="运行情况" name="runtime" class="service-detail-logs-pane">
             <RuntimeTab
+              :project-id="projectId"
+              :service-id="serviceId"
               :environments="enabledServiceEnvironments"
               v-model:environment-name="selectedEnvironmentName"
               :container-status="containerStatus"
               :container-error="containerError"
-              :resource-history="containerResourceHistory"
-              :history-loading="resourceHistoryLoading"
-              :history-error="resourceHistoryError"
               :container-logs="containerLogs"
               :logs-loading="logsLoading"
               :stopping="stopping"
@@ -674,28 +648,17 @@ watch(() => route.query.env, () => {
               :can-stop="canStop"
               :can-restart="canRestart"
               @refresh-runtime="refreshRuntime"
-              @refresh-history="refreshContainerResourceHistory"
               @refresh-logs="refreshContainerLogs"
               @stop="stopContainer"
               @restart="restartContainer"
             />
           </ElTabPane>
           <ElTabPane label="配置" name="config">
-            <div v-if="service" class="environment-toolbar">
-              <span>配置环境</span>
-              <ElSelect v-model="selectedEnvironmentName" size="small" style="width: 140px">
-                <ElOption
-                  v-for="environment in enabledServiceEnvironments"
-                  :key="environment.environment_name"
-                  :label="environment.environment_name"
-                  :value="environment.environment_name"
-                />
-              </ElSelect>
-            </div>
             <ConfigTab
               :service="service"
               :environment-service="runtimeServiceView"
               :environment-name="selectedEnvironmentName"
+              :enabled-environments="enabledServiceEnvironments"
               :project-environments="projectEnvironments"
               :agents="agents"
               :networks="environmentNetworks"
@@ -714,6 +677,7 @@ watch(() => route.query.env, () => {
               @enable-environment="enableEnvironment"
               @create-environment="createEnvironment"
               @delete-environment="deleteEnvironment"
+              @select-environment="(name) => { selectedEnvironmentName = name }"
             />
           </ElTabPane>
         </ElTabs>

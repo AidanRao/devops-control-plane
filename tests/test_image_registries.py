@@ -89,7 +89,8 @@ class ImageRegistryApiTests(unittest.TestCase):
         self.assertTrue(
             catalog.items[0].namespaces[0].repositories[0].is_healthy
         )
-        self.assertNotIn("secret", str(catalog))
+        self.assertNotIn("password='secret'", str(catalog))
+        self.assertNotIn("password='secret'", str(detail))
         self.assertEqual(
             detail.repository.full_name,
             "api-test.registry.example.com/personal_demos/api",
@@ -176,8 +177,10 @@ class ImageRegistryApiTests(unittest.TestCase):
                     routes.ImageNamespacePayload(
                         registry_id=registry.id,
                         name="team",
-                        username="client-id",
-                        password="client-secret",
+                        username="docker-user",
+                        password="docker-password",
+                        api_client_id="client-id",
+                        api_client_secret="client-secret",
                     )
                 )
             )
@@ -191,6 +194,56 @@ class ImageRegistryApiTests(unittest.TestCase):
             )
 
         self.assertFalse(response.exists)
+
+    def test_tencent_namespace_response_hides_api_client_secret(self) -> None:
+        engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+        metadata.create_all(engine)
+        service = ImageRegistryService(
+            PostgresImageRegistryRepository(sessionmaker(bind=engine, future=True)),
+            client_factory=lambda registry: FakeRegistryClient([]),
+        )
+        with patch.object(routes, "image_registry_service", service):
+            registry = asyncio.run(
+                routes.create_image_registry_endpoint(
+                    routes.ImageRegistryPayload(
+                        name="Tencent",
+                        registry_type="tencent_tcr_personal",
+                        registry_url="ccr.ccs.tencentyun.com",
+                        auth_config={},
+                    )
+                )
+            )
+            namespace = asyncio.run(
+                routes.create_image_namespace_endpoint(
+                    routes.ImageNamespacePayload(
+                        registry_id=registry.id,
+                        name="team",
+                        username="docker-user",
+                        password="docker-password",
+                        api_client_id="client-id",
+                        api_client_secret="client-secret",
+                    )
+                )
+            )
+            repository = asyncio.run(
+                routes.create_image_repository_endpoint(
+                    routes.ImageRepositoryPayload(
+                        namespace_id=namespace.id,
+                        name="api",
+                    )
+                )
+            )
+            catalog = asyncio.run(routes.get_image_registry_catalog_endpoint())
+            detail = asyncio.run(routes.get_image_repository_endpoint(repository.id))
+
+        namespace_view = catalog.items[0].namespaces[0]
+        self.assertEqual(namespace_view.username, "docker-user")
+        self.assertEqual(namespace_view.api_client_id, "client-id")
+        self.assertTrue(namespace_view.has_api_client_secret)
+        self.assertEqual(detail.namespace.api_client_id, "client-id")
+        self.assertTrue(detail.namespace.has_api_client_secret)
+        self.assertNotIn("client-secret", str(catalog))
+        self.assertNotIn("client-secret", str(detail))
 
     def test_namespace_repository_sync_endpoint_imports_missing(self) -> None:
         engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
@@ -218,8 +271,10 @@ class ImageRegistryApiTests(unittest.TestCase):
                     routes.ImageNamespacePayload(
                         registry_id=registry.id,
                         name="team",
-                        username="client-id",
-                        password="client-secret",
+                        username="docker-user",
+                        password="docker-password",
+                        api_client_id="client-id",
+                        api_client_secret="client-secret",
                     )
                 )
             )
@@ -740,8 +795,10 @@ class TencentTcrPersonalRegistryClientTests(unittest.TestCase):
             id="namespace-tencent",
             registry_id=self.registry.id,
             name="team",
-            username="secret-id",
-            password="secret-key",
+            username="docker-user",
+            password="docker-password",
+            api_client_id="secret-id",
+            api_client_secret="secret-key",
         )
         self.repository = ImageRepository(
             id="repository-tencent",
@@ -777,7 +834,10 @@ class TencentTcrPersonalRegistryClientTests(unittest.TestCase):
         )
         self.assertEqual(requests[0].get_header("X-tc-region"), "ap-guangzhou")
         self.assertIn("TC3-HMAC-SHA256", requests[0].get_header("Authorization"))
+        self.assertIn("Credential=secret-id/", requests[0].get_header("Authorization"))
         self.assertNotIn("secret-key", requests[0].get_header("Authorization"))
+        self.assertNotIn("docker-user", requests[0].get_header("Authorization"))
+        self.assertNotIn("docker-password", requests[0].get_header("Authorization"))
 
     def test_check_namespace_includes_required_pagination_parameters(self) -> None:
         requests = []
@@ -1025,6 +1085,34 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
             image_repository.full_name,
             "crpi.example.com/personal_demos/api",
         )
+
+    def test_namespace_persists_api_credentials(self) -> None:
+        registry = self.repository.save_registry(
+            ImageRegistry(
+                id="registry-tencent",
+                name="Tencent",
+                registry_type="tencent_tcr_personal",
+                registry_url="ccr.ccs.tencentyun.com",
+            )
+        )
+        namespace = self.repository.save_namespace(
+            ImageNamespace(
+                id="namespace-tencent",
+                registry_id=registry.id,
+                name="team",
+                username="docker-user",
+                password="docker-password",
+                api_client_id="client-id",
+                api_client_secret="client-secret",
+            )
+        )
+
+        reloaded_namespace = self.repository.get_namespace(namespace.id)
+
+        self.assertEqual(reloaded_namespace.username, "docker-user")
+        self.assertEqual(reloaded_namespace.password, "docker-password")
+        self.assertEqual(reloaded_namespace.api_client_id, "client-id")
+        self.assertEqual(reloaded_namespace.api_client_secret, "client-secret")
 
     def test_updates_namespace_and_repository_health(self) -> None:
         registry = self.repository.save_registry(
@@ -1364,6 +1452,8 @@ class ImageRegistryServiceTests(unittest.TestCase):
             "billing",
             "user",
             "secret",
+            api_client_id="client-id",
+            api_client_secret="client-secret",
         )
 
         updated = self.service.update_namespace(
@@ -1372,10 +1462,14 @@ class ImageRegistryServiceTests(unittest.TestCase):
             "billing-renamed",
             "new-user",
             "",
+            api_client_id="new-client-id",
+            api_client_secret="",
         )
 
         self.assertEqual(updated.username, "new-user")
         self.assertEqual(updated.password, "secret")
+        self.assertEqual(updated.api_client_id, "new-client-id")
+        self.assertEqual(updated.api_client_secret, "client-secret")
 
     def test_remote_repository_check_returns_boolean(self) -> None:
         holder = {}

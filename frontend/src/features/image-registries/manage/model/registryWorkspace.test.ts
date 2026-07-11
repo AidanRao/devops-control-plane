@@ -29,6 +29,8 @@ function registry(
       name: `namespace-${namespaceIndex}`,
       username: 'user',
       has_password: true,
+      api_client_id: '',
+      has_api_client_secret: false,
       is_healthy: true,
       health_status: 'ok',
       last_checked_at: '2026-06-25T00:00:00Z',
@@ -104,9 +106,12 @@ it('combines case-insensitive repository-name and namespace filters', () => {
 it('labels Tencent registry type and credentials', () => {
   expect(registryTypeLabel('tencent_tcr_personal')).toBe('腾讯云 TCR 个人版')
   expect(namespaceCredentialLabels('tencent_tcr_personal')).toEqual({
-    username: 'Client ID',
-    password: 'Client Secret',
-    passwordEditing: 'Client Secret（留空则不修改）',
+    username: '用户名',
+    password: '密码',
+    passwordEditing: '密码（留空则不修改）',
+    apiClientId: 'Client ID',
+    apiClientSecret: 'Client Secret',
+    apiClientSecretEditing: 'Client Secret（留空则不修改）',
   })
 })
 

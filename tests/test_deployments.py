@@ -473,6 +473,9 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             volumes=["/data/billing:/app/data"],
             network="backend",
             restart_policy="always",
+            environment_configs=[
+                {"environment_name": "dev", "enabled": True, "agent_id": "agent-1"},
+            ],
         )
         return project, service
 
@@ -488,6 +491,9 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             ports=["8080:8088"],
             network_ids=[network.id],
             restart_policy="always",
+            environment_configs=[
+                {"environment_name": "dev", "enabled": True, "agent_id": "agent-1"},
+            ],
         )
         return project, service
 
@@ -505,6 +511,9 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             default_git_branch="release/2026.06",
             dockerfile_path="docker/api.Dockerfile",
             build_context_dir="services/api",
+            environment_configs=[
+                {"environment_name": "dev", "enabled": True, "agent_id": "agent-1"},
+            ],
         )
         return project, service
 
@@ -1009,11 +1018,21 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_successful_image_build_records_git_docker_and_push_steps(self) -> None:
         project, service = self.create_buildable_service()
+        self.image_registry_service.update_namespace(
+            self.image_namespace.id,
+            self.image_registry.id,
+            "billing",
+            username="robot$user",
+            password="top-secret",
+            api_client_id="client-id",
+            api_client_secret="client-secret",
+        )
         self.executor.results = [
             FakeCommandResult(0, "", ""),
             FakeCommandResult(0, "", ""),
             FakeCommandResult(0, "", ""),
             FakeCommandResult(0, "", ""),
+            FakeCommandResult(0, "login succeeded\n", ""),
             FakeCommandResult(0, "built\n", ""),
             FakeCommandResult(0, "pushed\n", ""),
         ]
@@ -1037,6 +1056,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 "Sync repository",
                 "Checkout branch",
                 "Pull branch",
+                "Docker login",
                 "Build image",
                 "Push image",
             ],
@@ -1044,14 +1064,28 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(build.resolved_image, "registry.example.com/billing/api:20260621")
         self.assertIn("git clone", self.executor.commands[1])
         self.assertIn("release/2026.06", self.executor.commands[2])
-        self.assertEqual(
-            self.executor.commands[4],
-            "cd $HOME/.devops-control-plane/builds/"
-            f"{service.id}/repo && docker build -f docker/api.Dockerfile -t "
-            "registry.example.com/billing/api:20260621 services/api",
-        )
+        self.assertIn("docker login registry.example.com", self.executor.commands[4])
+        self.assertIn("--password-stdin", self.executor.commands[4])
+        self.assertIn("top-secret", self.executor.commands[4])
+        self.assertNotIn("client-id", self.executor.commands[4])
+        self.assertNotIn("client-secret", self.executor.commands[4])
+        self.assertEqual(build.steps[4].command, "docker login registry.example.com --username robot$user --password-stdin")
+        self.assertNotIn("top-secret", build.steps[4].command)
+        self.assertNotIn("client-id", build.steps[4].command)
+        self.assertNotIn("client-secret", build.steps[4].command)
         self.assertEqual(
             self.executor.commands[5],
+            "cd $HOME/.devops-control-plane/builds/"
+            f"{service.id}/repo && docker build -f docker/api.Dockerfile -t "
+            "registry.example.com/billing/api:20260621 "
+            "--label devops-control-plane.git.branch=release/2026.06 "
+            '--label devops-control-plane.git.commit="$(git rev-parse HEAD)" '
+            '--label devops-control-plane.git.commit_info="$(git log -1 --pretty=%s)" '
+            "--label org.opencontainers.image.revision=\"$(git rev-parse HEAD)\" "
+            "services/api",
+        )
+        self.assertEqual(
+            self.executor.commands[6],
             "docker push registry.example.com/billing/api:20260621",
         )
 
@@ -1076,11 +1110,20 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_multi_platform_build_uses_buildx_push_and_timeout(self) -> None:
         project, service = self.create_buildable_service()
+        self.image_registry_service.update_namespace(
+            self.image_namespace.id,
+            self.image_registry.id,
+            "billing",
+            username="robot$user",
+            password="top-secret",
+            api_client_id="client-id",
+            api_client_secret="client-secret",
+        )
         service.multi_platform_build_enabled = True
         service.build_platforms = ["linux/amd64", "linux/arm64"]
         service.build_timeout_minutes = 12
         self.service_repo.save_service(service)
-        self.executor.results = [FakeCommandResult(0, "", "")] * 5
+        self.executor.results = [FakeCommandResult(0, "", "")] * 6
 
         build = self.image_build_service.start_build(
             project.id, service.id, "main", "multi"
@@ -1094,12 +1137,18 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(build.status, "Succeeded")
         self.assertIn(
             "docker buildx build --platform linux/amd64,linux/arm64",
-            self.executor.commands[4],
+            self.executor.commands[5],
         )
-        self.assertIn("--push", self.executor.commands[4])
+        self.assertIn("docker login registry.example.com", self.executor.commands[4])
+        self.assertIn("top-secret", self.executor.commands[4])
+        self.assertEqual(build.steps[4].command, "docker login registry.example.com --username robot$user --password-stdin")
+        self.assertNotIn("top-secret", build.steps[4].command)
+        self.assertIn("--label devops-control-plane.git.branch=main", self.executor.commands[5])
+        self.assertIn('--label devops-control-plane.git.commit="$(git rev-parse HEAD)"', self.executor.commands[5])
+        self.assertIn("--push", self.executor.commands[5])
         self.assertEqual(build.steps[-1].name, "Push image")
         self.assertEqual(build.steps[-1].status, "Skipped")
-        self.assertEqual(self.executor.timeouts[4], 12 * 60)
+        self.assertEqual(self.executor.timeouts[5], 12 * 60)
 
     async def test_single_platform_build_uses_configured_timeout(self) -> None:
         project, service = self.create_buildable_service()
@@ -1333,6 +1382,15 @@ services:
 
     async def test_successful_deployment_records_docker_steps_and_skips_empty_health_check(self):
         project, service = self.create_service()
+        self.image_registry_service.update_namespace(
+            self.image_namespace.id,
+            self.image_registry.id,
+            "billing",
+            username="robot$user",
+            password="top-secret",
+            api_client_id="client-id",
+            api_client_secret="client-secret",
+        )
         self.runtime_executor.results = [
             runtime_result(details={"imageId": "sha256:pull"}),
             runtime_result(details={"exists": False}),
@@ -1377,6 +1435,30 @@ services:
         self.assertEqual(len(self.runtime_executor.acks), len(self.runtime_executor.operations))
         self.assertEqual(deployment.steps[0].operation_type, "image.pull")
         self.assertEqual(deployment.steps[0].result_code, "OK")
+        self.assertEqual(
+            self.runtime_executor.operations[0]["spec"]["registryAuth"],
+            {
+                "registryUrl": "registry.example.com",
+                "username": "robot$user",
+                "password": "top-secret",
+            },
+        )
+        self.assertNotIn(
+            "client-id",
+            str(self.runtime_executor.operations[0]["spec"]["registryAuth"]),
+        )
+        self.assertNotIn(
+            "client-secret",
+            str(self.runtime_executor.operations[0]["spec"]["registryAuth"]),
+        )
+        self.assertEqual(
+            deployment.steps[0].operation_spec["registryAuth"],
+            {
+                "registryUrl": "registry.example.com",
+                "username": "robot$user",
+                "password": "***",
+            },
+        )
         self.assertEqual(deployment.steps[5].operation_type, "container.run")
         self.assertEqual(
             self.runtime_executor.operations[2]["spec"]["image"],
@@ -1642,7 +1724,11 @@ services:
                 '{"State":{"Status":"running","Running":true,"StartedAt":"2026-06-18T01:02:03Z",'
                 '"FinishedAt":"0001-01-01T00:00:00Z","RestartCount":2},'
                 '"Config":{"Image":"registry.example.com/billing/api:20260618",'
-                '"Env":["APP_ENV=prod","FEATURE_FLAG=true"]},'
+                '"Entrypoint":["./start.sh"],"Cmd":["--port","8080"],'
+                '"Env":["APP_ENV=prod","FEATURE_FLAG=true"],'
+                '"Labels":{"devops-control-plane.git.branch":"main",'
+                '"devops-control-plane.git.commit":"7e74ebc9a1",'
+                '"devops-control-plane.git.commit_info":"feat:添加项目列表的缩放和滑动动画效果"}},'
                 '"NetworkSettings":{"Ports":{"80/tcp":[{"HostIp":"0.0.0.0","HostPort":"8080"}],'
                 '"443/tcp":null}}}\n',
                 "",
@@ -1669,6 +1755,10 @@ services:
         self.assertTrue(status.running)
         self.assertEqual(status.status, "running")
         self.assertEqual(status.image, "registry.example.com/billing/api:20260618")
+        self.assertEqual(status.command, "./start.sh --port 8080")
+        self.assertEqual(status.image_build.git_branch, "main")
+        self.assertEqual(status.image_build.commit_sha, "7e74ebc9a1")
+        self.assertEqual(status.image_build.commit_info, "feat:添加项目列表的缩放和滑动动画效果")
         self.assertEqual(status.restart_count, 2)
         self.assertEqual(status.env["FEATURE_FLAG"], "true")
         self.assertEqual(status.ports[0].private_port, "80")

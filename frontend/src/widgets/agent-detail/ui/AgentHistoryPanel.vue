@@ -344,7 +344,7 @@ onUnmounted(() => {
   gap: 6px;
   min-width: 0;
   flex: 1;
-  font-family: 'JetBrains Mono Variable', monospace;
+  font-family: var(--app-font-mono);
   font-size: 12.5px;
 }
 
@@ -397,7 +397,7 @@ onUnmounted(() => {
 }
 
 .history-time {
-  font-family: 'JetBrains Mono Variable', monospace;
+  font-family: var(--app-font-mono);
   font-size: 11px;
   color: #94a3b8;
   white-space: nowrap;

@@ -84,12 +84,58 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(runtimeTabSource).toContain('运行环境')
     expect(runtimeTabSource).toContain('MonitorTab')
     expect(runtimeTabSource).toContain('LogsTab')
-    expect(configTabSource).toContain('通用配置')
-    expect(configTabSource).toContain('环境配置')
+    expect(configTabSource).toContain('config-module-sidebar')
+    expect(configTabSource).toContain('General')
+    expect(configTabSource).toContain('Environment')
+    expect(configTabSource).toContain('Build and Deployment')
     expect(configTabSource).toContain('项目已有环境')
     expect(configTabSource).toContain('添加新环境')
     expect(configTabSource).toContain('启用环境')
     expect(configTabSource).toContain('删除当前环境')
+  })
+
+  it('splits service settings into Vercel-like modules', () => {
+    const configTemplateSource = configTabSource.slice(
+      configTabSource.indexOf('<template>'),
+      configTabSource.lastIndexOf('</template>'),
+    )
+    const generalStart = configTemplateSource.indexOf('data-settings-module="general"')
+    const environmentStart = configTemplateSource.indexOf('data-settings-module="environment"')
+    const buildStart = configTemplateSource.indexOf('data-settings-module="build-and-deployment"')
+
+    expect(generalStart).toBeGreaterThan(-1)
+    expect(environmentStart).toBeGreaterThan(generalStart)
+    expect(buildStart).toBeGreaterThan(environmentStart)
+
+    const generalModule = configTemplateSource.slice(generalStart, environmentStart)
+    const environmentModule = configTemplateSource.slice(environmentStart, buildStart)
+    const buildModule = configTemplateSource.slice(buildStart)
+
+    expect(generalModule).toContain('BasicInfoSection')
+    expect(generalModule).toContain('HealthCheckSection')
+    expect(generalModule).not.toContain('BuildSection')
+    expect(generalModule).not.toContain('EnvironmentBasicSection')
+
+    expect(environmentModule).toContain('environment-management')
+    expect(environmentModule).toContain('EnvironmentBasicSection')
+    expect(environmentModule).toContain('NetworkSection')
+    expect(environmentModule).toContain('RuntimeSection')
+    expect(environmentModule).toContain('PortsSection')
+    expect(environmentModule).toContain('EnvSection')
+    expect(environmentModule).toContain('VolumesSection')
+
+    expect(buildModule).toContain('BuildSection')
+    expect(buildModule).not.toContain('environment-management')
+  })
+
+  it('keeps config-only styles inside the config tab component', () => {
+    expect(configTabSource).toContain('<style scoped>')
+    expect(configTabSource).toContain('settings-config-content')
+    expect(configTabSource).not.toContain('class="config-content"')
+    expect(overviewStylesSource).not.toContain('.config-module-sidebar')
+    expect(overviewStylesSource).not.toContain('.config-module-nav-item')
+    expect(overviewStylesSource).not.toContain('.config-module-panel')
+    expect(overviewStylesSource).not.toContain('.environment-management')
   })
 
   it('puts rollback on deployments instead of builds', () => {

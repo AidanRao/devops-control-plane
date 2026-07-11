@@ -160,6 +160,8 @@ class PostgresImageRegistryRepository:
                 "name": namespace.name,
                 "username": namespace.username,
                 "password": namespace.password,
+                "api_client_id": namespace.api_client_id,
+                "api_client_secret": namespace.api_client_secret,
                 "is_healthy": namespace.is_healthy,
                 "last_checked_at": namespace.last_checked_at,
                 "updated_at": namespace.updated_at,
@@ -448,6 +450,8 @@ class PostgresImageRegistryRepository:
             name=row["name"],
             username=row["username"] or "",
             password=row["password"] or "",
+            api_client_id=row["api_client_id"] or "",
+            api_client_secret=row["api_client_secret"] or "",
             is_healthy=bool(row["is_healthy"]),
             last_checked_at=PostgresImageRegistryRepository._aware_datetime(
                 row["last_checked_at"]

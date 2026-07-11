@@ -127,6 +127,24 @@ def ensure_build_columns(target_engine) -> None:
             if column not in existing
         )
 
+    if "image_namespaces" in table_names:
+        existing = {column["name"] for column in inspector.get_columns("image_namespaces")}
+        namespace_additions = {
+            "api_client_id": (
+                "ALTER TABLE image_namespaces ADD COLUMN "
+                "api_client_id VARCHAR(300) NOT NULL DEFAULT ''"
+            ),
+            "api_client_secret": (
+                "ALTER TABLE image_namespaces ADD COLUMN "
+                "api_client_secret VARCHAR(1000) NOT NULL DEFAULT ''"
+            ),
+        }
+        statements.extend(
+            statement
+            for column, statement in namespace_additions.items()
+            if column not in existing
+        )
+
     if "service_environments" in table_names:
         existing = {column["name"] for column in inspector.get_columns("service_environments")}
         service_environment_additions = {

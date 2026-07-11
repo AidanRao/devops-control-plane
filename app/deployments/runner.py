@@ -4,7 +4,7 @@ import asyncio
 import logging
 import shlex
 import uuid
-from typing import Callable, Protocol
+from typing import Callable, Mapping, Protocol
 
 from ..schemas.rest import CreateCommandRequest
 from ..schemas.ws import CommandPushPayload
@@ -61,13 +61,16 @@ class DockerDeploymentRunner:
         deployment: Deployment,
         service: DockerService,
         service_environment: ServiceEnvironment,
+        registry_auth: Mapping[str, str] | None = None,
         record_progress: Callable[[Deployment], None] | None = None,
     ) -> None:
+        image_pull_spec = self._image_pull_spec(deployment, registry_auth)
         result = await self._execute_operation(
             deployment,
             "Pull image",
             "image.pull",
-            self._image_pull_spec(deployment),
+            image_pull_spec,
+            stored_spec=self._redact_operation_spec(image_pull_spec),
             timeout_seconds=300,
             record_progress=record_progress,
         )
@@ -187,6 +190,7 @@ class DockerDeploymentRunner:
         name: str,
         operation_type: str,
         spec: dict,
+        stored_spec: dict | None = None,
         timeout_seconds: int = 30,
         record_progress: Callable[[Deployment], None] | None = None,
     ):
@@ -197,7 +201,7 @@ class DockerDeploymentRunner:
             status="Running",
             operation_id=str(uuid.uuid4()),
             operation_type=operation_type,
-            operation_spec=spec,
+            operation_spec=stored_spec if stored_spec is not None else spec,
             started_at=utcnow(),
         )
         deployment.steps.append(step)
@@ -265,8 +269,25 @@ class DockerDeploymentRunner:
                 getattr(result, "operationId", ""),
             )
 
-    def _image_pull_spec(self, deployment: Deployment) -> dict:
-        return {"image": deployment.resolved_image}
+    def _image_pull_spec(
+        self,
+        deployment: Deployment,
+        registry_auth: Mapping[str, str] | None = None,
+    ) -> dict:
+        spec = {"image": deployment.resolved_image}
+        if registry_auth:
+            spec["registryAuth"] = dict(registry_auth)
+        return spec
+
+    def _redact_operation_spec(self, spec: dict) -> dict:
+        redacted = dict(spec)
+        registry_auth = redacted.get("registryAuth")
+        if isinstance(registry_auth, Mapping):
+            redacted["registryAuth"] = {
+                **dict(registry_auth),
+                "password": "***",
+            }
+        return redacted
 
     def _network_ensure_spec(self, docker_name: str) -> dict:
         return {"name": docker_name, "driver": "bridge"}
@@ -345,10 +366,13 @@ class DockerImageBuildRunner:
     def __init__(self, executor: CommandExecutor) -> None:
         self.executor = executor
 
-    async def list_remote_branches(self, agent_id: str, git_repository: str) -> list[ImageBuildBranch]:
+    async def list_remote_branches(
+        self, agent_id: str, git_repository: str, git_token: str
+    ) -> list[ImageBuildBranch]:
+        auth = self._git_auth_prefix(git_token)
         result = await self.executor.execute(
             agent_id,
-            f"git ls-remote --heads {shlex.quote(git_repository)}",
+            f"{auth} ls-remote --heads {shlex.quote(git_repository)}",
             timeout_seconds=60,
         )
         if result.exit_code != 0:
@@ -360,40 +384,53 @@ class DockerImageBuildRunner:
         self,
         build: ImageBuild,
         service: DockerService,
+        git_token: str,
+        registry_auth: Mapping[str, str] | None = None,
         record_progress: Callable[[ImageBuild], None] | None = None,
     ) -> None:
         workspace = f"$HOME/.devops-control-plane/builds/{build.service_id}"
         repo_dir = f"{workspace}/repo"
+        label_args = (
+            "--label devops-control-plane.git.branch={branch} "
+            '--label devops-control-plane.git.commit="$(git rev-parse HEAD)" '
+            '--label devops-control-plane.git.commit_info="$(git log -1 --pretty=%s)" '
+            '--label org.opencontainers.image.revision="$(git rev-parse HEAD)"'
+        ).format(branch=shlex.quote(build.git_branch))
         if build.multi_platform_build_enabled:
             platforms = ",".join(build.build_platforms)
             build_command = (
                 "cd {repo} && docker buildx build --platform {platforms} "
-                "-f {dockerfile} -t {image} --push {context}"
+                "-f {dockerfile} -t {image} {labels} --push {context}"
             ).format(
                 repo=repo_dir,
                 platforms=shlex.quote(platforms),
                 dockerfile=shlex.quote(service.dockerfile_path),
                 image=shlex.quote(build.resolved_image),
+                labels=label_args,
                 context=shlex.quote(build.build_context_dir),
             )
         else:
             build_command = (
-                "cd {repo} && docker build -f {dockerfile} -t {image} {context}"
+                "cd {repo} && docker build -f {dockerfile} -t {image} {labels} {context}"
             ).format(
                 repo=repo_dir,
                 dockerfile=shlex.quote(service.dockerfile_path),
                 image=shlex.quote(build.resolved_image),
+                labels=label_args,
                 context=shlex.quote(build.build_context_dir),
             )
+        git_auth = self._git_auth_prefix(git_token)
         commands = [
             ("Prepare workspace", f"mkdir -p {workspace}"),
             (
                 "Sync repository",
-                "if [ -d {repo}/.git ]; then cd {repo} && git fetch --prune origin; "
-                "else git clone {git_repository} {repo}; fi".format(
+                "if [ -d {repo}/.git ]; then cd {repo} && {git_auth} fetch --prune origin; "
+                "else {git_auth} clone {git_repository} {repo}; fi".format(
                     repo=repo_dir,
+                    git_auth=git_auth,
                     git_repository=shlex.quote(build.git_repository),
                 ),
+                "sync GitHub App repository",
             ),
             (
                 "Checkout branch",
@@ -404,15 +441,27 @@ class DockerImageBuildRunner:
             ),
             (
                 "Pull branch",
-                "cd {repo} && git pull --ff-only origin {branch}".format(
+                "cd {repo} && {git_auth} pull --ff-only origin {branch}".format(
                     repo=repo_dir,
+                    git_auth=git_auth,
                     branch=shlex.quote(build.git_branch),
                 ),
+                "pull branch with GitHub App credential",
             ),
-            ("Build image", build_command),
         ]
+        if registry_auth:
+            commands.append(
+                (
+                    "Docker login",
+                    self._docker_login_command(registry_auth),
+                    self._docker_login_display_command(registry_auth),
+                )
+            )
+        commands.append(("Build image", build_command))
 
-        for name, command in commands:
+        for command_item in commands:
+            name, command = command_item[:2]
+            display_command = command_item[2] if len(command_item) > 2 else None
             timeout_seconds = (
                 build.build_timeout_minutes * 60
                 if name == "Build image"
@@ -422,6 +471,7 @@ class DockerImageBuildRunner:
                 build,
                 name,
                 command,
+                display_command=display_command,
                 timeout_seconds=timeout_seconds,
                 record_progress=record_progress,
             )
@@ -451,6 +501,12 @@ class DockerImageBuildRunner:
         if record_progress:
             record_progress(build)
 
+    def _git_auth_prefix(self, token: str) -> str:
+        if not token:
+            raise ValueError("GitHub App installation token is required")
+        header = shlex.quote(f"Authorization: Bearer {token}")
+        return f"git -c http.extraHeader={header}"
+
     def _parse_remote_branches(self, output: str) -> list[ImageBuildBranch]:
         branches: list[ImageBuildBranch] = []
         prefix = "refs/heads/"
@@ -475,6 +531,7 @@ class DockerImageBuildRunner:
         build: ImageBuild,
         name: str,
         command: str,
+        display_command: str | None = None,
         timeout_seconds: int = 900,
         record_progress: Callable[[ImageBuild], None] | None = None,
     ) -> CommandExecutionResult:
@@ -482,7 +539,7 @@ class DockerImageBuildRunner:
             id=str(uuid.uuid4()),
             build_id=build.id,
             name=name,
-            command=command,
+            command=display_command if display_command is not None else command,
             status="Running",
             started_at=utcnow(),
         )
@@ -498,6 +555,17 @@ class DockerImageBuildRunner:
         if record_progress:
             record_progress(build)
         return result
+
+    def _docker_login_command(self, registry_auth: Mapping[str, str]) -> str:
+        registry_url = shlex.quote(str(registry_auth.get("registryUrl") or ""))
+        username = shlex.quote(str(registry_auth.get("username") or ""))
+        password = shlex.quote(str(registry_auth.get("password") or ""))
+        return f"printf %s {password} | docker login {registry_url} --username {username} --password-stdin"
+
+    def _docker_login_display_command(self, registry_auth: Mapping[str, str]) -> str:
+        registry_url = str(registry_auth.get("registryUrl") or "")
+        username = str(registry_auth.get("username") or "")
+        return f"docker login {registry_url} --username {username} --password-stdin"
 
     def _add_skipped_step(self, build: ImageBuild, name: str) -> None:
         now = utcnow()

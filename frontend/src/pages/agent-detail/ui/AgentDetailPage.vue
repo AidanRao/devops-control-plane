@@ -263,7 +263,7 @@ watch(
 }
 .name-title {
   margin: 0;
-  font-family: 'IBM Plex Sans', sans-serif;
+  font-family: var(--app-font-sans);
   font-weight: 650;
   font-size: 24px;
   color: #0f172a;
@@ -286,14 +286,14 @@ watch(
   min-width: 0;
 }
 .id-label {
-  font-family: 'JetBrains Mono Variable', monospace;
+  font-family: var(--app-font-mono);
   font-size: 10px;
   letter-spacing: 1.6px;
   text-transform: uppercase;
   color: #94a3b8;
 }
 .id-value {
-  font-family: 'JetBrains Mono Variable', monospace;
+  font-family: var(--app-font-mono);
   font-size: 12px;
   color: #334155;
   overflow: hidden;

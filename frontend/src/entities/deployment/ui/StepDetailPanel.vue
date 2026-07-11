@@ -130,7 +130,7 @@ function copyToClipboard(text: string) {
 }
 
 .time-value {
-  font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+  font-family: var(--app-font-mono);
   font-size: 13px;
   line-height: 1.5;
   color: #0f172a;
@@ -165,7 +165,7 @@ function copyToClipboard(text: string) {
 .detail-text {
   padding: 16px;
   border-radius: 8px;
-  font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+  font-family: var(--app-font-mono);
   font-size: 13px;
   line-height: 1.6;
   overflow-x: auto;
@@ -197,7 +197,7 @@ function copyToClipboard(text: string) {
   border-radius: 8px;
   font-size: 18px;
   font-weight: 700;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--app-font-mono);
 }
 
 .exit-code.is-error {

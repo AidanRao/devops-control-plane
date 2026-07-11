@@ -24,7 +24,7 @@ html, body, #app {
   height: 100%;
   margin: 0;
   overflow: hidden;
-  font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: var(--app-font-sans);
   background: #f5f7fa;
   color: #1f2937;
 }

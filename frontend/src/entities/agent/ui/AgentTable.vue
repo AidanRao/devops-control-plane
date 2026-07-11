@@ -294,12 +294,12 @@ function formatHeartbeat(iso?: string | null) {
   box-shadow: 0 0 0 2px rgba(156, 163, 175, 0.2);
 }
 .device-id {
-  font-family: 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+  font-family: var(--app-font-mono);
   font-size: 13px;
   color: #1f2937;
 }
 .device-id-link {
-  font-family: 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+  font-family: var(--app-font-mono);
   font-size: 13px;
   color: #1f2937;
   text-decoration: none;

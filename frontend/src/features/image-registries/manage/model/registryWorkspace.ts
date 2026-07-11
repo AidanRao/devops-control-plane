@@ -63,15 +63,21 @@ export function registryTypeLabel(type: string) {
 export function namespaceCredentialLabels(type: RegistryType | string) {
   if (type === 'tencent_tcr_personal') {
     return {
-      username: 'Client ID',
-      password: 'Client Secret',
-      passwordEditing: 'Client Secret（留空则不修改）',
+      username: '用户名',
+      password: '密码',
+      passwordEditing: '密码（留空则不修改）',
+      apiClientId: 'Client ID',
+      apiClientSecret: 'Client Secret',
+      apiClientSecretEditing: 'Client Secret（留空则不修改）',
     }
   }
   return {
     username: '用户名',
     password: '密码',
     passwordEditing: '密码（留空则不修改）',
+    apiClientId: 'Client ID',
+    apiClientSecret: 'Client Secret',
+    apiClientSecretEditing: 'Client Secret（留空则不修改）',
   }
 }
 

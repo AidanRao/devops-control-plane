@@ -314,10 +314,10 @@ class TencentTcrPersonalRegistryClient:
                 hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
             ]
         )
-        signature = self._sign(namespace.password, date, string_to_sign)
+        signature = self._sign(namespace.api_client_secret, date, string_to_sign)
         authorization = (
             "TC3-HMAC-SHA256 "
-            f"Credential={namespace.username}/{credential_scope}, "
+            f"Credential={namespace.api_client_id}/{credential_scope}, "
             "SignedHeaders=content-type;host, "
             f"Signature={signature}"
         )

@@ -33,6 +33,10 @@ class Settings:
     GITHUB_WEBHOOK_DELIVERY_TTL_SECONDS: int = int(
         os.getenv("GITHUB_WEBHOOK_DELIVERY_TTL_SECONDS", "86400")
     )
+    GITHUB_APP_ID: str = os.getenv("GITHUB_APP_ID", "")
+    GITHUB_APP_PRIVATE_KEY: str = os.getenv("GITHUB_APP_PRIVATE_KEY", "")
+    GITHUB_APP_WEBHOOK_SECRET: str = os.getenv("GITHUB_APP_WEBHOOK_SECRET", "")
+    GITHUB_API_URL: str = os.getenv("GITHUB_API_URL", "https://api.github.com")
 
     # 浏览器访问本系统的公开根地址，用于 SSO 退出后的 redirect。
     APP_PUBLIC_BASE_URL: str = os.getenv("APP_PUBLIC_BASE_URL", "").rstrip("/")

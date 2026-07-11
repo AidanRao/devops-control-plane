@@ -129,7 +129,7 @@ function createTerminal() {
   if (!terminalHostEl.value) return
 
   const term = new Terminal({
-    fontFamily: "'JetBrains Mono Variable', 'SFMono-Regular', Menlo, Consolas, monospace",
+    fontFamily: "'Geist Mono', 'SFMono-Regular', Menlo, Consolas, monospace",
     fontSize: 13,
     lineHeight: 1.35,
     cursorBlink: true,
@@ -381,7 +381,7 @@ defineExpose({
   border: 1px solid var(--border);
   border-radius: 10px;
   overflow: hidden;
-  font-family: 'JetBrains Mono Variable', 'SFMono-Regular', Menlo, Consolas, monospace;
+  font-family: var(--app-font-mono);
   color: var(--fg);
   box-shadow:
     0 1px 0 rgba(255, 255, 255, 0.04) inset,

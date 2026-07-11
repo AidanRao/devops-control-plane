@@ -267,7 +267,7 @@ function statusClass(status: FlowStep['status']): string {
 
 .error-content {
   margin: 0;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--app-font-mono);
   font-size: 12px;
   color: #b91c1c;
   white-space: pre-wrap;
