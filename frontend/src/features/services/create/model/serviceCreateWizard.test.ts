@@ -22,7 +22,9 @@ function createValidBuildForm() {
     imageRepositoryId: 'repo-1',
     buildEnabled: true,
     buildAgentId: 'agent-1',
-    gitRepository: 'git@example.com:billing/api.git',
+    githubInstallationId: 10,
+    githubRepositoryId: 20,
+    githubRepositoryFullName: 'billing/api',
     defaultGitBranch: 'main',
     dockerfilePath: 'Dockerfile',
     buildContextDir: '.',
@@ -47,7 +49,9 @@ describe('service creation wizard', () => {
       imageRepositoryId: 'repo-1',
       buildEnabled: true,
       buildAgentId: 'agent-1',
-      gitRepository: 'git@example.com:billing/api.git',
+      githubInstallationId: 10,
+      githubRepositoryId: 20,
+      githubRepositoryFullName: 'billing/api',
       defaultGitBranch: 'release/2026.06',
       dockerfilePath: 'docker/api.Dockerfile',
       environmentConfigs: [
@@ -198,20 +202,20 @@ describe('service creation wizard', () => {
     })
   })
 
-  it('serializes github webhook settings only when build is enabled', () => {
+  it('serializes the GitHub App repository binding', () => {
     const form = createValidBuildForm()
-    form.githubWebhookEnabled = true
-    form.githubWebhookSecret = 'secret-1'
 
     expect(serviceConfigFormToPayload(form)).toMatchObject({
-      github_webhook_enabled: true,
-      github_webhook_secret: 'secret-1',
+      github_installation_id: 10,
+      github_repository_id: 20,
+      github_repository_full_name: 'billing/api',
     })
 
     form.buildEnabled = false
     expect(serviceConfigFormToPayload(form)).toMatchObject({
-      github_webhook_enabled: false,
-      github_webhook_secret: '',
+      github_installation_id: 0,
+      github_repository_id: 0,
+      github_repository_full_name: '',
     })
   })
 

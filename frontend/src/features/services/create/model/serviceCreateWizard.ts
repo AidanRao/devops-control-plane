@@ -25,7 +25,7 @@ export function validateWizardStep(form: ServiceConfigForm, step: number): strin
 
   if (step === 1 && form.buildEnabled) {
     if (!form.buildAgentId.trim()) return '请选择构建 Agent'
-    if (!form.gitRepository.trim()) return '请填写 Git 仓库'
+    if (!form.githubInstallationId || !form.githubRepositoryId || !form.githubRepositoryFullName.trim()) return '请绑定 GitHub App 仓库'
     if (!form.defaultGitBranch.trim()) return '请填写默认分支 / Tag'
     if (!form.dockerfilePath.trim()) return '请填写 Dockerfile 路径'
     if (!form.buildContextDir.trim()) return '请填写构建上下文'

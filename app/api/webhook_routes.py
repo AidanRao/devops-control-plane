@@ -5,11 +5,7 @@ import json
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 
 from ..config import settings
-from ..deployments.github_webhooks import (
-    parse_github_push,
-    repository_matches,
-    verify_github_signature,
-)
+from ..deployments.github_webhooks import parse_github_push, verify_github_signature
 
 
 def create_github_webhook_router(
@@ -19,7 +15,7 @@ def create_github_webhook_router(
 ) -> APIRouter:
     router = APIRouter()
 
-    @router.post("/webhooks/github")
+    @router.post("/github/webhook")
     async def github_webhook(request: Request, background_tasks: BackgroundTasks) -> dict:
         body = await request.body()
         return handle_github_webhook_delivery(
@@ -57,8 +53,10 @@ def handle_github_webhook_delivery(
             "queued": [],
             "skipped": [{"reason": "unsupported event"}],
         }
-    print(f"raw body: {body.decode()}")
-    print(f"headers: {headers}")
+    if not settings.GITHUB_APP_WEBHOOK_SECRET:
+        raise HTTPException(status_code=503, detail="GitHub App webhook secret is not configured")
+    if not verify_github_signature(body, signature, settings.GITHUB_APP_WEBHOOK_SECRET):
+        raise HTTPException(status_code=403, detail="github signature mismatch")
     try:
         payload = json.loads(body.decode() or "{}")
     except json.JSONDecodeError as exc:
@@ -72,20 +70,7 @@ def handle_github_webhook_delivery(
             "skipped": [{"reason": "deleted branch"}],
         }
 
-    candidates = [
-        service
-        for service in service_repository.list_services()
-        if service.build_enabled
-        and service.github_webhook_enabled
-        and service.github_webhook_secret
-    ]
-    signed_candidates = [
-        service
-        for service in candidates
-        if verify_github_signature(body, signature, service.github_webhook_secret)
-    ]
-    if candidates and not signed_candidates:
-        raise HTTPException(status_code=403, detail="github signature mismatch")
+    candidates = [service for service in service_repository.list_services() if service.build_enabled]
     try:
         delivery_claimed = build_number_store.claim_delivery(
             delivery_id,
@@ -102,8 +87,11 @@ def handle_github_webhook_delivery(
 
     queued = []
     skipped = []
-    for service in signed_candidates:
-        if not repository_matches(service.git_repository, event.repository_identities):
+    for service in candidates:
+        if (
+            service.github_installation_id != event.installation_id
+            or service.github_repository_id != event.repository_id
+        ):
             skipped.append({"service_id": service.id, "reason": "repository mismatch"})
             continue
         expected_ref = f"refs/heads/{service.default_git_branch}"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import shlex
 import threading
 import uuid
@@ -23,7 +24,9 @@ MESSAGE_LIMIT = 4096
 @dataclass(frozen=True)
 class BuildPrecheckInput:
     agent_id: str
-    git_repository: str
+    github_installation_id: int
+    github_repository_id: int
+    github_repository_full_name: str
     git_ref: str
     dockerfile_path: str
     build_context_dir: str
@@ -120,11 +123,13 @@ class BuildPrecheckService:
         executor,
         agent_exists: Callable[[str], bool],
         agent_online: Callable[[str], bool],
+        github_credentials=None,
     ) -> None:
         self.store = store
         self.executor = executor
         self.agent_exists = agent_exists
         self.agent_online = agent_online
+        self.github_credentials = github_credentials
 
     def start(self, request: BuildPrecheckInput) -> BuildPrecheckTask:
         if not self.agent_exists(request.agent_id):
@@ -160,24 +165,40 @@ class BuildPrecheckService:
                 return self._fail_task(task)
 
             request = task.input
-            repository = request.git_repository
+            if self.github_credentials is None:
+                raise RuntimeError("GitHub App credential provider is not configured")
+            credential = self.github_credentials.issue_repository_credential(
+                request.github_installation_id,
+                request.github_repository_id,
+                request.github_repository_full_name,
+            )
+            repository = credential.clone_url
+            basic_auth = base64.b64encode(
+                f"x-access-token:{credential.token}".encode()
+            ).decode()
+            git = (
+                "git -c http.https://github.com/.extraheader="
+                f"{shlex.quote('Authorization: Basic ' + basic_auth)}"
+            )
             ref = request.git_ref
             dockerfile = request.dockerfile_path
             context = request.build_context_dir
             if not await self._run_command_item(
                 task,
                 "git_accessible",
-                f"git ls-remote {shlex.quote(repository)}",
+                f"{git} ls-remote {shlex.quote(repository)}",
+                display_command="git ls-remote <github-app-repository>",
             ):
                 return self._fail_task(task)
             if not await self._run_command_item(
                 task,
                 "git_ref_exists",
                 (
-                    f"git ls-remote {shlex.quote(repository)} "
+                    f"{git} ls-remote {shlex.quote(repository)} "
                     f"{shlex.quote('refs/heads/' + ref)} "
                     f"{shlex.quote('refs/tags/' + ref)}"
                 ),
+                display_command="git ls-remote <github-app-repository> <ref>",
             ):
                 return self._fail_task(task)
             cleanup_required = True
@@ -187,10 +208,11 @@ class BuildPrecheckService:
                 (
                     f"rm -rf {workspace} && mkdir -p {repo} && cd {repo} && "
                     f"git init && git remote add origin {shlex.quote(repository)} && "
-                    f"(git fetch --depth 1 origin {shlex.quote('refs/heads/' + ref)} "
-                    f"|| git fetch --depth 1 origin {shlex.quote('refs/tags/' + ref)}) "
+                    f"({git} fetch --depth 1 origin {shlex.quote('refs/heads/' + ref)} "
+                    f"|| {git} fetch --depth 1 origin {shlex.quote('refs/tags/' + ref)}) "
                     "&& git checkout --detach FETCH_HEAD"
                 ),
+                display_command="checkout GitHub App repository",
             ):
                 return self._fail_task(task)
             if not await self._run_command_item(
@@ -290,15 +312,15 @@ class BuildPrecheckService:
         task: BuildPrecheckTask,
         key: str,
         command: str,
+        display_command: str | None = None,
     ) -> bool:
         item = self._item(task, key)
         item.status = "Running"
         self.store.save(task)
-        result = await self.executor.execute(
-            task.input.agent_id,
-            command,
-            timeout_seconds=30,
-        )
+        kwargs = {"timeout_seconds": 30}
+        if display_command is not None and getattr(self.executor, "supports_display_commands", False):
+            kwargs["display_command"] = display_command
+        result = await self.executor.execute(task.input.agent_id, command, **kwargs)
         if result.exit_code != 0:
             self._fail_item(task, item, result)
             return False
@@ -378,7 +400,9 @@ def validate_precheck_input(request: BuildPrecheckInput) -> BuildPrecheckInput:
         platforms = []
     return BuildPrecheckInput(
         agent_id=request.agent_id.strip(),
-        git_repository=request.git_repository.strip(),
+        github_installation_id=int(request.github_installation_id or 0),
+        github_repository_id=int(request.github_repository_id or 0),
+        github_repository_full_name=request.github_repository_full_name.strip().strip("/"),
         git_ref=request.git_ref.strip(),
         dockerfile_path=dockerfile_path,
         build_context_dir=build_context_dir,

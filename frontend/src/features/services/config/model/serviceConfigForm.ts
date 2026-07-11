@@ -39,15 +39,15 @@ export interface ServiceConfigForm {
   imageRepositoryName: string
   buildEnabled: boolean
   buildAgentId: string
-  gitRepository: string
+  githubInstallationId: number
+  githubRepositoryId: number
+  githubRepositoryFullName: string
   defaultGitBranch: string
   dockerfilePath: string
   buildContextDir: string
   multiPlatformBuildEnabled: boolean
   buildPlatforms: BuildPlatform[]
   buildTimeoutMinutes: number
-  githubWebhookEnabled: boolean
-  githubWebhookSecret: string
   networkIds: string[]
   networkNames: string[]
   networkDockerNames: string[]
@@ -109,15 +109,15 @@ export function createServiceConfigForm(): ServiceConfigForm {
     imageRepositoryName: '',
     buildEnabled: false,
     buildAgentId: '',
-    gitRepository: '',
+    githubInstallationId: 0,
+    githubRepositoryId: 0,
+    githubRepositoryFullName: '',
     defaultGitBranch: 'main',
     dockerfilePath: 'Dockerfile',
     buildContextDir: '.',
     multiPlatformBuildEnabled: false,
     buildPlatforms: [],
     buildTimeoutMinutes: 10,
-    githubWebhookEnabled: false,
-    githubWebhookSecret: '',
     networkIds: [],
     networkNames: [],
     networkDockerNames: [],
@@ -150,15 +150,15 @@ export function serviceConfigToForm(
       config && 'image_repository' in config ? config.image_repository ?? '' : '',
     buildEnabled: config?.build_enabled ?? false,
     buildAgentId: config?.build_agent_id || fallbackAgentId,
-    gitRepository: config?.git_repository ?? '',
+    githubInstallationId: config?.github_installation_id ?? 0,
+    githubRepositoryId: config?.github_repository_id ?? 0,
+    githubRepositoryFullName: config?.github_repository_full_name ?? '',
     defaultGitBranch: config?.default_git_branch ?? 'main',
     dockerfilePath: config?.dockerfile_path ?? 'Dockerfile',
     buildContextDir: config?.build_context_dir ?? '.',
     multiPlatformBuildEnabled: config?.multi_platform_build_enabled ?? false,
     buildPlatforms: [...(config?.build_platforms ?? [])],
     buildTimeoutMinutes: config?.build_timeout_minutes ?? 10,
-    githubWebhookEnabled: config?.github_webhook_enabled ?? false,
-    githubWebhookSecret: config?.github_webhook_secret ?? '',
     networkIds: [...(config?.network_ids ?? [])],
     networkNames:
       config && 'networks' in config
@@ -262,7 +262,9 @@ export function serviceConfigFormToPayload(form: ServiceConfigForm): ServicePayl
     image_repository_id: form.imageRepositoryId.trim(),
     build_enabled: form.buildEnabled,
     build_agent_id: form.buildEnabled ? form.buildAgentId.trim() : '',
-    git_repository: form.buildEnabled ? form.gitRepository.trim() : '',
+    github_installation_id: form.buildEnabled ? Number(form.githubInstallationId) || 0 : 0,
+    github_repository_id: form.buildEnabled ? Number(form.githubRepositoryId) || 0 : 0,
+    github_repository_full_name: form.buildEnabled ? form.githubRepositoryFullName.trim() : '',
     default_git_branch: form.buildEnabled ? form.defaultGitBranch.trim() || 'main' : 'main',
     dockerfile_path: form.buildEnabled ? form.dockerfilePath.trim() || 'Dockerfile' : 'Dockerfile',
     build_context_dir: form.buildEnabled ? form.buildContextDir.trim() || '.' : '.',
@@ -272,11 +274,6 @@ export function serviceConfigFormToPayload(form: ServiceConfigForm): ServicePayl
         ? [...new Set(form.buildPlatforms)]
         : [],
     build_timeout_minutes: Number(form.buildTimeoutMinutes) || 10,
-    github_webhook_enabled: form.buildEnabled && form.githubWebhookEnabled,
-    github_webhook_secret:
-      form.buildEnabled && form.githubWebhookEnabled
-        ? form.githubWebhookSecret.trim()
-        : '',
     ports: compactPorts(form),
     env: compactEnv(form),
     volumes: compactVolumes(form),
@@ -338,13 +335,15 @@ export function validateServicePayload(payload: ServicePayload) {
     payload.build_enabled
     && (
       !payload.build_agent_id
-      || !payload.git_repository
+      || !payload.github_installation_id
+      || !payload.github_repository_id
+      || !payload.github_repository_full_name
       || !payload.default_git_branch
       || !payload.dockerfile_path
       || !payload.build_context_dir
     )
   ) {
-    throw new Error('启用镜像构建时需要填写构建 Agent、Git 仓库、默认分支、Dockerfile 和工作目录')
+    throw new Error('启用镜像构建时需要绑定 GitHub App installation 和仓库，并填写构建参数')
   }
 
   if (

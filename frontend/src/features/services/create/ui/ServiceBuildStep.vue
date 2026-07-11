@@ -6,6 +6,7 @@ import type { BuildPrecheck } from '@/features/services/create/api/serviceBuildP
 import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
 import { BUILD_PLATFORM_OPTIONS } from '../model/serviceCreateWizard'
 import ServiceBuildPrecheck from './ServiceBuildPrecheck.vue'
+import { GitHubRepositoryPicker } from '@/features/github-app'
 
 const props = defineProps<{
   form: ServiceConfigForm
@@ -58,11 +59,13 @@ watch(
         </ElSelect>
       </label>
       <label class="service-create-field service-create-field--wide">
-        <span>Git 仓库 <em>*</em></span>
-        <ElInput
-          v-model="form.gitRepository"
+        <span>GitHub 仓库 <em>*</em></span>
+        <GitHubRepositoryPicker
+          v-model:installation-id="form.githubInstallationId"
+          v-model:repository-id="form.githubRepositoryId"
+          v-model:repository-full-name="form.githubRepositoryFullName"
           :disabled="disabled"
-          placeholder="git@example.com:team/service.git"
+          @repository-selected="form.defaultGitBranch = $event.default_branch"
         />
       </label>
       <label class="service-create-field">
@@ -111,21 +114,6 @@ watch(
             :disabled="disabled"
           />
           <small>单位：分钟，范围 1-60。</small>
-        </label>
-        <label class="service-create-field service-build-settings__multi">
-          <span>GitHub webhook</span>
-          <ElSwitch v-model="form.githubWebhookEnabled" :disabled="disabled" />
-        </label>
-        <label v-if="form.githubWebhookEnabled" class="service-create-field">
-          <span>Webhook Secret</span>
-          <ElInput
-            v-model="form.githubWebhookSecret"
-            type="password"
-            show-password
-            :disabled="disabled"
-            placeholder="GitHub webhook secret"
-          />
-          <small>/api/webhooks/github</small>
         </label>
       </div>
     </div>

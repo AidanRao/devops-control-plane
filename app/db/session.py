@@ -31,6 +31,15 @@ def ensure_build_columns(target_engine) -> None:
     if "services" in table_names:
         existing = {column["name"] for column in inspector.get_columns("services")}
         service_additions = {
+            "github_installation_id": (
+                "ALTER TABLE services ADD COLUMN github_installation_id INTEGER NOT NULL DEFAULT 0"
+            ),
+            "github_repository_id": (
+                "ALTER TABLE services ADD COLUMN github_repository_id INTEGER NOT NULL DEFAULT 0"
+            ),
+            "github_repository_full_name": (
+                "ALTER TABLE services ADD COLUMN github_repository_full_name VARCHAR(300) NOT NULL DEFAULT ''"
+            ),
             "default_git_branch": (
                 "ALTER TABLE services ADD COLUMN "
                 "default_git_branch VARCHAR(300) NOT NULL DEFAULT 'main'"
@@ -50,14 +59,6 @@ def ensure_build_columns(target_engine) -> None:
             "build_timeout_minutes": (
                 "ALTER TABLE services ADD COLUMN "
                 "build_timeout_minutes INTEGER NOT NULL DEFAULT 10"
-            ),
-            "github_webhook_enabled": (
-                "ALTER TABLE services ADD COLUMN "
-                "github_webhook_enabled BOOLEAN NOT NULL DEFAULT FALSE"
-            ),
-            "github_webhook_secret": (
-                "ALTER TABLE services ADD COLUMN "
-                "github_webhook_secret VARCHAR(500) NOT NULL DEFAULT ''"
             ),
             "memory_limit_mb": (
                 "ALTER TABLE services ADD COLUMN "

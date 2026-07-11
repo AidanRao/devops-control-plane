@@ -340,15 +340,15 @@ class ServicePayload(BaseModel):
     image_repository_id: str = Field(..., max_length=64)
     build_enabled: bool = False
     build_agent_id: str = Field(default="", max_length=200)
-    git_repository: str = Field(default="", max_length=1000)
+    github_installation_id: int = Field(default=0, ge=0)
+    github_repository_id: int = Field(default=0, ge=0)
+    github_repository_full_name: str = Field(default="", max_length=300)
     default_git_branch: str = Field(default="main", max_length=300)
     dockerfile_path: str = Field(default="Dockerfile", max_length=1000)
     build_context_dir: str = Field(default=".", max_length=1000)
     multi_platform_build_enabled: bool = False
     build_platforms: List[Literal["linux/amd64", "linux/arm64"]] = Field(default_factory=list)
     build_timeout_minutes: int = Field(default=10, ge=1, le=60)
-    github_webhook_enabled: bool = False
-    github_webhook_secret: str = Field(default="", max_length=500)
     ports: List[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
     volumes: List[str] = Field(default_factory=list)
@@ -614,7 +614,9 @@ class ImageBuildBranchesResponse(BaseModel):
 
 class BuildPrecheckRequest(BaseModel):
     agent_id: str = Field(..., min_length=1, max_length=200)
-    git_repository: str = Field(..., min_length=1, max_length=1000)
+    github_installation_id: int = Field(..., gt=0)
+    github_repository_id: int = Field(..., gt=0)
+    github_repository_full_name: str = Field(..., min_length=3, max_length=300)
     git_ref: str = Field(..., min_length=1, max_length=300)
     dockerfile_path: str = Field(..., min_length=1, max_length=1000)
     build_context_dir: str = Field(..., min_length=1, max_length=1000)
@@ -645,7 +647,9 @@ class BuildPrecheckGroupView(BaseModel):
 
 class BuildPrecheckInputView(BaseModel):
     agent_id: str
-    git_repository: str
+    github_installation_id: int
+    github_repository_id: int
+    github_repository_full_name: str
     git_ref: str
     dockerfile_path: str
     build_context_dir: str

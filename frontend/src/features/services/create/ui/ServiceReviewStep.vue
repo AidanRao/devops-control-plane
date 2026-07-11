@@ -34,7 +34,7 @@ defineProps<{
         <div><dt>构建方式</dt><dd>{{ form.buildEnabled ? '从 Git 构建' : '使用已有镜像' }}</dd></div>
         <template v-if="form.buildEnabled">
           <div><dt>构建 Agent</dt><dd>{{ buildAgentName || '-' }}</dd></div>
-          <div><dt>Git 仓库</dt><dd>{{ form.gitRepository || '-' }}</dd></div>
+          <div><dt>GitHub 仓库</dt><dd>{{ form.githubRepositoryFullName || '-' }}</dd></div>
           <div><dt>默认分支 / Tag</dt><dd>{{ form.defaultGitBranch || '-' }}</dd></div>
           <div><dt>Dockerfile</dt><dd>{{ form.dockerfilePath || '-' }}</dd></div>
           <div><dt>构建上下文</dt><dd>{{ form.buildContextDir || '-' }}</dd></div>

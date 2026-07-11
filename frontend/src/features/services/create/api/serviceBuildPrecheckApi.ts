@@ -3,7 +3,9 @@ import type { BuildPlatform } from '@/entities/service'
 
 export interface BuildPrecheckRequest {
   agent_id: string
-  git_repository: string
+  github_installation_id: number
+  github_repository_id: number
+  github_repository_full_name: string
   git_ref: string
   dockerfile_path: string
   build_context_dir: string

@@ -35,9 +35,9 @@ async function handleCopyImage() {
 }
 
 async function handleCopyGitRepo() {
-  if (!props.service?.git_repository) return
+  if (!props.service?.github_repository_full_name) return
   try {
-    await navigator.clipboard.writeText(props.service.git_repository)
+    await navigator.clipboard.writeText(props.service.github_repository_full_name)
     ElMessage.success('代码仓库地址已复制')
   } catch {
     ElMessage.error('复制失败')
@@ -92,9 +92,9 @@ function hasHealthCheck() {
         <div class="info-item">
           <span class="info-label">代码仓库</span>
           <div class="info-value-wrap">
-            <span class="info-value mono wrap-anywhere">{{ service?.git_repository || '-' }}</span>
+            <span class="info-value mono wrap-anywhere">{{ service?.github_repository_full_name || '-' }}</span>
             <el-button
-              v-if="service?.git_repository"
+              v-if="service?.github_repository_full_name"
               :icon="DocumentCopy"
               class="copy-button"
               size="small"

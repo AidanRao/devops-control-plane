@@ -307,7 +307,9 @@ async function runBuildPrecheck() {
   try {
     precheck.value = await startBuildPrecheck({
       agent_id: snapshot.agentId,
-      git_repository: snapshot.gitRepository,
+      github_installation_id: snapshot.githubInstallationId,
+      github_repository_id: snapshot.githubRepositoryId,
+      github_repository_full_name: snapshot.githubRepositoryFullName,
       git_ref: snapshot.gitRef,
       dockerfile_path: snapshot.dockerfilePath,
       build_context_dir: snapshot.buildContextDir,

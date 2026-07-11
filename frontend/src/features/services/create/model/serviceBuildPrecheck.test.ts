@@ -12,7 +12,9 @@ function validForm() {
   Object.assign(form, {
     buildEnabled: true,
     buildAgentId: 'agent-1',
-    gitRepository: 'git@example.com:billing/api.git',
+    githubInstallationId: 10,
+    githubRepositoryId: 20,
+    githubRepositoryFullName: 'billing/api',
     defaultGitBranch: 'main',
     dockerfilePath: 'Dockerfile',
     buildContextDir: '.',
@@ -27,7 +29,7 @@ describe('service build precheck state', () => {
     const form = validForm()
     const snapshot = buildPrecheckSnapshot(form)
     expect(isPrecheckCurrent(form, snapshot)).toBe(true)
-    form.gitRepository = 'git@example.com:billing/worker.git'
+    form.githubRepositoryFullName = 'billing/worker'
     expect(isPrecheckCurrent(form, snapshot)).toBe(false)
   })
 

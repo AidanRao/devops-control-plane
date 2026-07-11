@@ -16,6 +16,7 @@ from .repositories import (
     PostgresServiceRepository,
 )
 from .runner import AgentCommandExecutor, DockerDeploymentRunner, DockerImageBuildRunner
+from .github_app import GitHubAppClient
 from .services import (
     DeploymentService,
     ImageBuildService,
@@ -96,12 +97,18 @@ service_service = ServiceService(
 )
 deployment_runner = DockerDeploymentRunner(runtime_operation_service)
 image_build_runner = DockerImageBuildRunner(AgentCommandExecutor())
+github_app_client = GitHubAppClient(
+    settings.GITHUB_APP_ID,
+    settings.GITHUB_APP_PRIVATE_KEY,
+    settings.GITHUB_API_URL,
+)
 build_number_store = _build_number_store()
 build_precheck_service = BuildPrecheckService(
     InMemoryBuildPrecheckStore(),
     AgentCommandExecutor(),
     agent_exists=_agent_exists,
     agent_online=_agent_online,
+    github_credentials=github_app_client,
 )
 container_resource_history_store = InMemoryContainerResourceHistoryStore()
 container_runtime_service = ContainerRuntimeService(
@@ -129,5 +136,6 @@ image_build_service = ImageBuildService(
     image_build_runner,
     agent_online=_agent_online,
     image_registry_service=image_registry_service,
+    github_credentials=github_app_client,
     build_number_store=build_number_store,
 )

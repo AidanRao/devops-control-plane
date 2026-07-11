@@ -13,15 +13,15 @@ export interface DockerService {
   image_repository: string
   build_enabled: boolean
   build_agent_id: string
-  git_repository: string
+  github_installation_id: number
+  github_repository_id: number
+  github_repository_full_name: string
   default_git_branch: string
   dockerfile_path: string
   build_context_dir: string
   multi_platform_build_enabled: boolean
   build_platforms: BuildPlatform[]
   build_timeout_minutes: number
-  github_webhook_enabled: boolean
-  github_webhook_secret: string
   ports: string[]
   env: Record<string, string>
   volumes: string[]
@@ -74,15 +74,15 @@ export interface ServicePayload {
   image_repository_id: string
   build_enabled: boolean
   build_agent_id: string
-  git_repository: string
+  github_installation_id: number
+  github_repository_id: number
+  github_repository_full_name: string
   default_git_branch: string
   dockerfile_path: string
   build_context_dir: string
   multi_platform_build_enabled: boolean
   build_platforms: BuildPlatform[]
   build_timeout_minutes: number
-  github_webhook_enabled: boolean
-  github_webhook_secret: string
   ports: string[]
   env: Record<string, string>
   volumes: string[]

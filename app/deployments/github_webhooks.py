@@ -13,6 +13,8 @@ class GitHubPushEvent:
     ref: str
     commit_sha: str
     repository_identities: list[str]
+    installation_id: int
+    repository_id: int
     audit_payload: dict[str, object]
 
 
@@ -46,6 +48,7 @@ def parse_github_push(
     event_name: str,
 ) -> GitHubPushEvent:
     repository = payload.get("repository") or {}
+    installation = payload.get("installation") or {}
     sender = payload.get("sender") or {}
     full_name = str(repository.get("full_name") or "")
     clone_url = str(repository.get("clone_url") or "")
@@ -64,6 +67,8 @@ def parse_github_push(
             for item in {normalize_repository_identity(value) for value in identities}
             if item
         ],
+        installation_id=int(installation.get("id") or 0),
+        repository_id=int(repository.get("id") or 0),
         audit_payload={
             "delivery_id": delivery_id,
             "event": event_name,

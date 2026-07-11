@@ -34,6 +34,7 @@ class Settings:
         os.getenv("GITHUB_WEBHOOK_DELIVERY_TTL_SECONDS", "86400")
     )
     GITHUB_APP_ID: str = os.getenv("GITHUB_APP_ID", "")
+    GITHUB_APP_SLUG: str = os.getenv("GITHUB_APP_SLUG", "")
     GITHUB_APP_PRIVATE_KEY: str = os.getenv("GITHUB_APP_PRIVATE_KEY", "")
     GITHUB_APP_WEBHOOK_SECRET: str = os.getenv("GITHUB_APP_WEBHOOK_SECRET", "")
     GITHUB_API_URL: str = os.getenv("GITHUB_API_URL", "https://api.github.com")

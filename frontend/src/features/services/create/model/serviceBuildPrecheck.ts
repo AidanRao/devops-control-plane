@@ -6,7 +6,9 @@ export type PrecheckDisplayStatus = PrecheckStatus | 'Skipped'
 
 export interface BuildPrecheckSnapshot {
   agentId: string
-  gitRepository: string
+  githubInstallationId: number
+  githubRepositoryId: number
+  githubRepositoryFullName: string
   gitRef: string
   dockerfilePath: string
   buildContextDir: string
@@ -17,7 +19,9 @@ export interface BuildPrecheckSnapshot {
 export function buildPrecheckSnapshot(form: ServiceConfigForm): BuildPrecheckSnapshot {
   return {
     agentId: form.buildAgentId.trim(),
-    gitRepository: form.gitRepository.trim(),
+    githubInstallationId: form.githubInstallationId,
+    githubRepositoryId: form.githubRepositoryId,
+    githubRepositoryFullName: form.githubRepositoryFullName.trim(),
     gitRef: form.defaultGitBranch.trim(),
     dockerfilePath: form.dockerfilePath.trim(),
     buildContextDir: form.buildContextDir.trim(),

@@ -1,6 +1,15 @@
 from dataclasses import asdict
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
+from fastapi.responses import HTMLResponse
+import hashlib
+import hmac
+import json
+import secrets
+import time
+from urllib.parse import quote
+
+from ..config import settings
 
 from ..schemas.rest import (
     AgentCommandHistoryResponse,
@@ -83,6 +92,7 @@ from ..deployments import (
     container_runtime_service,
     deployment_service,
     image_build_service,
+    github_app_client,
     image_registry_service,
     project_network_service,
     project_environment_service,
@@ -108,6 +118,72 @@ import uuid
 
 
 router = APIRouter()
+
+
+def _github_install_state() -> str:
+    secret = settings.GITHUB_APP_WEBHOOK_SECRET or settings.SSO_SESSION_SECRET
+    if not secret:
+        raise HTTPException(status_code=503, detail="GitHub App state secret is not configured")
+    value = f"{int(time.time())}.{secrets.token_urlsafe(18)}"
+    signature = hmac.new(secret.encode(), value.encode(), hashlib.sha256).hexdigest()
+    return f"{value}.{signature}"
+
+
+def _verify_github_install_state(state: str) -> bool:
+    secret = settings.GITHUB_APP_WEBHOOK_SECRET or settings.SSO_SESSION_SECRET
+    value, separator, signature = state.rpartition(".")
+    if not secret or not separator:
+        return False
+    expected = hmac.new(secret.encode(), value.encode(), hashlib.sha256).hexdigest()
+    try:
+        timestamp = int(value.split(".", 1)[0])
+    except (TypeError, ValueError):
+        return False
+    return hmac.compare_digest(signature, expected) and abs(int(time.time()) - timestamp) <= 900
+
+
+@router.get("/github/app/install-url")
+async def github_app_install_url() -> dict:
+    if not settings.GITHUB_APP_SLUG:
+        raise HTTPException(status_code=503, detail="GITHUB_APP_SLUG is not configured")
+    state = _github_install_state()
+    return {
+        "url": f"https://github.com/apps/{quote(settings.GITHUB_APP_SLUG)}/installations/new?state={quote(state)}"
+    }
+
+
+@router.get("/github/app/installations")
+async def github_app_installations() -> dict:
+    try:
+        return {"items": github_app_client.list_installations()}
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/github/app/installations/{installation_id}/repositories")
+async def github_app_repositories(installation_id: int) -> dict:
+    try:
+        return {"items": github_app_client.list_installation_repositories(installation_id)}
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/github/app/callback", response_class=HTMLResponse, include_in_schema=False)
+async def github_app_callback(installation_id: int, state: str, setup_action: str = "install") -> HTMLResponse:
+    if not _verify_github_install_state(state):
+        raise HTTPException(status_code=400, detail="invalid or expired GitHub App installation state")
+    message = json.dumps(
+        {
+            "type": "devops-control-plane:github-app-installed",
+            "installationId": installation_id,
+            "setupAction": setup_action,
+        }
+    ).replace("<", "\\u003c")
+    return HTMLResponse(
+        "<!doctype html><meta charset='utf-8'><title>GitHub App installed</title>"
+        f"<script>if(window.opener){{window.opener.postMessage({message}, window.location.origin);window.close()}}</script>"
+        "<p>GitHub App 安装完成，可以关闭此窗口。</p>"
+    )
 
 
 def _project_view(project) -> ProjectView:
@@ -180,15 +256,15 @@ def _service_view(service) -> ServiceView:
         image_repository=service.image_repository,
         build_enabled=service.build_enabled,
         build_agent_id=service.build_agent_id,
-        git_repository=service.git_repository,
+        github_installation_id=service.github_installation_id,
+        github_repository_id=service.github_repository_id,
+        github_repository_full_name=service.github_repository_full_name,
         default_git_branch=service.default_git_branch,
         dockerfile_path=service.dockerfile_path,
         build_context_dir=service.build_context_dir,
         multi_platform_build_enabled=service.multi_platform_build_enabled,
         build_platforms=service.build_platforms,
         build_timeout_minutes=service.build_timeout_minutes,
-        github_webhook_enabled=service.github_webhook_enabled,
-        github_webhook_secret=service.github_webhook_secret,
         ports=service.ports,
         env=service.env,
         volumes=service.volumes,

@@ -3,6 +3,7 @@ import { ElButton, ElCheckbox, ElCheckboxGroup, ElInput, ElInputNumber, ElSelect
 import type { DockerService } from '@/entities/service'
 import type { AgentInfo } from '@/entities/agent'
 import type { BuildPlatform } from '@/entities/service'
+import { GitHubRepositoryPicker } from '@/features/github-app'
 
 defineProps<{
   service: DockerService
@@ -12,13 +13,13 @@ defineProps<{
   form: {
     buildEnabled: boolean
     buildAgentId: string
-    gitRepository: string
+    githubInstallationId: number
+    githubRepositoryId: number
+    githubRepositoryFullName: string
     buildContextDir: string
     multiPlatformBuildEnabled: boolean
     buildPlatforms: BuildPlatform[]
     buildTimeoutMinutes: number
-    githubWebhookEnabled: boolean
-    githubWebhookSecret: string
   }
 }>()
 
@@ -50,7 +51,7 @@ const emit = defineEmits<{
       </div>
       <div v-if="service.build_enabled" class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
         <span class="text-xs text-slate-500">代码仓库</span>
-        <span class="font-mono text-[13px] text-slate-800">{{ service.git_repository }}</span>
+        <span class="font-mono text-[13px] text-slate-800">{{ service.github_repository_full_name }}</span>
       </div>
       <div v-if="service.build_enabled" class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
         <span class="text-xs text-slate-500">构建目录</span>
@@ -69,12 +70,12 @@ const emit = defineEmits<{
         <span class="text-[13px] text-slate-800">{{ service.build_timeout_minutes }} 分钟</span>
       </div>
       <div v-if="service.build_enabled" class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">GitHub webhook</span>
-        <span class="text-[13px] text-slate-800">{{ service.github_webhook_enabled ? '已启用' : '未启用' }}</span>
+        <span class="text-xs text-slate-500">GitHub App installation</span>
+        <span class="text-[13px] text-slate-800">{{ service.github_installation_id }}</span>
       </div>
-      <div v-if="service.build_enabled && service.github_webhook_enabled" class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
+      <div v-if="service.build_enabled" class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
         <span class="text-xs text-slate-500">Webhook URL</span>
-        <span class="font-mono text-[13px] text-slate-800">/api/webhooks/github</span>
+        <span class="font-mono text-[13px] text-slate-800">/api/github/webhook</span>
       </div>
     </div>
     <div v-else>
@@ -86,7 +87,11 @@ const emit = defineEmits<{
         <ElSelect v-model="form.buildAgentId" filterable placeholder="构建 Agent">
           <el-option v-for="agent in agents" :key="agent.device_id" :label="agent.remark || agent.device_id" :value="agent.device_id" />
         </ElSelect>
-        <ElInput v-model="form.gitRepository" placeholder="Git 仓库，例如 git@example.com:team/app.git" />
+        <GitHubRepositoryPicker
+          v-model:installation-id="form.githubInstallationId"
+          v-model:repository-id="form.githubRepositoryId"
+          v-model:repository-full-name="form.githubRepositoryFullName"
+        />
         <ElInput v-model="form.buildContextDir" placeholder="构建工作目录，例如 . 或 services/api" />
         <div class="mb-4 flex items-center gap-3">
           <span class="text-sm text-slate-500">多平台构建</span>
@@ -101,17 +106,6 @@ const emit = defineEmits<{
           :min="1"
           :max="60"
           :step="1"
-        />
-        <div class="mb-4 flex items-center gap-3">
-          <span class="text-sm text-slate-500">GitHub webhook</span>
-          <ElSwitch v-model="form.githubWebhookEnabled" />
-        </div>
-        <ElInput
-          v-if="form.githubWebhookEnabled"
-          v-model="form.githubWebhookSecret"
-          type="password"
-          show-password
-          placeholder="GitHub webhook secret"
         />
       </div>
     </div>

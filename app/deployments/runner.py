@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import shlex
 import uuid
@@ -29,6 +30,7 @@ class CommandExecutor(Protocol):
         agent_id: str,
         command: str,
         timeout_seconds: int = 30,
+        display_command: str | None = None,
     ) -> CommandExecutionResult:
         ...
 
@@ -370,10 +372,13 @@ class DockerImageBuildRunner:
         self, agent_id: str, git_repository: str, git_token: str
     ) -> list[ImageBuildBranch]:
         auth = self._git_auth_prefix(git_token)
+        kwargs = {"timeout_seconds": 60}
+        if getattr(self.executor, "supports_display_commands", False):
+            kwargs["display_command"] = "git ls-remote --heads <github-app-repository>"
         result = await self.executor.execute(
             agent_id,
             f"{auth} ls-remote --heads {shlex.quote(git_repository)}",
-            timeout_seconds=60,
+            **kwargs,
         )
         if result.exit_code != 0:
             message = result.stderr.strip() or result.stdout.strip() or "git ls-remote failed"
@@ -504,8 +509,9 @@ class DockerImageBuildRunner:
     def _git_auth_prefix(self, token: str) -> str:
         if not token:
             raise ValueError("GitHub App installation token is required")
-        header = shlex.quote(f"Authorization: Bearer {token}")
-        return f"git -c http.extraHeader={header}"
+        basic_auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        header = shlex.quote(f"Authorization: Basic {basic_auth}")
+        return f"git -c http.https://github.com/.extraheader={header}"
 
     def _parse_remote_branches(self, output: str) -> list[ImageBuildBranch]:
         branches: list[ImageBuildBranch] = []
@@ -546,11 +552,10 @@ class DockerImageBuildRunner:
         build.steps.append(step)
         if record_progress:
             record_progress(build)
-        result = await self.executor.execute(
-            build.agent_id,
-            command,
-            timeout_seconds=timeout_seconds,
-        )
+        kwargs = {"timeout_seconds": timeout_seconds}
+        if display_command is not None and getattr(self.executor, "supports_display_commands", False):
+            kwargs["display_command"] = display_command
+        result = await self.executor.execute(build.agent_id, command, **kwargs)
         self._finish_step(step, "Succeeded" if result.exit_code == 0 else "Failed", result)
         if record_progress:
             record_progress(build)
@@ -594,11 +599,14 @@ class DockerImageBuildRunner:
 
 
 class AgentCommandExecutor:
+    supports_display_commands = True
+
     async def execute(
         self,
         agent_id: str,
         command: str,
         timeout_seconds: int = 30,
+        display_command: str | None = None,
     ) -> CommandExecutionResult:
         from ..services.commands import create_command, get_command_status
         from ..ws.manager import manager
@@ -606,7 +614,7 @@ class AgentCommandExecutor:
         task_uuid = create_command(
             CreateCommandRequest(
                 targets=[agent_id],
-                command=command,
+                command=display_command if display_command is not None else command,
                 timeoutSeconds=timeout_seconds,
             )
         )
