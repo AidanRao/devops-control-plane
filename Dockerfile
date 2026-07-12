@@ -16,6 +16,7 @@ FROM python:3.11-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
+    CELERY_WORKER_CONCURRENCY=1 \
     PORT=8000
 
 WORKDIR /app
@@ -30,8 +31,14 @@ COPY app/ /app/app/
 # 复制前端构建产物（由 vite 输出到 ../app/static）
 COPY --from=frontend-builder /build/app/static /app/app/static
 
+# Celery refuses to recommend running a worker as root.  The application only
+# needs write access to /app for the local Beat schedule file.
+RUN groupadd --system app && useradd --system --gid app --home-dir /app app \
+    && chown -R app:app /app
+
+USER app
+
 EXPOSE 8000
 
-# 生产启动：不使用 --reload
-CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
-
+# API、Celery worker 和 beat 共用一个容器，由轻量进程管理器统一启停。
+CMD ["python", "-m", "app.process_manager"]

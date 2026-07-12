@@ -1,0 +1,305 @@
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import timedelta
+from typing import Any
+
+from sqlalchemy import select, update
+
+from ..db.schema import agent_commands, tasks
+from .context import current_task_id
+from .domain import TaskStatus, utcnow
+
+
+class AgentCommandStore:
+    """PostgreSQL-backed mailbox shared by Celery and the WebSocket process."""
+
+    def __init__(self, session_factory) -> None:
+        self.session_factory = session_factory
+
+    def task_id_for_resource(self, resource_id: str) -> str:
+        contextual = current_task_id.get()
+        if contextual:
+            return contextual
+        with self.session_factory() as session:
+            value = session.execute(
+                select(tasks.c.id)
+                .where(tasks.c.resource_id == resource_id)
+                .where(tasks.c.status.in_(["Pending", "Running"]))
+                .order_by(tasks.c.created_at.desc())
+                .limit(1)
+            ).scalar_one_or_none()
+        if value:
+            return str(value)
+        from .repository import PostgresTaskRepository
+        repository = PostgresTaskRepository(self.session_factory)
+        task = repository.create(
+            task_type="agent-command",
+            resource_type="agent",
+            resource_id=resource_id or "ad-hoc",
+            input={},
+            max_attempts=1,
+        )
+        repository.transition(task.id, {TaskStatus.PENDING}, TaskStatus.RUNNING)
+        return task.id
+
+    def enqueue(
+        self,
+        *,
+        command_id: str,
+        task_id: str,
+        agent_id: str,
+        operation: str,
+        event: str,
+        payload: dict[str, Any],
+        timeout_seconds: int,
+    ) -> None:
+        now = utcnow()
+        with self.session_factory.begin() as session:
+            existing = session.execute(
+                select(agent_commands.c.id).where(agent_commands.c.id == command_id)
+            ).scalar_one_or_none()
+            if existing:
+                return
+            session.execute(
+                agent_commands.insert().values(
+                    id=command_id,
+                    task_id=task_id,
+                    agent_id=agent_id,
+                    event=event,
+                    operation=operation,
+                    payload=payload,
+                    status="Pending",
+                    attempt=1,
+                    delivery_count=0,
+                    deadline=now + timedelta(seconds=timeout_seconds),
+                    result={},
+                    created_at=now,
+                    updated_at=now,
+                    delivered_at=None,
+                    finished_at=None,
+                )
+            )
+
+    def claim_pending(self, agent_id: str, limit: int = 10) -> list[dict[str, Any]]:
+        now = utcnow()
+        claimed: list[dict[str, Any]] = []
+        with self.session_factory.begin() as session:
+            session.execute(
+                update(agent_commands)
+                .where(agent_commands.c.agent_id == agent_id)
+                .where(agent_commands.c.status == "Delivered")
+                .where(agent_commands.c.updated_at < now - timedelta(seconds=15))
+                .values(status="Pending", updated_at=now)
+            )
+            expired = session.execute(
+                select(agent_commands.c.id)
+                .where(agent_commands.c.agent_id == agent_id)
+                .where(agent_commands.c.status.in_(["Pending", "Delivered"]))
+                .where(agent_commands.c.deadline <= now)
+            ).scalars().all()
+            if expired:
+                session.execute(
+                    update(agent_commands)
+                    .where(agent_commands.c.id.in_(expired))
+                    .values(
+                        status="TimedOut",
+                        result={"code": "COMMAND_EXPIRED", "message": "command expired before completion"},
+                        updated_at=now,
+                        finished_at=now,
+                    )
+                )
+            rows = session.execute(
+                select(agent_commands)
+                .where(agent_commands.c.agent_id == agent_id)
+                .where(agent_commands.c.status == "Pending")
+                .where(agent_commands.c.deadline > now)
+                .order_by(agent_commands.c.created_at)
+                .limit(limit)
+                .with_for_update(skip_locked=True)
+            ).mappings().all()
+            for row in rows:
+                session.execute(
+                    update(agent_commands)
+                    .where(agent_commands.c.id == row["id"])
+                    .where(agent_commands.c.status == "Pending")
+                    .values(
+                        status="Delivered",
+                        delivery_count=agent_commands.c.delivery_count + 1,
+                        delivered_at=now,
+                        updated_at=now,
+                    )
+                )
+                claimed.append(dict(row))
+        return claimed
+
+    def release_delivery(self, command_id: str) -> None:
+        with self.session_factory.begin() as session:
+            session.execute(
+                update(agent_commands)
+                .where(agent_commands.c.id == command_id)
+                .where(agent_commands.c.status == "Delivered")
+                .values(status="Pending", updated_at=utcnow())
+            )
+
+    def get(self, command_id: str) -> dict[str, Any] | None:
+        with self.session_factory() as session:
+            row = session.execute(
+                select(agent_commands).where(agent_commands.c.id == command_id)
+            ).mappings().first()
+            return dict(row) if row else None
+
+    def mark_accepted(self, command_id: str) -> None:
+        with self.session_factory.begin() as session:
+            session.execute(
+                update(agent_commands)
+                .where(agent_commands.c.id == command_id)
+                .where(agent_commands.c.status.in_(["Pending", "Delivered"]))
+                .values(status="Running", updated_at=utcnow())
+            )
+
+    def record_progress(self, command_id: str, payload: dict[str, Any]) -> None:
+        with self.session_factory.begin() as session:
+            row = session.execute(
+                select(agent_commands.c.result).where(agent_commands.c.id == command_id)
+            ).scalar_one_or_none()
+            if row is None:
+                return
+            result = dict(row or {})
+            result["progress"] = payload
+            session.execute(
+                update(agent_commands)
+                .where(agent_commands.c.id == command_id)
+                .where(agent_commands.c.status.in_(["Pending", "Delivered", "Running"]))
+                .values(status="Running", result=result, updated_at=utcnow())
+            )
+
+    def record_result(self, command_id: str, payload: dict[str, Any]) -> None:
+        status = payload.get("status")
+        if not status:
+            status = "Succeeded" if payload.get("exitCode") == 0 else "Failed"
+        with self.session_factory.begin() as session:
+            session.execute(
+                update(agent_commands)
+                .where(agent_commands.c.id == command_id)
+                .where(agent_commands.c.status.in_(["Pending", "Delivered", "Running"]))
+                .values(
+                    status=status,
+                    result=payload,
+                    updated_at=utcnow(),
+                    finished_at=utcnow(),
+                )
+            )
+
+    def append_command_chunk(self, command_id: str, payload: dict[str, Any]) -> None:
+        with self.session_factory.begin() as session:
+            row = session.execute(
+                select(agent_commands.c.result).where(agent_commands.c.id == command_id)
+            ).scalar_one_or_none()
+            if row is None:
+                return
+            result = dict(row or {})
+            sequence = int(payload.get("seq") or 0)
+            if sequence <= int(result.get("lastSeq") or -1):
+                return
+            result["stdout"] = str(result.get("stdout") or "") + str(payload.get("stdoutChunk") or "")
+            result["stderr"] = str(result.get("stderr") or "") + str(payload.get("stderrChunk") or "")
+            result["lastSeq"] = sequence
+            if payload.get("exitCode") is not None:
+                result["exitCode"] = payload["exitCode"]
+            final = bool(payload.get("isFinal"))
+            session.execute(
+                update(agent_commands)
+                .where(agent_commands.c.id == command_id)
+                .where(agent_commands.c.status.in_(["Pending", "Delivered", "Running"]))
+                .values(
+                    status=("Succeeded" if result.get("exitCode") == 0 else "Failed") if final else "Running",
+                    result=result,
+                    updated_at=utcnow(),
+                    finished_at=utcnow() if final else None,
+                )
+            )
+
+    async def wait(self, command_id: str, timeout_seconds: int) -> dict[str, Any]:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout_seconds
+        while loop.time() < deadline:
+            row = await asyncio.to_thread(self.get, command_id)
+            if row and row["status"] in {"Succeeded", "Failed", "TimedOut", "Cancelled"}:
+                return row
+            await asyncio.sleep(0.5)
+        with self.session_factory.begin() as session:
+            session.execute(
+                update(agent_commands)
+                .where(agent_commands.c.id == command_id)
+                .where(agent_commands.c.status.in_(["Pending", "Delivered", "Running"]))
+                .values(
+                    status="TimedOut",
+                    result={"code": "COMMAND_TIMEOUT", "message": "agent command timed out"},
+                    updated_at=utcnow(),
+                    finished_at=utcnow(),
+                )
+            )
+        return {"id": command_id, "status": "TimedOut", "result": {"code": "COMMAND_TIMEOUT"}}
+
+    def finish_ad_hoc_task(self, task_id: str, succeeded: bool, result: dict) -> None:
+        from .repository import PostgresTaskRepository, TaskConflictError
+        repository = PostgresTaskRepository(self.session_factory)
+        task = repository.get(task_id)
+        if task is None or task.type != "agent-command" or task.status != TaskStatus.RUNNING:
+            return
+        try:
+            repository.transition(
+                task_id,
+                {TaskStatus.RUNNING},
+                TaskStatus.SUCCEEDED if succeeded else TaskStatus.FAILED,
+                result=result,
+                error_code=None if succeeded else "AGENT_COMMAND_FAILED",
+                error_message=None if succeeded else str(result.get("message") or result.get("stderr") or "command failed"),
+            )
+        except TaskConflictError:
+            pass
+
+    def cancel_task_commands(self, task_id: str) -> int:
+        now = utcnow()
+        with self.session_factory.begin() as session:
+            rows = session.execute(
+                select(agent_commands)
+                .where(agent_commands.c.task_id == task_id)
+                .where(agent_commands.c.status.in_(["Pending", "Delivered", "Running"]))
+            ).mappings().all()
+            for row in rows:
+                shell_command = row["operation"] == "shell.command"
+                session.execute(
+                    update(agent_commands)
+                    .where(agent_commands.c.id == row["id"])
+                    .values(status="Cancelled", updated_at=now, finished_at=now)
+                )
+                cancel_id = str(uuid.uuid4())
+                session.execute(
+                    agent_commands.insert().values(
+                        id=cancel_id,
+                        task_id=task_id,
+                        agent_id=row["agent_id"],
+                        event="command.cancel" if shell_command else "runtime.operation.cancel",
+                        operation="cancel",
+                        payload={
+                            ("commandId" if shell_command else "operationId"): row["id"]
+                        },
+                        status="Pending",
+                        attempt=1,
+                        delivery_count=0,
+                        deadline=now + timedelta(seconds=30),
+                        result={},
+                        created_at=now,
+                        updated_at=now,
+                        delivered_at=None,
+                        finished_at=None,
+                    )
+                )
+        return len(rows)
+
+
+# Compatibility name used by deployment wiring and focused tests.
+DurableAgentCommandStore = AgentCommandStore

@@ -81,23 +81,6 @@ class PostgresCommandStore:
                 status = result.status
                 exit_code = result.exitCode
 
-            session.execute(
-                delete(command_results).where(
-                    command_results.c.task_uuid == task_uuid,
-                    command_results.c.agent_id == agent_id,
-                )
-            )
-            session.execute(
-                command_results.insert().values(
-                    task_uuid=task_uuid,
-                    agent_id=agent_id,
-                    status=status,
-                    exit_code=exit_code,
-                    stdout=stdout or None,
-                    stderr=stderr or None,
-                )
-            )
-
             command_status = cmd["status"] if cmd else "Dispatching"
             if result.status == "Running" and command_status in {"Pending", "Dispatching"}:
                 next_status = "Running"
@@ -125,6 +108,23 @@ class PostgresCommandStore:
                         created_at=datetime.now(timezone.utc),
                     )
                 )
+
+            session.execute(
+                delete(command_results).where(
+                    command_results.c.task_uuid == task_uuid,
+                    command_results.c.agent_id == agent_id,
+                )
+            )
+            session.execute(
+                command_results.insert().values(
+                    task_uuid=task_uuid,
+                    agent_id=agent_id,
+                    status=status,
+                    exit_code=exit_code,
+                    stdout=stdout or None,
+                    stderr=stderr or None,
+                )
+            )
 
     def list_commands_for_agent(self, device_id: str) -> List[AgentCommandHistoryItem]:
         with self.session_factory() as session:

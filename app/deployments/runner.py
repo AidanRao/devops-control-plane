@@ -5,6 +5,7 @@ import base64
 import logging
 import shlex
 import uuid
+from types import SimpleNamespace
 from typing import Callable, Mapping, Protocol
 
 from ..schemas.rest import CreateCommandRequest
@@ -196,17 +197,47 @@ class DockerDeploymentRunner:
         timeout_seconds: int = 30,
         record_progress: Callable[[Deployment], None] | None = None,
     ):
-        step = DeploymentStep(
-            id=str(uuid.uuid4()),
-            deployment_id=deployment.id,
-            name=name,
-            status="Running",
-            operation_id=str(uuid.uuid4()),
-            operation_type=operation_type,
-            operation_spec=stored_spec if stored_spec is not None else spec,
-            started_at=utcnow(),
+        completed = next(
+            (
+                item
+                for item in reversed(deployment.steps)
+                if item.name == name and item.status == "Succeeded"
+            ),
+            None,
         )
-        deployment.steps.append(step)
+        if completed is not None:
+            return SimpleNamespace(
+                operationId=completed.operation_id,
+                deploymentId=deployment.id,
+                stepId=completed.id,
+                agentId=deployment.target_agent_id,
+                status="Succeeded",
+                code=completed.result_code,
+                message=completed.result_message,
+                details=dict(completed.result_details or {}),
+            )
+        step = next(
+            (
+                item
+                for item in reversed(deployment.steps)
+                if item.name == name and item.status == "Running"
+            ),
+            None,
+        )
+        if step is None:
+            step = DeploymentStep(
+                id=str(uuid.uuid4()),
+                deployment_id=deployment.id,
+                name=name,
+                status="Running",
+                operation_id=str(uuid.uuid4()),
+                operation_type=operation_type,
+                operation_spec=stored_spec if stored_spec is not None else spec,
+                started_at=utcnow(),
+            )
+            deployment.steps.append(step)
+            if record_progress:
+                record_progress(deployment)
         result = await self.executor.execute(
             agent_id=deployment.target_agent_id,
             operation_id=step.operation_id,
@@ -541,6 +572,20 @@ class DockerImageBuildRunner:
         timeout_seconds: int = 900,
         record_progress: Callable[[ImageBuild], None] | None = None,
     ) -> CommandExecutionResult:
+        completed = next(
+            (
+                item
+                for item in reversed(build.steps)
+                if item.name == name and item.status == "Succeeded"
+            ),
+            None,
+        )
+        if completed is not None:
+            return CommandExecutionResult(
+                exit_code=0,
+                stdout=completed.stdout,
+                stderr=completed.stderr,
+            )
         step = ImageBuildStep(
             id=str(uuid.uuid4()),
             build_id=build.id,
@@ -647,4 +692,59 @@ class AgentCommandExecutor:
             exit_code=124,
             stdout=last_stdout,
             stderr=f"command timed out after {timeout_seconds} seconds",
+        )
+
+
+class DurableAgentCommandExecutor:
+    supports_display_commands = True
+
+    def __init__(self, command_store) -> None:
+        self.command_store = command_store
+
+    async def execute(
+        self,
+        agent_id: str,
+        command: str,
+        timeout_seconds: int = 30,
+        display_command: str | None = None,
+    ) -> CommandExecutionResult:
+        task_id = self.command_store.task_id_for_resource("")
+        command_id = str(
+            uuid.uuid5(
+                uuid.NAMESPACE_URL,
+                f"devops-control-plane:{task_id}:{display_command or command}",
+            )
+        )
+        payload = CommandPushPayload(
+            task_uuid=command_id,
+            command=command,
+            correlationId=command_id,
+            timeoutSeconds=timeout_seconds,
+        )
+        self.command_store.enqueue(
+            command_id=command_id,
+            task_id=task_id,
+            agent_id=agent_id,
+            operation="shell.command",
+            event="command.push",
+            payload=payload.model_dump(),
+            timeout_seconds=timeout_seconds,
+        )
+        row = await self.command_store.wait(command_id, timeout_seconds)
+        result = dict(row.get("result") or {})
+        self.command_store.finish_ad_hoc_task(
+            task_id,
+            row.get("status") == "Succeeded",
+            result,
+        )
+        if row.get("status") == "TimedOut":
+            return CommandExecutionResult(
+                exit_code=124,
+                stdout=str(result.get("stdout") or ""),
+                stderr=f"command timed out after {timeout_seconds} seconds",
+            )
+        return CommandExecutionResult(
+            exit_code=int(result.get("exitCode") if result.get("exitCode") is not None else 1),
+            stdout=str(result.get("stdout") or ""),
+            stderr=str(result.get("stderr") or ""),
         )

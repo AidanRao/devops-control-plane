@@ -1,39 +1,45 @@
 from __future__ import annotations
 
-from fastapi import Depends, FastAPI, Request, Response
-from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from sqlalchemy import text
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from dishka.integrations.fastapi import setup_dishka
 
 from .config import settings
 from .api import routes as api_routes
 from .api import auth_routes
 from .api import webhook_routes
-from .db import init_database
-from .deployments import (
-    build_number_store,
-    container_runtime_service,
-    image_build_service,
-    image_registry_sync_scheduler,
-    service_repository,
-)
+from .db import SessionLocal, init_database
+from .deployments.redis_store import BuildNumberStore
+from .deployments.repositories import PostgresServiceRepository
+from .image_builds.services import ImageBuildService
+from .application import container
+from .tasks.service import TaskService
+from .api.dependencies import create_api_dependencies
 from .services.sso_auth import auth_login_url, get_current_user, require_sso_config, require_sso_user
+from .tasks.service import TaskSubmissionError
 from .ws import routes as ws_routes
 
 
 app = FastAPI(title="DevOps Server")
+setup_dishka(container=container, app=app)
+app.state.api_dependencies = create_api_dependencies(container)
+
+
+@app.exception_handler(TaskSubmissionError)
+async def task_submission_exception_handler(request: Request, exc: TaskSubmissionError):
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 
 @app.on_event("startup")
 async def startup() -> None:
     init_database()
-    container_runtime_service.start_resource_history_sampler()
-    image_registry_sync_scheduler.start()
 
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
-    await container_runtime_service.stop_resource_history_sampler()
-    await image_registry_sync_scheduler.stop()
+    container.close()
 
 
 @app.get("/health")
@@ -46,7 +52,14 @@ async def health() -> dict:
 @app.get("/ready")
 async def ready() -> dict:
     """就绪探针"""
-
+    try:
+        with SessionLocal() as session:
+            session.execute(text("SELECT 1"))
+        from .celery_app import celery_app
+        with celery_app.connection_for_read() as connection:
+            connection.ensure_connection(max_retries=1)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="dependencies are not ready") from exc
     return {"status": "ready"}
 
 
@@ -56,15 +69,17 @@ app.include_router(auth_routes.router)
 # REST API 前缀 /api
 app.include_router(
     webhook_routes.create_github_webhook_router(
-        image_build_service,
-        service_repository,
-        build_number_store,
+        container.get(ImageBuildService),
+        container.get(PostgresServiceRepository),
+        container.get(BuildNumberStore),
+        container.get(TaskService),
     ),
     prefix="/api",
 )
 app.include_router(api_routes.router, prefix="/api", dependencies=[Depends(require_sso_user)])
 
-# WebSocket 路由，直接挂在根路径下，路径为 /ws
+# Agent and browser terminal WebSockets stay in the API process. The Celery
+# worker exchanges commands with these connections through PostgreSQL.
 app.include_router(ws_routes.router)
 
 # 静态资源与管理 UI

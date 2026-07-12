@@ -4,7 +4,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import List, Optional, Protocol
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ..db.schema import agents
 
@@ -47,16 +49,38 @@ class PostgresAgentRepository:
             return self._record(row) if row else None
 
     def save_agent(self, record: AgentRecord) -> AgentRecord:
+        values = {
+            "device_id": record.device_id,
+            "remark": _normalize_remark(record.remark),
+            "device_token": record.device_token,
+            "token_expires_at": record.token_expires_at,
+        }
         with self.session_factory.begin() as session:
-            session.execute(delete(agents).where(agents.c.device_id == record.device_id))
-            session.execute(
-                agents.insert().values(
-                    device_id=record.device_id,
-                    remark=_normalize_remark(record.remark),
-                    device_token=record.device_token,
-                    token_expires_at=record.token_expires_at,
+            dialect = session.bind.dialect.name
+            if dialect == "postgresql":
+                statement = postgres_insert(agents).values(**values)
+                statement = statement.on_conflict_do_update(
+                    index_elements=[agents.c.device_id],
+                    set_={key: value for key, value in values.items() if key != "device_id"},
                 )
-            )
+            elif dialect == "sqlite":
+                statement = sqlite_insert(agents).values(**values)
+                statement = statement.on_conflict_do_update(
+                    index_elements=[agents.c.device_id],
+                    set_={key: value for key, value in values.items() if key != "device_id"},
+                )
+            else:
+                existing = session.execute(
+                    select(agents.c.device_id).where(agents.c.device_id == record.device_id)
+                ).first()
+                statement = (
+                    agents.update()
+                    .where(agents.c.device_id == record.device_id)
+                    .values(**{key: value for key, value in values.items() if key != "device_id"})
+                    if existing
+                    else agents.insert().values(**values)
+                )
+            session.execute(statement)
         record.remark = _normalize_remark(record.remark)
         return record
 

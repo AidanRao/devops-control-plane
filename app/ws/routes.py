@@ -37,13 +37,23 @@ from ..schemas.ws import (
 )
 from ..services.commands import update_result
 from ..services.agent_registry import agent_registry
-from ..services.runtime_operations import runtime_operation_service
+from ..services.runtime_operations import RuntimeOperationService
 from ..services.sso_auth import get_current_user
 from ..services.terminal_sessions import terminal_sessions
 from .manager import manager
 
 
 router = APIRouter()
+
+
+def _runtime_operation_service() -> RuntimeOperationService:
+    """Resolve the application-scoped service without publishing a module singleton."""
+    override = globals().get("runtime_operation_service")
+    if override is not None:
+        return override
+    from ..application import container
+
+    return container.get(RuntimeOperationService)
 
 
 @router.websocket("/ws")
@@ -186,7 +196,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             data: Any = await websocket.receive_json()
             await _handle_incoming_event(device_id, data)
     except WebSocketDisconnect:
-        manager.disconnect(device_id)
+        manager.disconnect(device_id, websocket)
 
 
 @router.websocket("/ws/terminal")
@@ -254,6 +264,11 @@ async def _handle_incoming_event(device_id: str, data: Any) -> None:
 
         # 更新任务状态机与内存结果。
         update_result(chunk.task_uuid, chunk.agentId, result)
+        from ..db.session import SessionLocal
+        from ..tasks.commands import DurableAgentCommandStore
+        DurableAgentCommandStore(SessionLocal).append_command_chunk(
+            chunk.task_uuid, chunk.model_dump()
+        )
 
         # 持久化成功后发送 result.ack，供 Agent 记录（MVP 不做重传窗口）。
         ack = ResultAckPayload(
@@ -271,7 +286,7 @@ async def _handle_incoming_event(device_id: str, data: Any) -> None:
             accepted = RuntimeOperationAcceptedPayload.model_validate(payload)
         except Exception:
             return
-        await runtime_operation_service.handle_accepted(accepted)
+        await _runtime_operation_service().handle_accepted(accepted)
         return
 
     if event == "runtime.operation.progress":
@@ -279,7 +294,7 @@ async def _handle_incoming_event(device_id: str, data: Any) -> None:
             progress = RuntimeOperationProgressPayload.model_validate(payload)
         except Exception:
             return
-        await runtime_operation_service.handle_progress(progress)
+        await _runtime_operation_service().handle_progress(progress)
         return
 
     if event == "runtime.operation.result":
@@ -287,7 +302,9 @@ async def _handle_incoming_event(device_id: str, data: Any) -> None:
             result = RuntimeOperationResultPayload.model_validate(payload)
         except Exception:
             return
-        await runtime_operation_service.handle_result(result)
+        service = _runtime_operation_service()
+        await service.handle_result(result)
+        await service.ack(result)
         return
 
     if event == "terminal.session.opened":

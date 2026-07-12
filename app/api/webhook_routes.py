@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 
 from ..config import settings
 from ..deployments.github_webhooks import parse_github_push, verify_github_signature
@@ -12,32 +12,33 @@ def create_github_webhook_router(
     image_build_service,
     service_repository,
     build_number_store,
+    task_service,
 ) -> APIRouter:
     router = APIRouter()
 
     @router.post("/github/webhook")
-    async def github_webhook(request: Request, background_tasks: BackgroundTasks) -> dict:
+    async def github_webhook(request: Request) -> dict:
         body = await request.body()
-        return handle_github_webhook_delivery(
+        return await handle_github_webhook_delivery(
             body=body,
             headers=dict(request.headers),
-            background_tasks=background_tasks,
             image_build_service=image_build_service,
             service_repository=service_repository,
             build_number_store=build_number_store,
+            task_service=task_service,
         )
 
     return router
 
 
-def handle_github_webhook_delivery(
+async def handle_github_webhook_delivery(
     *,
     body: bytes,
     headers: dict,
-    background_tasks: BackgroundTasks,
     image_build_service,
     service_repository,
     build_number_store,
+    task_service,
 ) -> dict:
     normalized_headers = {str(key).lower(): value for key, value in headers.items()}
     event_name = normalized_headers.get("x-github-event", "")
@@ -111,8 +112,24 @@ def handle_github_webhook_delivery(
         except ValueError as exc:
             skipped.append({"service_id": service.id, "reason": str(exc)})
             continue
-        background_tasks.add_task(image_build_service.run_build_job, build.id)
-        queued.append({"service_id": service.id, "build_id": build.id})
+        try:
+            task = task_service.submit(
+                celery_task_name="devops.run_image_build",
+                task_type="image-build",
+                resource_type="image-build",
+                resource_id=build.id,
+                payload={
+                    "project_id": service.project_id,
+                    "service_id": service.id,
+                    "trigger": "github-webhook",
+                    "delivery_id": delivery_id,
+                },
+                idempotency_key=f"github:{delivery_id}:{service.id}",
+            )
+        except Exception:
+            build_number_store.release_delivery(delivery_id)
+            raise
+        queued.append({"service_id": service.id, "build_id": build.id, "task_id": task.id})
     return {
         "status": "queued" if queued else "skipped",
         "queued": queued,

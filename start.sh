@@ -88,5 +88,6 @@ if [[ -d "frontend" ]]; then
   fi
 fi
 
-log "Starting server on http://127.0.0.1:${PORT}/ui"
-exec python -m uvicorn app.main:app --reload --host 0.0.0.0 --port "${PORT}"
+log "Starting API and task worker on http://127.0.0.1:${PORT}/ui"
+export UVICORN_RELOAD=1
+exec python -m app.process_manager

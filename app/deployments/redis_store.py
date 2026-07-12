@@ -11,6 +11,9 @@ class BuildNumberStore(Protocol):
     def claim_delivery(self, delivery_id: str, ttl_seconds: int) -> bool:
         raise NotImplementedError
 
+    def release_delivery(self, delivery_id: str) -> None:
+        raise NotImplementedError
+
 
 @dataclass
 class InMemoryBuildNumberStore:
@@ -28,6 +31,9 @@ class InMemoryBuildNumberStore:
             return False
         self.deliveries.add(delivery_id)
         return True
+
+    def release_delivery(self, delivery_id: str) -> None:
+        self.deliveries.discard(delivery_id)
 
 
 class RedisBuildNumberStore:
@@ -50,6 +56,9 @@ class RedisBuildNumberStore:
         except Exception as exc:
             raise RuntimeError("redis is unavailable") from exc
 
+    def release_delivery(self, delivery_id: str) -> None:
+        self.client.delete(f"github-webhook:delivery:{delivery_id}")
+
     def _counter_key(self, service_id: str) -> str:
         return f"image-build:service:{service_id}:counter"
 
@@ -62,4 +71,7 @@ class UnavailableBuildNumberStore:
         raise RuntimeError(self.reason)
 
     def claim_delivery(self, delivery_id: str, ttl_seconds: int) -> bool:
+        raise RuntimeError(self.reason)
+
+    def release_delivery(self, delivery_id: str) -> None:
         raise RuntimeError(self.reason)

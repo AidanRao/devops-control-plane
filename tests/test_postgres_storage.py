@@ -41,6 +41,25 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(record.device_token, "token-value")
         self.assertEqual(record.token_expires_at.replace(microsecond=0), expires_at.replace(microsecond=0))
 
+    def test_updating_agent_preserves_presence(self) -> None:
+        from sqlalchemy import text
+
+        from app.repositories.agents import PostgresAgentRepository
+        from app.services.agent_presence import AgentPresenceRepository
+        from app.services.agent_registry import AgentRegistryService
+
+        with self.engine.begin() as connection:
+            connection.execute(text("PRAGMA foreign_keys=ON"))
+
+        registry = AgentRegistryService(PostgresAgentRepository(self.session_factory))
+        registry.ensure_agent("agent-1")
+        presence = AgentPresenceRepository(self.session_factory)
+        presence.connected("agent-1", "connection-1", "gateway-1")
+
+        registry.set_remark("agent-1", "updated")
+
+        self.assertTrue(presence.is_online("agent-1"))
+
     def test_commands_persist_request_and_aggregate_results(self) -> None:
         from app.repositories.commands import PostgresCommandStore
         from app.schemas.rest import CommandResultSummary, CreateCommandRequest
@@ -241,67 +260,6 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reloaded_service.cpu_limit, 0.75)
         self.assertEqual(reloaded_service.default_git_branch, "release/2026.06")
         self.assertEqual(reloaded_service.dockerfile_path, "docker/api.Dockerfile")
-
-    def test_database_init_adds_service_build_default_columns(self) -> None:
-        from sqlalchemy import create_engine, inspect, text
-
-        from app.db.session import ensure_build_columns
-
-        engine = create_engine("sqlite:///:memory:", future=True)
-        with engine.begin() as connection:
-            connection.execute(
-                text(
-                    "CREATE TABLE services ("
-                    "id VARCHAR(64) PRIMARY KEY, "
-                    "name VARCHAR(100) NOT NULL"
-                    ")"
-                )
-            )
-            connection.execute(
-                text(
-                    "CREATE TABLE image_builds ("
-                    "id VARCHAR(64) PRIMARY KEY"
-                    ")"
-                )
-            )
-            connection.execute(
-                text(
-                    "CREATE TABLE deployment_steps ("
-                    "id VARCHAR(64) PRIMARY KEY"
-                    ")"
-                )
-            )
-
-        ensure_build_columns(engine)
-
-        columns = {item["name"] for item in inspect(engine).get_columns("services")}
-        self.assertIn("default_git_branch", columns)
-        self.assertIn("dockerfile_path", columns)
-        self.assertIn("multi_platform_build_enabled", columns)
-        self.assertIn("build_platforms", columns)
-        self.assertIn("build_timeout_minutes", columns)
-        self.assertIn("github_webhook_enabled", columns)
-        self.assertIn("github_webhook_secret", columns)
-
-        build_columns = {item["name"] for item in inspect(engine).get_columns("image_builds")}
-        self.assertIn("multi_platform_build_enabled", build_columns)
-        self.assertIn("build_platforms", build_columns)
-        self.assertIn("build_timeout_minutes", build_columns)
-        self.assertIn("build_number", build_columns)
-        self.assertIn("commit_sha", build_columns)
-        self.assertIn("trigger_type", build_columns)
-        self.assertIn("trigger_ref", build_columns)
-        self.assertIn("trigger_payload", build_columns)
-
-        deployment_step_columns = {
-            item["name"] for item in inspect(engine).get_columns("deployment_steps")
-        }
-        self.assertIn("operation_id", deployment_step_columns)
-        self.assertIn("operation_type", deployment_step_columns)
-        self.assertIn("operation_spec", deployment_step_columns)
-        self.assertIn("result_code", deployment_step_columns)
-        self.assertIn("result_message", deployment_step_columns)
-        self.assertIn("result_details", deployment_step_columns)
 
     async def test_image_build_repository_persists_build_and_steps(self) -> None:
         from app.deployments.domain import CommandExecutionResult

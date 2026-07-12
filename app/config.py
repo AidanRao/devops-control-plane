@@ -29,7 +29,10 @@ class Settings:
         "DATABASE_URL",
         "postgresql+psycopg://postgres:123456@127.0.0.1:54350/devops_control_plane",
     )
-    REDIS_URL: str = os.getenv("REDIS_URL", "redis://127.0.0.1:63790/0")
+    CELERY_BROKER_URL: str = os.getenv("CELERY_BROKER_URL", "redis://127.0.0.1:63790/0")
+    CELERY_VISIBILITY_TIMEOUT_SECONDS: int = int(
+        os.getenv("CELERY_VISIBILITY_TIMEOUT_SECONDS", "10800")
+    )
     GITHUB_WEBHOOK_DELIVERY_TTL_SECONDS: int = int(
         os.getenv("GITHUB_WEBHOOK_DELIVERY_TTL_SECONDS", "86400")
     )

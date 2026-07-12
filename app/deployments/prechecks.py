@@ -86,6 +86,9 @@ class BuildPrecheckTask:
     created_at: datetime = field(default_factory=utcnow)
     updated_at: datetime = field(default_factory=utcnow)
     finished_at: datetime | None = None
+    progress_callback: Callable[[BuildPrecheckTask], None] | None = field(
+        default=None, repr=False, compare=False
+    )
 
 
 class InMemoryBuildPrecheckStore:
@@ -97,6 +100,8 @@ class InMemoryBuildPrecheckStore:
         with self._lock:
             self.prune()
             self._tasks[task.id] = task
+            if task.progress_callback is not None:
+                task.progress_callback(task)
             return task
 
     def get(self, task_id: str) -> Optional[BuildPrecheckTask]:
@@ -142,13 +147,18 @@ class BuildPrecheckService:
     def get(self, task_id: str) -> Optional[BuildPrecheckTask]:
         return self.store.get(task_id)
 
-    async def run(self, task_id: str) -> BuildPrecheckTask:
+    async def run(
+        self,
+        task_id: str,
+        progress_callback: Callable[[BuildPrecheckTask], None] | None = None,
+    ) -> BuildPrecheckTask:
         task = self.store.get(task_id)
         if task is None:
             raise KeyError("build precheck not found")
         if task.status in {"Succeeded", "Failed"}:
             return task
 
+        task.progress_callback = progress_callback
         task.status = "Running"
         task.updated_at = utcnow()
         self.store.save(task)
@@ -257,6 +267,8 @@ class BuildPrecheckService:
     async def _run_agent_online(self, task: BuildPrecheckTask) -> bool:
         item = self._item(task, "agent_online")
         item.status = "Running"
+        self._refresh_group_statuses(task)
+        self.store.save(task)
         if self.agent_online(task.input.agent_id):
             item.status = "Succeeded"
             self._refresh_group_statuses(task)

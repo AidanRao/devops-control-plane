@@ -1,3 +1,5 @@
+import asyncio
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Optional
@@ -39,12 +41,65 @@ class ConnectionManager:
         # browser terminal ws 按 session 维度附着。
         self.terminal_clients: Dict[str, Dict[int, WebSocket]] = {}
         self.terminal_client_session: Dict[int, str] = {}
+        self.command_consumers: Dict[str, asyncio.Task] = {}
+        self.connection_ids: Dict[str, str] = {}
 
     async def register(self, device_id: str, websocket: WebSocket) -> None:
+        old = self.command_consumers.pop(device_id, None)
+        if old is not None:
+            old.cancel()
         self.active_connections[device_id] = websocket
+        connection_id = str(uuid.uuid4())
+        self.connection_ids[device_id] = connection_id
+        from ..db.session import SessionLocal
+        from ..services.agent_presence import AgentPresenceRepository, api_instance_id
+        AgentPresenceRepository(SessionLocal).connected(device_id, connection_id, api_instance_id)
+        self.command_consumers[device_id] = asyncio.create_task(
+            self._consume_agent_commands(device_id, websocket)
+        )
 
-    def disconnect(self, device_id: str) -> None:
+    def disconnect(self, device_id: str, websocket: WebSocket | None = None) -> None:
+        if websocket is not None and self.active_connections.get(device_id) is not websocket:
+            return
         self.active_connections.pop(device_id, None)
+        connection_id = self.connection_ids.pop(device_id, None)
+        if connection_id:
+            from ..db.session import SessionLocal
+            from ..services.agent_presence import AgentPresenceRepository
+            AgentPresenceRepository(SessionLocal).disconnected(device_id, connection_id)
+        consumer = self.command_consumers.pop(device_id, None)
+        if consumer is not None:
+            consumer.cancel()
+
+    async def _consume_agent_commands(self, device_id: str, websocket: WebSocket) -> None:
+        from ..db.session import SessionLocal
+        from ..tasks.commands import AgentCommandStore
+
+        command_store = AgentCommandStore(SessionLocal)
+
+        try:
+            while self.active_connections.get(device_id) is websocket:
+                commands = await asyncio.to_thread(command_store.claim_pending, device_id)
+                for command in commands:
+                    try:
+                        await websocket.send_json(
+                            {
+                                "type": "event",
+                                "event": command["event"],
+                                "payload": command["payload"],
+                            }
+                        )
+                    except Exception:
+                        await asyncio.to_thread(command_store.release_delivery, command["id"])
+                        raise
+                await asyncio.sleep(0.5 if commands else 1.0)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # The Agent reconnect loop and JetStream redelivery recover both the
+            # connection and any command that was not acknowledged.
+            if self.active_connections.get(device_id) is websocket:
+                await websocket.close(code=1011)
 
     async def send_json(self, device_id: str, message: dict) -> None:
         ws = self.active_connections.get(device_id)
@@ -175,6 +230,15 @@ class ConnectionManager:
         meta.last_heartbeat = datetime.now(timezone.utc)
         if metrics is not None:
             meta.last_metrics = metrics
+        connection_id = self.connection_ids.get(device_id)
+        if connection_id:
+            from ..db.session import SessionLocal
+            from ..services.agent_presence import AgentPresenceRepository
+            AgentPresenceRepository(SessionLocal).heartbeat(
+                device_id,
+                connection_id,
+                metrics.model_dump() if metrics is not None else None,
+            )
 
     def get_last_heartbeat(self, device_id: str) -> Optional[datetime]:
         meta = self.meta.get(device_id)

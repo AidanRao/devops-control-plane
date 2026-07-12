@@ -1,11 +1,25 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
+from celery import Celery
+from dishka import Container, Provider, Scope, make_container, provide
+from sqlalchemy.orm import sessionmaker
+
+from ..config import Settings, settings
 from ..db.session import SessionLocal
 from ..image_registries import ImageRegistryService, create_registry_client
-from ..image_registries.scheduler import ImageRegistrySyncScheduler
-from ..config import settings
 from ..image_registries.repositories import PostgresImageRegistryRepository
-from ..services.runtime_operations import runtime_operation_service
+from ..services.runtime_operations import (
+    RuntimeOperationService,
+)
+from ..tasks.commands import DurableAgentCommandStore
+from ..tasks.repository import PostgresTaskRepository
+from ..tasks.service import TaskService
+from ..runtime.services import ContainerRuntimeService, PostgresContainerResourceHistoryStore
+from .github_app import GitHubAppClient
+from .prechecks import BuildPrecheckService, InMemoryBuildPrecheckStore
+from .redis_store import BuildNumberStore, RedisBuildNumberStore, UnavailableBuildNumberStore
 from .repositories import (
     PostgresDeploymentRepository,
     PostgresImageBuildRepository,
@@ -15,127 +29,326 @@ from .repositories import (
     PostgresServiceEnvironmentRepository,
     PostgresServiceRepository,
 )
-from .runner import AgentCommandExecutor, DockerDeploymentRunner, DockerImageBuildRunner
-from .github_app import GitHubAppClient
-from .services import (
-    DeploymentService,
-    ImageBuildService,
-    ProjectEnvironmentService,
-    ProjectNetworkService,
-    ProjectService,
-    ServiceService,
-)
-from .containers import ContainerRuntimeService, InMemoryContainerResourceHistoryStore
-from .prechecks import BuildPrecheckService, InMemoryBuildPrecheckStore
-from .redis_store import RedisBuildNumberStore, UnavailableBuildNumberStore
+from .runner import DurableAgentCommandExecutor, DockerDeploymentRunner, DockerImageBuildRunner
+from ..deployment_jobs.services import DeploymentService
+from ..image_builds.services import ImageBuildService
+from ..projects.services import ProjectEnvironmentService, ProjectNetworkService, ProjectService
+from ..service_catalog.services import ServiceService
 
 
-def _build_number_store():
-    try:
-        import redis
-    except ImportError:
-        return UnavailableBuildNumberStore("redis dependency is not installed")
-    client = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
-    return RedisBuildNumberStore(client)
+class ApplicationProvider(Provider):
+    scope = Scope.APP
+
+    def __init__(
+        self,
+        *,
+        session_factory: sessionmaker,
+        app_settings: Settings,
+        celery: Celery,
+        registry_client_factory: Callable,
+        runtime_operation_service: RuntimeOperationService | None,
+    ) -> None:
+        super().__init__()
+        self._session_factory = session_factory
+        self._settings = app_settings
+        self._celery = celery
+        self._registry_client_factory = registry_client_factory
+        self._runtime_operation_service = runtime_operation_service
+
+    @provide
+    def session_factory(self) -> sessionmaker:
+        return self._session_factory
+
+    @provide
+    def app_settings(self) -> Settings:
+        return self._settings
+
+    @provide
+    def celery(self) -> Celery:
+        return self._celery
+
+    @provide
+    def project_repository(self, factory: sessionmaker) -> PostgresProjectRepository:
+        return PostgresProjectRepository(factory)
+
+    @provide
+    def project_environment_repository(self, factory: sessionmaker) -> PostgresProjectEnvironmentRepository:
+        return PostgresProjectEnvironmentRepository(factory)
+
+    @provide
+    def project_network_repository(self, factory: sessionmaker) -> PostgresProjectNetworkRepository:
+        return PostgresProjectNetworkRepository(factory)
+
+    @provide
+    def service_repository(self, factory: sessionmaker) -> PostgresServiceRepository:
+        return PostgresServiceRepository(factory)
+
+    @provide
+    def service_environment_repository(self, factory: sessionmaker) -> PostgresServiceEnvironmentRepository:
+        return PostgresServiceEnvironmentRepository(factory)
+
+    @provide
+    def deployment_repository(self, factory: sessionmaker) -> PostgresDeploymentRepository:
+        return PostgresDeploymentRepository(factory)
+
+    @provide
+    def image_build_repository(self, factory: sessionmaker) -> PostgresImageBuildRepository:
+        return PostgresImageBuildRepository(factory)
+
+    @provide
+    def image_registry_repository(self, factory: sessionmaker) -> PostgresImageRegistryRepository:
+        return PostgresImageRegistryRepository(factory)
+
+    @provide
+    def task_repository(self, factory: sessionmaker) -> PostgresTaskRepository:
+        return PostgresTaskRepository(factory)
+
+    @provide
+    def command_store(self, factory: sessionmaker) -> DurableAgentCommandStore:
+        return DurableAgentCommandStore(factory)
+
+    @provide
+    def command_executor(self, store: DurableAgentCommandStore) -> DurableAgentCommandExecutor:
+        return DurableAgentCommandExecutor(store)
+
+    @provide
+    def container_resource_history_store(
+        self, factory: sessionmaker
+    ) -> PostgresContainerResourceHistoryStore:
+        return PostgresContainerResourceHistoryStore(factory)
+
+    @provide
+    def precheck_store(self) -> InMemoryBuildPrecheckStore:
+        return InMemoryBuildPrecheckStore()
+
+    @provide
+    def project_service(
+        self,
+        repository: PostgresProjectRepository,
+        environment_repository: PostgresProjectEnvironmentRepository,
+    ) -> ProjectService:
+        return ProjectService(repository, environment_repository)
+
+    @provide
+    def project_network_service(
+        self,
+        repository: PostgresProjectNetworkRepository,
+        project_repository: PostgresProjectRepository,
+        environment_repository: PostgresProjectEnvironmentRepository,
+    ) -> ProjectNetworkService:
+        return ProjectNetworkService(repository, project_repository, environment_repository)
+
+    @provide
+    def project_environment_service(
+        self,
+        repository: PostgresProjectEnvironmentRepository,
+        project_repository: PostgresProjectRepository,
+        network_service: ProjectNetworkService,
+    ) -> ProjectEnvironmentService:
+        return ProjectEnvironmentService(
+            repository,
+            project_repository,
+            on_environment_created=network_service.ensure_environment_networks,
+        )
+
+    @provide
+    def image_registry_service(
+        self,
+        repository: PostgresImageRegistryRepository,
+    ) -> ImageRegistryService:
+        return ImageRegistryService(
+            repository,
+            client_factory=self._registry_client_factory,
+        )
+
+    @provide
+    def service_service(
+        self,
+        repository: PostgresServiceRepository,
+        project_repository: PostgresProjectRepository,
+        project_environment_repository: PostgresProjectEnvironmentRepository,
+        service_environment_repository: PostgresServiceEnvironmentRepository,
+        image_registry_service: ImageRegistryService,
+        network_repository: PostgresProjectNetworkRepository,
+        session_factory: sessionmaker,
+    ) -> ServiceService:
+        return ServiceService(
+            repository,
+            project_repository,
+            project_environment_repository,
+            service_environment_repository,
+            agent_exists=self._agent_exists,
+            image_registry_service=image_registry_service,
+            network_repository=network_repository,
+        )
+
+    @provide
+    def runtime_operation_service(
+        self,
+        command_store: DurableAgentCommandStore,
+    ) -> RuntimeOperationService:
+        return self._runtime_operation_service or RuntimeOperationService(
+            command_store=command_store
+        )
+
+    @provide
+    def deployment_runner(self, service: RuntimeOperationService) -> DockerDeploymentRunner:
+        return DockerDeploymentRunner(service)
+
+    @provide
+    def image_build_runner(self, executor: DurableAgentCommandExecutor) -> DockerImageBuildRunner:
+        return DockerImageBuildRunner(executor)
+
+    @provide
+    def github_app_client(self, app_settings: Settings) -> GitHubAppClient:
+        return GitHubAppClient(
+            app_settings.GITHUB_APP_ID,
+            app_settings.GITHUB_APP_PRIVATE_KEY,
+            app_settings.GITHUB_API_URL,
+        )
+
+    @provide
+    def build_number_store(self, app_settings: Settings) -> BuildNumberStore:
+        try:
+            import redis
+        except ImportError:
+            return UnavailableBuildNumberStore("redis dependency is not installed")
+        client = redis.Redis.from_url(
+            app_settings.CELERY_BROKER_URL,
+            decode_responses=True,
+        )
+        return RedisBuildNumberStore(client)
+
+    @provide
+    def build_precheck_service(
+        self,
+        store: InMemoryBuildPrecheckStore,
+        executor: DurableAgentCommandExecutor,
+        github_client: GitHubAppClient,
+        session_factory: sessionmaker,
+    ) -> BuildPrecheckService:
+        return BuildPrecheckService(
+            store,
+            executor,
+            agent_exists=self._agent_exists,
+            agent_online=self._agent_online(session_factory),
+            github_credentials=github_client,
+        )
+
+    @provide
+    def container_runtime_service(
+        self,
+        service_repository: PostgresServiceRepository,
+        project_repository: PostgresProjectRepository,
+        service_environment_repository: PostgresServiceEnvironmentRepository,
+        project_environment_repository: PostgresProjectEnvironmentRepository,
+        executor: DurableAgentCommandExecutor,
+        history_store: PostgresContainerResourceHistoryStore,
+        session_factory: sessionmaker,
+    ) -> ContainerRuntimeService:
+        return ContainerRuntimeService(
+            service_repository,
+            project_repository,
+            service_environment_repository,
+            project_environment_repository,
+            executor,
+            agent_online=self._agent_online(session_factory),
+            history_store=history_store,
+        )
+
+    @provide
+    def deployment_service(
+        self,
+        repository: PostgresDeploymentRepository,
+        service_repository: PostgresServiceRepository,
+        service_environment_repository: PostgresServiceEnvironmentRepository,
+        project_repository: PostgresProjectRepository,
+        runner: DockerDeploymentRunner,
+        image_registry_service: ImageRegistryService,
+        session_factory: sessionmaker,
+    ) -> DeploymentService:
+        return DeploymentService(
+            repository,
+            service_repository,
+            service_environment_repository,
+            project_repository,
+            runner,
+            agent_online=self._agent_online(session_factory),
+            image_registry_service=image_registry_service,
+        )
+
+    @provide
+    def image_build_service(
+        self,
+        repository: PostgresImageBuildRepository,
+        service_repository: PostgresServiceRepository,
+        project_repository: PostgresProjectRepository,
+        runner: DockerImageBuildRunner,
+        image_registry_service: ImageRegistryService,
+        github_client: GitHubAppClient,
+        build_number_store: BuildNumberStore,
+        session_factory: sessionmaker,
+    ) -> ImageBuildService:
+        return ImageBuildService(
+            repository,
+            service_repository,
+            project_repository,
+            runner,
+            agent_online=self._agent_online(session_factory),
+            image_registry_service=image_registry_service,
+            github_credentials=github_client,
+            build_number_store=build_number_store,
+        )
+
+    @provide
+    def task_service(
+        self,
+        repository: PostgresTaskRepository,
+        celery: Celery,
+    ) -> TaskService:
+        return TaskService(repository, celery)
+
+    @staticmethod
+    def _agent_exists(agent_id: str) -> bool:
+        if not agent_id:
+            return False
+        from ..services.agent_registry import agent_registry
+        from ..ws.manager import manager
+
+        return (
+            manager.has_connection(agent_id)
+            or manager.has_valid_token(agent_id)
+            or agent_registry.get_agent(agent_id) is not None
+        )
+
+    @staticmethod
+    def _agent_online(session_factory: sessionmaker) -> Callable[[str], bool]:
+        def check(agent_id: str) -> bool:
+            from ..services.agent_presence import AgentPresenceRepository
+
+            return AgentPresenceRepository(session_factory).is_online(agent_id)
+
+        return check
 
 
-def _agent_exists(agent_id: str) -> bool:
-    if not agent_id:
-        return False
-    from ..services.agent_registry import agent_registry
-    from ..ws.manager import manager
+def create_application_container(
+    *,
+    session_factory: sessionmaker = SessionLocal,
+    app_settings: Settings = settings,
+    celery: Celery | None = None,
+    registry_client_factory: Callable = create_registry_client,
+    runtime_operation_service: RuntimeOperationService | None = None,
+) -> Container:
+    if celery is None:
+        from ..celery_app import celery_app
 
-    return (
-        manager.has_connection(agent_id)
-        or manager.has_valid_token(agent_id)
-        or agent_registry.get_agent(agent_id) is not None
+        celery = celery_app
+    return make_container(
+        ApplicationProvider(
+            session_factory=session_factory,
+            app_settings=app_settings,
+            celery=celery,
+            registry_client_factory=registry_client_factory,
+            runtime_operation_service=runtime_operation_service,
+        )
     )
-
-
-def _agent_online(agent_id: str) -> bool:
-    from ..ws.manager import manager
-
-    return manager.has_connection(agent_id)
-
-
-project_repository = PostgresProjectRepository(SessionLocal)
-project_environment_repository = PostgresProjectEnvironmentRepository(SessionLocal)
-project_network_repository = PostgresProjectNetworkRepository(SessionLocal)
-service_repository = PostgresServiceRepository(SessionLocal)
-service_environment_repository = PostgresServiceEnvironmentRepository(SessionLocal)
-deployment_repository = PostgresDeploymentRepository(SessionLocal)
-image_build_repository = PostgresImageBuildRepository(SessionLocal)
-image_registry_repository = PostgresImageRegistryRepository(SessionLocal)
-
-project_service = ProjectService(project_repository, project_environment_repository)
-project_network_service = ProjectNetworkService(
-    project_network_repository,
-    project_repository,
-    project_environment_repository,
-)
-project_environment_service = ProjectEnvironmentService(
-    project_environment_repository,
-    project_repository,
-    on_environment_created=project_network_service.ensure_environment_networks,
-)
-image_registry_service = ImageRegistryService(
-    image_registry_repository,
-    client_factory=create_registry_client,
-)
-image_registry_sync_scheduler = ImageRegistrySyncScheduler(
-    image_registry_service,
-    interval_seconds=settings.IMAGE_REGISTRY_SYNC_INTERVAL_SECONDS,
-)
-service_service = ServiceService(
-    service_repository,
-    project_repository,
-    project_environment_repository,
-    service_environment_repository,
-    agent_exists=_agent_exists,
-    image_registry_service=image_registry_service,
-    network_repository=project_network_repository,
-)
-deployment_runner = DockerDeploymentRunner(runtime_operation_service)
-image_build_runner = DockerImageBuildRunner(AgentCommandExecutor())
-github_app_client = GitHubAppClient(
-    settings.GITHUB_APP_ID,
-    settings.GITHUB_APP_PRIVATE_KEY,
-    settings.GITHUB_API_URL,
-)
-build_number_store = _build_number_store()
-build_precheck_service = BuildPrecheckService(
-    InMemoryBuildPrecheckStore(),
-    AgentCommandExecutor(),
-    agent_exists=_agent_exists,
-    agent_online=_agent_online,
-    github_credentials=github_app_client,
-)
-container_resource_history_store = InMemoryContainerResourceHistoryStore()
-container_runtime_service = ContainerRuntimeService(
-    service_repository,
-    project_repository,
-    service_environment_repository,
-    project_environment_repository,
-    AgentCommandExecutor(),
-    agent_online=_agent_online,
-    history_store=container_resource_history_store,
-)
-deployment_service = DeploymentService(
-    deployment_repository,
-    service_repository,
-    service_environment_repository,
-    project_repository,
-    deployment_runner,
-    agent_online=_agent_online,
-    image_registry_service=image_registry_service,
-)
-image_build_service = ImageBuildService(
-    image_build_repository,
-    service_repository,
-    project_repository,
-    image_build_runner,
-    agent_online=_agent_online,
-    image_registry_service=image_registry_service,
-    github_credentials=github_app_client,
-    build_number_store=build_number_store,
-)

@@ -6,6 +6,7 @@ PyNaCl==1.6.2
 PyYAML==6.0.3
 SQLAlchemy==2.0.51
 psycopg[binary]==3.3.4
-redis==8.0.1
+celery[redis]==5.5.3
+dishka==1.10.1
 PyJWT[crypto]==2.10.1
 starlette==1.0.0

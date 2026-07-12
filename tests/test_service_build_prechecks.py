@@ -124,6 +124,37 @@ class BuildPrecheckServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(task.groups[0].items[0].status, "Failed")
         self.assertEqual(executor.commands, [])
 
+    async def test_reports_running_and_completed_item_progress(self):
+        executor = FakeExecutor([])
+        service = BuildPrecheckService(
+            InMemoryBuildPrecheckStore(),
+            executor,
+            agent_exists=lambda value: True,
+            agent_online=lambda value: False,
+        )
+        snapshots = []
+
+        await service.run(
+            service.start(BuildPrecheckInput(
+                agent_id="agent-1",
+                github_installation_id=101,
+                github_repository_id=202,
+                github_repository_full_name="billing/api",
+                git_ref="main",
+                dockerfile_path="Dockerfile",
+                build_context_dir=".",
+            )).id,
+            lambda task: snapshots.append([
+                item.status for group in task.groups for item in group.items
+            ]),
+        )
+
+        self.assertGreaterEqual(len(snapshots), 3)
+        self.assertEqual(snapshots[0], ["Pending"] * 9)
+        self.assertEqual(snapshots[1][0], "Running")
+        self.assertEqual(snapshots[-1][0], "Failed")
+        self.assertEqual(snapshots[-1][1:], ["Skipped"] * 8)
+
     async def test_rejects_repository_escape_paths(self):
         service = BuildPrecheckService(
             InMemoryBuildPrecheckStore(),
