@@ -20,14 +20,14 @@ def run_deployment(
     task = _start_task(task_id)
     if task is None or task.status in {TaskStatus.CANCELLED, TaskStatus.SUCCEEDED}:
         return {}
-    deployment = deployment_service.get_deployment(task.resource_id)
-    if deployment is None:
-        raise ValueError("deployment not found")
-    if deployment.status in {"Pending", "Failed", "Cancelled"}:
-        deployment.status = "Running"
-        deployment_service.repository.save_deployment(deployment)
     token = current_task_id.set(task_id)
     try:
+        deployment = deployment_service.get_deployment(task.resource_id)
+        if deployment is None:
+            raise ValueError("deployment not found")
+        if deployment.status in {"Pending", "Failed", "Cancelled"}:
+            deployment.status = "Running"
+            deployment_service.repository.save_deployment(deployment)
         deployment = asyncio.run(deployment_service.run_deployment_job(deployment.id))
         result = {"deployment_id": deployment.id, "status": deployment.status}
         _finish(task_id, deployment.status, result)
@@ -39,4 +39,3 @@ def run_deployment(
         raise
     finally:
         current_task_id.reset(token)
-

@@ -29,6 +29,10 @@ celery_app.conf.update(
         "devops.run_image_build": {"soft_time_limit": 7200, "time_limit": 7500},
         "devops.run_deployment": {"soft_time_limit": 2700, "time_limit": 3000},
         "devops.run_build_precheck": {"soft_time_limit": 1200, "time_limit": 1500},
+        "devops.sample_container_resources": {
+            "soft_time_limit": 20,
+            "time_limit": 25,
+        },
     },
     timezone="Asia/Shanghai",
     beat_schedule={
@@ -39,6 +43,7 @@ celery_app.conf.update(
         "sample-container-resources": {
             "task": "devops.sample_container_resources",
             "schedule": 30.0,
+            "options": {"expires": 25},
         },
     },
 )

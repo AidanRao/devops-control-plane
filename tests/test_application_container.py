@@ -57,6 +57,7 @@ def test_worker_process_replaces_inherited_dishka_container(monkeypatch):
     child = object()
     fake_app = SimpleNamespace(conf={"dishka_container": inherited})
     monkeypatch.setattr(celery_tasks, "init_database", lambda: None)
+    monkeypatch.setattr(celery_tasks, "reconcile_persisted_tasks", lambda _factory: 0)
     monkeypatch.setattr(celery_tasks, "current_app", fake_app)
     monkeypatch.setattr(celery_tasks, "create_application_container", lambda: child)
 

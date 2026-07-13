@@ -5,12 +5,38 @@ from fastapi import APIRouter, Depends, HTTPException
 from ..image_builds.prechecks import create_precheck_groups
 from ..image_builds.schemas import BuildPrecheckRequest, BuildPrecheckView
 from .dependencies import get_task_repository, get_task_service
-from .domain import TaskStatus
+from .domain import TaskStatus, utcnow
 from .repository import PostgresTaskRepository
+from .schemas import TaskBacklogByTypeView, TaskBacklogView
 from .service import TaskService
 
 
 router = APIRouter()
+
+
+@router.get("/tasks/backlog", response_model=TaskBacklogView)
+async def get_task_backlog_endpoint(
+    repository: PostgresTaskRepository = Depends(get_task_repository),
+) -> TaskBacklogView:
+    backlog = repository.get_backlog()
+    return TaskBacklogView(
+        pending=backlog.pending,
+        running=backlog.running,
+        cancelling=backlog.cancelling,
+        active=backlog.active,
+        oldestPendingAt=backlog.oldest_pending_at,
+        generatedAt=utcnow(),
+        byType=[
+            TaskBacklogByTypeView(
+                type=item.type,
+                pending=item.pending,
+                running=item.running,
+                cancelling=item.cancelling,
+                active=item.active,
+            )
+            for item in backlog.by_type
+        ],
+    )
 
 
 @router.post("/service-build-prechecks", response_model=BuildPrecheckView)
@@ -151,6 +177,7 @@ __all__ = [
     "cancel_unified_task_endpoint",
     "create_service_build_precheck_endpoint",
     "get_service_build_precheck_endpoint",
+    "get_task_backlog_endpoint",
     "get_unified_task_endpoint",
     "retry_unified_task_endpoint",
     "router",

@@ -3,11 +3,18 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from .models import tasks
-from .domain import TERMINAL_STATUSES, Task, TaskStatus, utcnow
+from .domain import (
+    TERMINAL_STATUSES,
+    Task,
+    TaskBacklog,
+    TaskBacklogByType,
+    TaskStatus,
+    utcnow,
+)
 
 
 class TaskConflictError(RuntimeError):
@@ -60,6 +67,49 @@ class PostgresTaskRepository:
                 select(tasks).where(tasks.c.idempotency_key == key)
             ).mappings().first()
             return self._from_row(row) if row else None
+
+    def get_backlog(self) -> TaskBacklog:
+        active_statuses = {
+            TaskStatus.PENDING,
+            TaskStatus.RUNNING,
+            TaskStatus.CANCELLING,
+        }
+        with self.session_factory() as session:
+            grouped_rows = session.execute(
+                select(tasks.c.type, tasks.c.status, func.count().label("count"))
+                .where(tasks.c.status.in_([status.value for status in active_statuses]))
+                .group_by(tasks.c.type, tasks.c.status)
+                .order_by(tasks.c.type)
+            ).mappings().all()
+            oldest_pending_at = session.scalar(
+                select(func.min(tasks.c.created_at)).where(
+                    tasks.c.status == TaskStatus.PENDING.value
+                )
+            )
+
+        totals = {status.value: 0 for status in active_statuses}
+        grouped: dict[str, dict[str, int]] = {}
+        for row in grouped_rows:
+            count = int(row["count"])
+            status = str(row["status"])
+            totals[status] += count
+            grouped.setdefault(str(row["type"]), {})[status] = count
+
+        return TaskBacklog(
+            pending=totals[TaskStatus.PENDING.value],
+            running=totals[TaskStatus.RUNNING.value],
+            cancelling=totals[TaskStatus.CANCELLING.value],
+            oldest_pending_at=oldest_pending_at,
+            by_type=[
+                TaskBacklogByType(
+                    type=task_type,
+                    pending=counts.get(TaskStatus.PENDING.value, 0),
+                    running=counts.get(TaskStatus.RUNNING.value, 0),
+                    cancelling=counts.get(TaskStatus.CANCELLING.value, 0),
+                )
+                for task_type, counts in grouped.items()
+            ],
+        )
 
     def transition(
         self,
@@ -130,4 +180,3 @@ class PostgresTaskRepository:
         values = dict(row)
         values["status"] = TaskStatus(values["status"])
         return Task(**values)
-

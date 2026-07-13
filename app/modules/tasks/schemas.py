@@ -26,3 +26,20 @@ class UnifiedTaskView(BaseModel):
     startedAt: Optional[datetime] = None
     finishedAt: Optional[datetime] = None
 
+
+class TaskBacklogByTypeView(BaseModel):
+    type: str
+    pending: int
+    running: int
+    cancelling: int
+    active: int
+
+
+class TaskBacklogView(BaseModel):
+    pending: int
+    running: int
+    cancelling: int
+    active: int
+    oldestPendingAt: Optional[datetime] = None
+    generatedAt: datetime
+    byType: List[TaskBacklogByTypeView] = Field(default_factory=list)

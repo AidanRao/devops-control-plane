@@ -50,3 +50,27 @@ class Task:
     finished_at: datetime | None = None
 
 
+@dataclass(frozen=True)
+class TaskBacklogByType:
+    type: str
+    pending: int = 0
+    running: int = 0
+    cancelling: int = 0
+
+    @property
+    def active(self) -> int:
+        return self.pending + self.running + self.cancelling
+
+
+@dataclass(frozen=True)
+class TaskBacklog:
+    pending: int
+    running: int
+    cancelling: int
+    oldest_pending_at: datetime | None
+    by_type: list[TaskBacklogByType] = field(default_factory=list)
+
+    @property
+    def active(self) -> int:
+        return self.pending + self.running + self.cancelling
+

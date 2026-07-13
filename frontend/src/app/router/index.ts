@@ -10,6 +10,7 @@ import ProjectDetailPage from '@/pages/project-detail'
 import ProjectsPage from '@/pages/projects'
 import ServiceCreatePage from '@/pages/service-create'
 import ServiceDetailPage from '@/pages/service-detail'
+import SystemMonitorPage from '@/pages/system-monitor'
 
 export const router = createRouter({
   history: createWebHistory('/ui/'),
@@ -75,6 +76,11 @@ export const router = createRouter({
       name: 'image-repository-detail',
       component: ImageRepositoryDetailPage,
       props: true,
+    },
+    {
+      path: '/system-monitor',
+      name: 'system-monitor',
+      component: SystemMonitorPage,
     },
     {
       path: '/error',

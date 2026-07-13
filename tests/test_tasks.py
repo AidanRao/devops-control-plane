@@ -94,6 +94,69 @@ class DurableTaskRepositoryTests(unittest.TestCase):
         with self.assertRaises(TaskConflictError):
             self.repository.create(**kwargs)
 
+    def test_task_backlog_counts_active_tasks_and_groups_by_type(self) -> None:
+        self.repository.create(
+            task_type="deployment",
+            resource_type="deployment",
+            resource_id="deployment-1",
+            input={},
+        )
+        running_deployment = self.repository.create(
+            task_type="deployment",
+            resource_type="deployment",
+            resource_id="deployment-2",
+            input={},
+        )
+        cancelling_build = self.repository.create(
+            task_type="image-build",
+            resource_type="image-build",
+            resource_id="build-1",
+            input={},
+        )
+        finished_build = self.repository.create(
+            task_type="image-build",
+            resource_type="image-build",
+            resource_id="build-2",
+            input={},
+        )
+        self.repository.transition(
+            running_deployment.id, {TaskStatus.PENDING}, TaskStatus.RUNNING
+        )
+        self.repository.transition(
+            cancelling_build.id, {TaskStatus.PENDING}, TaskStatus.CANCELLING
+        )
+        self.repository.transition(
+            finished_build.id, {TaskStatus.PENDING}, TaskStatus.RUNNING
+        )
+        self.repository.transition(
+            finished_build.id, {TaskStatus.RUNNING}, TaskStatus.SUCCEEDED
+        )
+
+        backlog = self.repository.get_backlog()
+
+        self.assertEqual(backlog.pending, 1)
+        self.assertEqual(backlog.running, 1)
+        self.assertEqual(backlog.cancelling, 1)
+        self.assertEqual(backlog.active, 3)
+        self.assertIsNotNone(backlog.oldest_pending_at)
+        self.assertEqual(
+            [
+                (item.type, item.pending, item.running, item.cancelling, item.active)
+                for item in backlog.by_type
+            ],
+            [
+                ("deployment", 1, 1, 0, 2),
+                ("image-build", 0, 0, 1, 1),
+            ],
+        )
+
+    def test_task_backlog_is_empty_when_there_are_no_active_tasks(self) -> None:
+        backlog = self.repository.get_backlog()
+
+        self.assertEqual(backlog.active, 0)
+        self.assertIsNone(backlog.oldest_pending_at)
+        self.assertEqual(backlog.by_type, [])
+
     def test_agent_command_mailbox_claim_and_result(self) -> None:
         task = self.repository.create(
             task_type="deployment",
@@ -124,6 +187,76 @@ class DurableTaskRepositoryTests(unittest.TestCase):
             {"status": "Succeeded", "code": "OK", "details": {}},
         )
         self.assertEqual(store.get("command-1")["status"], "Succeeded")
+
+    def test_terminal_agent_command_closes_its_parent_task(self) -> None:
+        task = self.repository.create(
+            task_type="agent-command",
+            resource_type="agent",
+            resource_id="ad-hoc",
+            input={},
+        )
+        self.repository.transition(task.id, {TaskStatus.PENDING}, TaskStatus.RUNNING)
+        store = AgentCommandStore(self.sessions)
+        store.enqueue(
+            command_id="command-terminal",
+            task_id=task.id,
+            agent_id="agent-1",
+            operation="shell.command",
+            event="command.push",
+            payload={},
+            timeout_seconds=30,
+        )
+
+        store.record_result(
+            "command-terminal",
+            {"status": "Succeeded", "exitCode": 0},
+        )
+
+        parent = self.repository.get(task.id)
+        self.assertEqual(parent.status, TaskStatus.SUCCEEDED)
+        self.assertIsNotNone(parent.finished_at)
+
+    def test_reconciliation_expires_commands_and_closes_stale_parents(self) -> None:
+        task = self.repository.create(
+            task_type="agent-command",
+            resource_type="agent",
+            resource_id="ad-hoc",
+            input={},
+        )
+        self.repository.transition(task.id, {TaskStatus.PENDING}, TaskStatus.RUNNING)
+        store = AgentCommandStore(self.sessions)
+        store.enqueue(
+            command_id="command-expired",
+            task_id=task.id,
+            agent_id="agent-1",
+            operation="shell.command",
+            event="command.push",
+            payload={},
+            timeout_seconds=0,
+        )
+
+        changed = store.reconcile_stale_tasks()
+
+        self.assertEqual(changed, 1)
+        self.assertEqual(store.get("command-expired")["status"], "TimedOut")
+        self.assertEqual(self.repository.get(task.id).status, TaskStatus.TIMED_OUT)
+
+    def test_reconciliation_fails_orphaned_deployment_tasks(self) -> None:
+        from app.bootstrap.task_reconciliation import reconcile_persisted_tasks
+
+        task = self.repository.create(
+            task_type="deployment",
+            resource_type="deployment",
+            resource_id="missing-deployment",
+            input={},
+        )
+
+        changed = reconcile_persisted_tasks(self.sessions)
+
+        reconciled = self.repository.get(task.id)
+        self.assertEqual(changed, 1)
+        self.assertEqual(reconciled.status, TaskStatus.FAILED)
+        self.assertEqual(reconciled.error_code, "RESOURCE_NOT_FOUND")
 
     def test_agent_presence_is_shared_and_connection_safe(self) -> None:
         with self.sessions.begin() as session:

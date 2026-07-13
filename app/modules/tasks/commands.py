@@ -110,6 +110,7 @@ class AgentCommandStore:
                         finished_at=now,
                     )
                 )
+                self._reconcile_parent_tasks(session, expired, now)
             rows = session.execute(
                 select(agent_commands)
                 .where(agent_commands.c.agent_id == agent_id)
@@ -180,7 +181,7 @@ class AgentCommandStore:
         if not status:
             status = "Succeeded" if payload.get("exitCode") == 0 else "Failed"
         with self.session_factory.begin() as session:
-            session.execute(
+            changed = session.execute(
                 update(agent_commands)
                 .where(agent_commands.c.id == command_id)
                 .where(agent_commands.c.status.in_(["Pending", "Delivered", "Running"]))
@@ -191,6 +192,8 @@ class AgentCommandStore:
                     finished_at=utcnow(),
                 )
             )
+            if changed.rowcount:
+                self._reconcile_parent_tasks(session, [command_id], utcnow())
 
     def append_command_chunk(self, command_id: str, payload: dict[str, Any]) -> None:
         with self.session_factory.begin() as session:
@@ -220,6 +223,8 @@ class AgentCommandStore:
                     finished_at=utcnow() if final else None,
                 )
             )
+            if final:
+                self._reconcile_parent_tasks(session, [command_id], utcnow())
 
     async def wait(self, command_id: str, timeout_seconds: int) -> dict[str, Any]:
         loop = asyncio.get_running_loop()
@@ -230,7 +235,7 @@ class AgentCommandStore:
                 return row
             await asyncio.sleep(0.5)
         with self.session_factory.begin() as session:
-            session.execute(
+            changed = session.execute(
                 update(agent_commands)
                 .where(agent_commands.c.id == command_id)
                 .where(agent_commands.c.status.in_(["Pending", "Delivered", "Running"]))
@@ -241,7 +246,35 @@ class AgentCommandStore:
                     finished_at=utcnow(),
                 )
             )
+            if changed.rowcount:
+                self._reconcile_parent_tasks(session, [command_id], utcnow())
         return {"id": command_id, "status": "TimedOut", "result": {"code": "COMMAND_TIMEOUT"}}
+
+    def reconcile_stale_tasks(self) -> int:
+        """Expire abandoned commands and close their ad-hoc parent tasks."""
+        now = utcnow()
+        with self.session_factory.begin() as session:
+            expired = session.execute(
+                select(agent_commands.c.id)
+                .where(agent_commands.c.status.in_(["Pending", "Delivered", "Running"]))
+                .where(agent_commands.c.deadline <= now)
+            ).scalars().all()
+            if expired:
+                session.execute(
+                    update(agent_commands)
+                    .where(agent_commands.c.id.in_(expired))
+                    .where(agent_commands.c.status.in_(["Pending", "Delivered", "Running"]))
+                    .values(
+                        status="TimedOut",
+                        result={
+                            "code": "COMMAND_EXPIRED",
+                            "message": "command expired before completion",
+                        },
+                        updated_at=now,
+                        finished_at=now,
+                    )
+                )
+            return self._reconcile_parent_tasks(session, None, now)
 
     def finish_ad_hoc_task(self, task_id: str, succeeded: bool, result: dict) -> None:
         from .repository import PostgresTaskRepository, TaskConflictError
@@ -300,7 +333,67 @@ class AgentCommandStore:
                 )
         return len(rows)
 
+    @staticmethod
+    def _reconcile_parent_tasks(session, command_ids, now) -> int:
+        statement = (
+            select(
+                tasks.c.id,
+                agent_commands.c.status,
+                agent_commands.c.result,
+            )
+            .join(agent_commands, agent_commands.c.task_id == tasks.c.id)
+            .where(tasks.c.type == "agent-command")
+            .where(tasks.c.status == TaskStatus.RUNNING.value)
+        )
+        if command_ids is not None:
+            statement = statement.where(agent_commands.c.id.in_(command_ids))
+        rows = session.execute(statement).mappings().all()
+        task_ids = {str(row["id"]) for row in rows}
+        changed = 0
+        for task_id in task_ids:
+            commands = session.execute(
+                select(agent_commands.c.status, agent_commands.c.result)
+                .where(agent_commands.c.task_id == task_id)
+            ).mappings().all()
+            statuses = [str(command["status"]) for command in commands]
+            if not statuses or any(
+                status in {"Pending", "Delivered", "Running"}
+                for status in statuses
+            ):
+                continue
+            if all(status == "Succeeded" for status in statuses):
+                target = TaskStatus.SUCCEEDED
+                error_code = None
+                error_message = None
+            elif "TimedOut" in statuses:
+                target = TaskStatus.TIMED_OUT
+                error_code = "AGENT_COMMAND_TIMEOUT"
+                error_message = "agent command timed out"
+            elif all(status == "Cancelled" for status in statuses):
+                target = TaskStatus.CANCELLED
+                error_code = None
+                error_message = None
+            else:
+                target = TaskStatus.FAILED
+                error_code = "AGENT_COMMAND_FAILED"
+                error_message = "agent command failed"
+            result = dict(commands[-1]["result"] or {})
+            updated = session.execute(
+                update(tasks)
+                .where(tasks.c.id == task_id)
+                .where(tasks.c.status == TaskStatus.RUNNING.value)
+                .values(
+                    status=target.value,
+                    result=result,
+                    error_code=error_code,
+                    error_message=error_message,
+                    updated_at=now,
+                    finished_at=now,
+                )
+            )
+            changed += int(updated.rowcount or 0)
+        return changed
+
 
 # Compatibility name used by deployment wiring and focused tests.
 DurableAgentCommandStore = AgentCommandStore
-
