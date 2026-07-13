@@ -357,26 +357,41 @@ class ContainerRuntimeService:
         )
 
     async def sample_all_running_containers(self) -> None:
+        containers_by_agent: dict[str, set[str]] = {}
         for environment in self.service_environment_repository.list_enabled():
             if not environment.agent_id or not environment.container_name:
                 continue
-            if not self.agent_online(environment.agent_id):
-                continue
-            try:
-                sample = await self._sample_running_container_resources(
-                    environment.agent_id,
-                    environment.container_name,
-                )
-            except Exception:
-                continue
-            if sample is None:
-                continue
-            await self.history_store.append(
-                environment.agent_id,
-                environment.container_name,
-                sample,
-                now=self.now(),
+            containers_by_agent.setdefault(environment.agent_id, set()).add(
+                environment.container_name
             )
+
+        agent_ids = [
+            agent_id
+            for agent_id in containers_by_agent
+            if self.agent_online(agent_id)
+        ]
+        results = await asyncio.gather(
+            *(
+                self._sample_agent_container_resources(
+                    agent_id,
+                    sorted(containers_by_agent[agent_id]),
+                )
+                for agent_id in agent_ids
+            ),
+            return_exceptions=True,
+        )
+        for agent_id, result in zip(agent_ids, results):
+            if isinstance(result, BaseException):
+                if not isinstance(result, Exception):
+                    raise result
+                continue
+            for container_name, sample in result.items():
+                await self.history_store.append(
+                    agent_id,
+                    container_name,
+                    sample,
+                    now=self.now(),
+                )
 
     def start_resource_history_sampler(self) -> None:
         if self._sampler_task is not None and not self._sampler_task.done():
@@ -492,6 +507,9 @@ class ContainerRuntimeService:
             payload = json.loads(result.stdout.strip().splitlines()[-1])
         except json.JSONDecodeError:
             return None
+        return self._parse_resource_usage(payload)
+
+    def _parse_resource_usage(self, payload: dict) -> ContainerResourceUsage:
         memory_usage, memory_limit = self._split_memory_usage(str(payload.get("MemUsage") or ""))
         disk_read_bytes, disk_write_bytes = self._split_io_bytes(str(payload.get("BlockIO") or ""))
         network_rx_bytes, network_tx_bytes = self._split_io_bytes(str(payload.get("NetIO") or ""))
@@ -506,36 +524,46 @@ class ContainerRuntimeService:
             network_tx_bytes=network_tx_bytes,
         )
 
-    async def _sample_running_container_resources(
+    async def _sample_agent_container_resources(
         self,
         agent_id: str,
-        container_name: str,
-    ) -> Optional[ContainerResourceHistorySample]:
-        inspect_result = await self.executor.execute(
+        container_names: List[str],
+    ) -> dict[str, ContainerResourceHistorySample]:
+        if not container_names:
+            return {}
+        result = await self.executor.execute(
             agent_id,
-            f"docker inspect --format '{{{{json .}}}}' {shlex.quote(container_name)}",
+            "docker stats --no-stream --format '{{json .}}' "
+            + " ".join(shlex.quote(container_name) for container_name in container_names),
             timeout_seconds=10,
         )
-        if inspect_result.exit_code != 0:
-            return None
-        payload = self._parse_inspect(inspect_result.stdout)
-        state = payload.get("State") or {}
-        if not bool(state.get("Running")):
-            return None
-        resources = await self._read_resources(agent_id, container_name)
-        if resources is None:
-            return None
-        return ContainerResourceHistorySample(
-            sampled_at=self.now(),
-            cpu_percent=resources.cpu_percent,
-            memory_usage=resources.memory_usage,
-            memory_limit=resources.memory_limit,
-            memory_percent=resources.memory_percent,
-            disk_read_bytes=resources.disk_read_bytes,
-            disk_write_bytes=resources.disk_write_bytes,
-            network_rx_bytes=resources.network_rx_bytes,
-            network_tx_bytes=resources.network_tx_bytes,
-        )
+        if result.exit_code != 0 or not result.stdout.strip():
+            return {}
+
+        expected_names = set(container_names)
+        sampled_at = self.now()
+        samples: dict[str, ContainerResourceHistorySample] = {}
+        for line in result.stdout.splitlines():
+            try:
+                payload = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            container_name = str(payload.get("Name") or "")
+            if container_name not in expected_names:
+                continue
+            resources = self._parse_resource_usage(payload)
+            samples[container_name] = ContainerResourceHistorySample(
+                sampled_at=sampled_at,
+                cpu_percent=resources.cpu_percent,
+                memory_usage=resources.memory_usage,
+                memory_limit=resources.memory_limit,
+                memory_percent=resources.memory_percent,
+                disk_read_bytes=resources.disk_read_bytes,
+                disk_write_bytes=resources.disk_write_bytes,
+                network_rx_bytes=resources.network_rx_bytes,
+                network_tx_bytes=resources.network_tx_bytes,
+            )
+        return samples
 
     def _require_service(self, project_id: str, service_id: str):
         if self.project_repository.get_project(project_id) is None:

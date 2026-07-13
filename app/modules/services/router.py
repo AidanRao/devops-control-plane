@@ -22,6 +22,7 @@ from ...bootstrap.presenters import (
     _project_environment_view,
     _project_network_view,
     _project_view,
+    _service_environment_view,
     _service_view,
 )
 
@@ -112,11 +113,18 @@ async def enable_service_environment_endpoint(
     project_id: str,
     service_id: str,
     name: str,
+    body: EnableServiceEnvironmentPayload,
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ServiceEnvironmentView:
     try:
         return _service_environment_view(
-            deps.service_service.enable_environment(project_id, service_id, name)
+            deps.service_service.enable_environment(
+                project_id,
+                service_id,
+                name,
+                agent_id=body.agent_id,
+                import_variables_from_environment_name=body.import_variables_from_environment_name,
+            )
         )
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
@@ -156,8 +164,6 @@ async def delete_service_environment_endpoint(project_id: str, service_id: str, 
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
     return {"ok": True}
-
-
 
 
 

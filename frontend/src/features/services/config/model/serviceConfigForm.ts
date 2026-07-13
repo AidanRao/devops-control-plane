@@ -3,6 +3,7 @@ import type {
   DockerService,
   ServiceEnvironmentConfigPayload,
   ServiceEnvironmentPayload,
+  ServiceEnvironmentVariable,
   ServicePayload,
 } from '@/entities/service'
 
@@ -14,9 +15,17 @@ export interface PortRow {
 
 export interface EnvRow {
   id: number
+  variableId: string | null
   key: string
   value: string
+  sensitive: boolean
+  note: string
+  createdAt: string | null
+  updatedAt: string | null
 }
+
+export type EnvRowInput = Pick<EnvRow, 'key' | 'value' | 'sensitive' | 'note'>
+  & Partial<Pick<EnvRow, 'variableId' | 'createdAt' | 'updatedAt'>>
 
 export interface VolumeRow {
   id: number
@@ -81,7 +90,16 @@ export function createPortRow(): PortRow {
 }
 
 export function createEnvRow(): EnvRow {
-  return { id: newId(), key: '', value: '' }
+  return {
+    id: newId(),
+    variableId: null,
+    key: '',
+    value: '',
+    sensitive: false,
+    note: '',
+    createdAt: null,
+    updatedAt: null,
+  }
 }
 
 export function createVolumeRow(): VolumeRow {
@@ -186,10 +204,15 @@ export function serviceConfigToForm(
           })) ?? []
         : [],
     ports: (config?.ports ?? []).map(parsePort),
-    env: Object.entries(config?.env ?? {}).map(([key, value]) => ({
+    env: (config?.env ?? []).map((variable) => ({
       id: newId(),
-      key,
-      value,
+      variableId: variable.id ?? null,
+      key: variable.key,
+      value: variable.value,
+      sensitive: variable.sensitive,
+      note: variable.note ?? '',
+      createdAt: variable.created_at ?? null,
+      updatedAt: variable.updated_at ?? null,
     })),
     volumes: (config?.volumes ?? []).map(parseVolume),
   }
@@ -215,13 +238,24 @@ function compactPorts(form: ServiceConfigForm) {
   return ports
 }
 
-function compactEnv(form: ServiceConfigForm) {
-  const env: Record<string, string> = {}
+function compactEnv(form: ServiceConfigForm): ServiceEnvironmentVariable[] {
+  const env: ServiceEnvironmentVariable[] = []
+  const keys = new Set<string>()
   for (const row of form.env) {
     const key = row.key.trim()
-    if (!key && !row.value.trim()) continue
+    if (!key && !row.value.trim() && !row.note.trim()) continue
     if (!key) throw new Error('环境变量名称不能为空')
-    env[key] = row.value
+    if (keys.has(key)) throw new Error(`环境变量名称不能重复：${key}`)
+    env.push({
+      id: row.variableId,
+      key,
+      value: row.value,
+      sensitive: row.sensitive,
+      note: row.note.trim() || null,
+      created_at: row.createdAt,
+      updated_at: row.updatedAt,
+    })
+    keys.add(key)
   }
   return env
 }

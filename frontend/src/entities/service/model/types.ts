@@ -3,6 +3,16 @@ import type { ProjectEnvironment } from '@/entities/project'
 
 export type BuildPlatform = 'linux/amd64' | 'linux/arm64'
 
+export interface ServiceEnvironmentVariable {
+  id?: string | null
+  key: string
+  value: string
+  sensitive: boolean
+  note?: string | null
+  created_at?: string | null
+  updated_at?: string | null
+}
+
 export interface DockerService {
   id: string
   project_id: string
@@ -23,7 +33,7 @@ export interface DockerService {
   build_platforms: BuildPlatform[]
   build_timeout_minutes: number
   ports: string[]
-  env: Record<string, string>
+  env: ServiceEnvironmentVariable[]
   volumes: string[]
   network_ids: string[]
   networks: ProjectNetwork[]
@@ -47,12 +57,17 @@ export interface ServiceEnvironmentPayload {
   container_base_name: string
   remark?: string | null
   ports: string[]
-  env: Record<string, string>
+  env: ServiceEnvironmentVariable[]
   volumes: string[]
   network_ids: string[]
   memory_limit_mb: number
   cpu_limit: number
   restart_policy: string
+}
+
+export interface EnableServiceEnvironmentPayload {
+  agent_id: string
+  import_variables_from_environment_name?: string | null
 }
 
 export interface ServiceEnvironment extends ServiceEnvironmentPayload {
@@ -84,7 +99,7 @@ export interface ServicePayload {
   build_platforms: BuildPlatform[]
   build_timeout_minutes: number
   ports: string[]
-  env: Record<string, string>
+  env: ServiceEnvironmentVariable[]
   volumes: string[]
   network_ids: string[]
   memory_limit_mb: number

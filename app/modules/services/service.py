@@ -112,22 +112,112 @@ def _parse_compose_ports(value: object) -> List[str]:
     return [port for port in ports if port]
 
 
-def _parse_compose_environment(value: object) -> Dict[str, str]:
+def _parse_compose_environment(value: object) -> List[Dict[str, object]]:
     if value is None:
-        return {}
+        return []
     if isinstance(value, Mapping):
-        return {str(key): "" if item is None else str(item) for key, item in value.items()}
+        return [
+            {
+                "key": str(key),
+                "value": "" if item is None else str(item),
+                "sensitive": False,
+                "note": None,
+            }
+            for key, item in value.items()
+        ]
     if not isinstance(value, list):
         raise ValueError("docker compose environment must be a list or mapping")
 
-    env: Dict[str, str] = {}
+    env: List[Dict[str, object]] = []
     for item in value:
         text = str(item)
         key, separator, item_value = text.partition("=")
         if not key:
             raise ValueError("docker compose environment variable name is required")
-        env[key] = item_value if separator else ""
+        env.append({
+            "key": key,
+            "value": item_value if separator else "",
+            "sensitive": False,
+            "note": None,
+        })
     return env
+
+
+def normalize_environment_variables(
+    value: object,
+    existing_variables: object = None,
+) -> List[Dict[str, object]]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError("environment variables must be a list")
+
+    existing_by_id = {
+        str(variable.get("id")): variable
+        for variable in list(existing_variables or [])
+        if isinstance(variable, Mapping) and variable.get("id")
+    }
+    variables: List[Dict[str, object]] = []
+    keys: set[str] = set()
+    for raw_variable in value:
+        if not isinstance(raw_variable, Mapping):
+            raise ValueError("environment variable must be an object")
+        key = str(raw_variable.get("key") or "").strip()
+        if not key:
+            raise ValueError("environment variable name is required")
+        if len(key) > 256:
+            raise ValueError("environment variable name must be at most 256 characters")
+        if key in keys:
+            raise ValueError(f"duplicate environment variable: {key}")
+        note_value = raw_variable.get("note")
+        note = str(note_value).strip() if note_value is not None else ""
+        if len(note) > 500:
+            raise ValueError("environment variable note must be at most 500 characters")
+        variable_id = str(raw_variable.get("id") or "").strip()
+        existing = existing_by_id.get(variable_id)
+        normalized = {
+            "key": key,
+            "value": str(raw_variable.get("value") or ""),
+            "sensitive": bool(raw_variable.get("sensitive") or False),
+            "note": note or None,
+        }
+        if existing is not None:
+            changed = any(existing.get(field) != normalized[field] for field in normalized)
+            variables.append({
+                "id": variable_id,
+                **normalized,
+                "created_at": str(existing.get("created_at") or utcnow().isoformat()),
+                "updated_at": utcnow().isoformat() if changed else str(existing.get("updated_at") or utcnow().isoformat()),
+            })
+        elif variable_id and raw_variable.get("created_at") and raw_variable.get("updated_at"):
+            variables.append({
+                "id": variable_id,
+                **normalized,
+                "created_at": str(raw_variable["created_at"]),
+                "updated_at": str(raw_variable["updated_at"]),
+            })
+        else:
+            now = utcnow().isoformat()
+            variables.append({
+                "id": str(uuid.uuid4()),
+                **normalized,
+                "created_at": now,
+                "updated_at": now,
+            })
+        keys.add(key)
+    return variables
+
+
+def copy_environment_variables(value: List[Dict[str, object]]) -> List[Dict[str, object]]:
+    return [
+        {
+            "key": variable.get("key"),
+            "value": variable.get("value"),
+            "sensitive": variable.get("sensitive", False),
+            "note": variable.get("note"),
+        }
+        for variable in value
+    ]
 
 
 def _parse_compose_volumes(value: object) -> List[str]:
@@ -225,7 +315,7 @@ class ServiceService:
             build_platforms=list(values.get("build_platforms") or []),
             build_timeout_minutes=int(values.get("build_timeout_minutes") or 10),
             ports=list(values.get("ports") or []),
-            env=dict(values.get("env") or {}),
+            env=normalize_environment_variables(values.get("env")),
             volumes=list(values.get("volumes") or []),
             network_ids=[str(item).strip() for item in list(values.get("network_ids") or [])],
             memory_limit_mb=int(values.get("memory_limit_mb") or 1024),
@@ -248,7 +338,7 @@ class ServiceService:
                     **values,
                     "agent_id": environment_configs.get(default_environment.name, {}).get("agent_id") or agent_id,
                     "container_base_name": container_base_name,
-                    "enabled": default_environment.name in environment_configs,
+                    "enabled": True,
                 },
             )
         )
@@ -275,7 +365,12 @@ class ServiceService:
                     )
                 )
             else:
-                self.enable_environment(project_id, saved.id, environment_name)
+                self.enable_environment(
+                    project_id,
+                    saved.id,
+                    environment_name,
+                    agent_id=agent_id,
+                )
         return self._attach_service_details(saved)
 
     def update_service(
@@ -293,7 +388,7 @@ class ServiceService:
             if key in {"ports", "volumes", "network_ids"}:
                 setattr(service, key, list(value or []))
             elif key == "env":
-                setattr(service, key, dict(value or {}))
+                service.env = normalize_environment_variables(value, service.env)
             elif hasattr(service, key):
                 setattr(service, key, value)
         service.name = service.name.strip()
@@ -327,21 +422,48 @@ class ServiceService:
             return False
         return self.repository.delete_service(service_id)
 
-    def enable_environment(self, project_id: str, service_id: str, environment_name: str) -> ServiceEnvironment:
+    def enable_environment(
+        self,
+        project_id: str,
+        service_id: str,
+        environment_name: str,
+        agent_id: str,
+        import_variables_from_environment_name: str | None = None,
+    ) -> ServiceEnvironment:
         project = self._require_project(project_id)
         service = self.repository.get_service(service_id)
         if service is None or service.project_id != project_id:
             raise KeyError("service not found")
+        clean_agent_id = str(agent_id or "").strip()
+        if not clean_agent_id:
+            raise ValueError("agent is required")
         target_environment = self.environment_repository.get_environment(project_id, slugify_name(environment_name))
         if target_environment is None:
             raise KeyError("project environment not found")
-        existing = self.service_environment_repository.get_environment(service_id, target_environment.name)
-        if existing is not None:
-            existing.enabled = True
-            return self.service_environment_repository.save_environment(existing)
         default_environment = self.environment_repository.get_default_environment(project_id)
         if default_environment is None:
             raise ValueError("project default environment is required")
+
+        imported_variables: List[Dict[str, object]] | None = None
+        if import_variables_from_environment_name:
+            source_environment = self.service_environment_repository.get_environment(
+                service_id,
+                slugify_name(import_variables_from_environment_name),
+            )
+            if source_environment is None or not source_environment.enabled:
+                raise ValueError("source environment is required")
+            if source_environment.environment_name == target_environment.name:
+                raise ValueError("source environment must be different from target environment")
+            imported_variables = copy_environment_variables(source_environment.env)
+
+        existing = self.service_environment_repository.get_environment(service_id, target_environment.name)
+        if existing is not None:
+            existing.enabled = True
+            existing.agent_id = clean_agent_id
+            if imported_variables is not None:
+                existing.env = normalize_environment_variables(imported_variables, existing.env)
+            self._validate_service_environment(existing)
+            return self.service_environment_repository.save_environment(existing)
         source = self.service_environment_repository.get_environment(service_id, default_environment.name)
         if source is None:
             raise ValueError("service default environment is required")
@@ -350,11 +472,15 @@ class ServiceService:
             project_id=project_id,
             service_id=service_id,
             environment_name=target_environment.name,
-            agent_id=source.agent_id,
+            agent_id=clean_agent_id,
             container_base_name=source.container_base_name,
             container_name=make_container_name(project.slug, target_environment.name, source.container_base_name),
             ports=list(source.ports),
-            env=dict(source.env),
+            env=(
+                copy_environment_variables(imported_variables)
+                if imported_variables is not None
+                else copy_environment_variables(source.env)
+            ),
             volumes=list(source.volumes),
             network_ids=[],
             memory_limit_mb=source.memory_limit_mb,
@@ -392,7 +518,7 @@ class ServiceService:
             elif key in {"ports", "volumes", "network_ids"}:
                 setattr(environment, key, list(value or []))
             elif key == "env":
-                environment.env = dict(value or {})
+                environment.env = normalize_environment_variables(value, environment.env)
             elif key == "memory_limit_mb":
                 environment.memory_limit_mb = int(value or 0)
             elif key == "cpu_limit":
@@ -419,9 +545,8 @@ class ServiceService:
         )
         if environment is None:
             return False
-        default_environment = self.environment_repository.get_default_environment(project_id)
-        if default_environment is not None and environment.environment_name == default_environment.name:
-            raise ValueError("default service environment cannot be deleted")
+        if environment.environment_name == "production":
+            raise ValueError("production service environment cannot be deleted")
         return self.service_environment_repository.delete_environment(environment.id)
 
     def _require_project(self, project_id: str) -> Project:
@@ -448,7 +573,7 @@ class ServiceService:
             container_name=make_container_name(project.slug, environment_name, container_base_name),
             remark=str(values.get("remark") or "").strip(),
             ports=list(values.get("ports") or []),
-            env=dict(values.get("env") or {}),
+            env=normalize_environment_variables(values.get("env")),
             volumes=list(values.get("volumes") or []),
             network_ids=[str(item).strip() for item in list(values.get("network_ids") or [])],
             memory_limit_mb=int(values.get("memory_limit_mb") or 1024),
@@ -487,6 +612,7 @@ class ServiceService:
             raise ValueError("unknown agent")
         if not environment.container_base_name:
             raise ValueError("container base name is required")
+        environment.env = normalize_environment_variables(environment.env, environment.env)
         environment.remark = environment.remark.strip()
         if len(environment.remark) > 100:
             raise ValueError("environment remark must be at most 100 characters")
@@ -519,6 +645,7 @@ class ServiceService:
             raise ValueError("container name is required")
         if not service.image_repository_id:
             raise ValueError("image repository is required")
+        service.env = normalize_environment_variables(service.env, service.env)
         self.image_registry_service.get_repository(service.image_repository_id)
         if service.build_enabled:
             if not service.build_agent_id:
@@ -592,8 +719,5 @@ class ServiceService:
         service.environments = self.service_environment_repository.list_environments(service.id)
         service.project_environments = self.environment_repository.list_environments(service.project_id)
         default_environment = self.environment_repository.get_default_environment(service.project_id)
-        service.default_environment_name = default_environment.name if default_environment else "dev"
+        service.default_environment_name = default_environment.name if default_environment else "production"
         return service
-
-
-

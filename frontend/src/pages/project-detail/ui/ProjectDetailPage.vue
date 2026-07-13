@@ -12,6 +12,7 @@ import {
   ElTag,
 } from 'element-plus'
 import { ArrowLeft, Delete, Plus, Refresh } from '@element-plus/icons-vue'
+import { CircleArrowUp, Layers3 } from 'lucide-vue-next'
 import {
   createProjectNetwork,
   deleteProjectNetwork,
@@ -23,7 +24,6 @@ import {
   deleteProjectEnvironment,
   fetchProject,
   fetchProjectEnvironments,
-  setDefaultProjectEnvironment,
   type Project,
   type ProjectEnvironment,
 } from '@/entities/project'
@@ -145,19 +145,6 @@ async function submitEnvironment() {
   }
 }
 
-async function setDefaultEnvironment(environment: ProjectEnvironment) {
-  savingEnvironment.value = true
-  try {
-    await setDefaultProjectEnvironment(props.projectId, environment.name)
-    await load()
-    ElMessage.success('默认环境已更新')
-  } catch (error: any) {
-    ElMessage.error(error?.response?.data?.detail || '更新默认环境失败')
-  } finally {
-    savingEnvironment.value = false
-  }
-}
-
 async function removeEnvironment(environment: ProjectEnvironment) {
   savingEnvironment.value = true
   try {
@@ -216,20 +203,19 @@ watch(() => props.projectId, load)
       <div v-if="environments.length" class="environment-list">
         <div v-for="environment in environments" :key="environment.id" class="environment-row">
           <div class="environment-main">
+            <span
+              class="environment-icon"
+              :class="{ 'is-production': environment.name === 'production' }"
+            >
+              <CircleArrowUp v-if="environment.name === 'production'" :size="17" />
+              <Layers3 v-else :size="16" />
+            </span>
             <strong>{{ environment.name }}</strong>
             <el-tag v-if="environment.is_default" size="small" type="success">默认</el-tag>
           </div>
           <div class="environment-actions">
             <el-button
-              v-if="!environment.is_default"
-              size="small"
-              :loading="savingEnvironment"
-              @click="setDefaultEnvironment(environment)"
-            >
-              设为默认
-            </el-button>
-            <el-button
-              v-if="!environment.is_default"
+              v-if="environment.name !== 'production'"
               :icon="Delete"
               circle
               type="danger"
@@ -456,6 +442,21 @@ h1 {
   align-items: center;
   min-width: 0;
   gap: 8px;
+}
+.environment-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  color: #64748b;
+  border: 1px solid #e5e7eb;
+  border-radius: 50%;
+}
+.environment-icon.is-production {
+  color: #18181b;
+  border-color: #a1a1aa;
 }
 .environment-main strong {
   overflow: hidden;

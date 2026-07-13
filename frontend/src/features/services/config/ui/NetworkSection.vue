@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { ElButton, ElOption, ElSelect } from 'element-plus'
+import { ElOption, ElSelect } from 'element-plus'
 import type { ProjectNetwork } from '@/entities/project-network'
 import type { DockerService } from '@/entities/service'
+import SettingsCard from './SettingsCard.vue'
+import SettingsField from './SettingsField.vue'
+import SettingsFormField from './SettingsFormField.vue'
 
 defineProps<{
   service: DockerService
@@ -21,32 +24,34 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="rounded-lg border border-slate-200 bg-white p-5">
-    <div class="mb-4 flex items-center justify-between gap-3">
-      <h3 class="section-title">网络</h3>
-      <ElButton v-if="!editing" size="small" @click="emit('edit')">编辑</ElButton>
-      <template v-else>
-        <ElButton size="small" @click="emit('cancel')">取消</ElButton>
-        <ElButton type="primary" size="small" :loading="saving" @click="emit('save')">保存</ElButton>
-      </template>
+  <SettingsCard
+    title="网络"
+    description="将服务连接到当前项目环境中的一个或多个 Docker 网络。"
+    footer-text="网络变更会在下次部署时应用"
+    :editing="editing"
+    :saving="saving"
+    @edit="emit('edit')"
+    @cancel="emit('cancel')"
+    @save="emit('save')"
+  >
+    <div v-if="!editing" class="grid grid-cols-1 gap-4">
+      <SettingsField
+        label="已连接网络"
+        :value="service.networks.length ? service.networks.map(network => `${network.name} / ${network.docker_name}`).join(', ') : '-'"
+        mono
+      />
     </div>
-    <div v-if="!editing" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">网络</span>
-        <span class="text-[13px] text-slate-800">
-          {{ service.networks.length ? service.networks.map(network => `${network.name} / ${network.docker_name}`).join(', ') : '-' }}
-        </span>
-      </div>
+    <div v-else class="grid grid-cols-1 gap-4">
+      <SettingsFormField label="项目网络">
+        <ElSelect v-model="form.networkIds" multiple clearable collapse-tags collapse-tags-tooltip placeholder="不使用项目网络">
+          <ElOption
+            v-for="network in networks"
+            :key="network.id"
+            :label="`${network.name} / ${network.docker_name}`"
+            :value="network.id"
+          />
+        </ElSelect>
+      </SettingsFormField>
     </div>
-    <div v-else class="grid grid-cols-1 gap-3 md:grid-cols-2">
-      <ElSelect v-model="form.networkIds" multiple clearable collapse-tags collapse-tags-tooltip placeholder="不使用项目网络">
-        <ElOption
-          v-for="network in networks"
-          :key="network.id"
-          :label="`${network.name} / ${network.docker_name}`"
-          :value="network.id"
-        />
-      </ElSelect>
-    </div>
-  </div>
+  </SettingsCard>
 </template>

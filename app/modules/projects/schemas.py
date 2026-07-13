@@ -47,7 +47,7 @@ class ProjectNetworkPayload(BaseModel):
 class ProjectNetworkView(ProjectNetworkPayload):
     id: str
     project_id: str
-    environment_name: str = "dev"
+    environment_name: str = "production"
     docker_name: str = ""
     driver: str = "bridge"
     created_at: datetime
@@ -56,4 +56,3 @@ class ProjectNetworkView(ProjectNetworkPayload):
 
 class ProjectNetworksResponse(BaseModel):
     items: List[ProjectNetworkView] = Field(default_factory=list)
-

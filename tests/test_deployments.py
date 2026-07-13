@@ -325,12 +325,12 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             container_name="billing-api",
             image_repository_id=self.image_repository.id,
             ports=["8080:80"],
-            env={"APP_ENV": "prod"},
+            env=[{"key": "APP_ENV", "value": "prod", "sensitive": False, "note": None}],
             volumes=["/data/billing:/app/data"],
             network="backend",
             restart_policy="always",
             environment_configs=[
-                {"environment_name": "dev", "enabled": True, "agent_id": "agent-1"},
+                {"environment_name": "production", "enabled": True, "agent_id": "agent-1"},
             ],
         )
         return project, service
@@ -348,7 +348,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             network_ids=[network.id],
             restart_policy="always",
             environment_configs=[
-                {"environment_name": "dev", "enabled": True, "agent_id": "agent-1"},
+                {"environment_name": "production", "enabled": True, "agent_id": "agent-1"},
             ],
         )
         return project, service
@@ -368,7 +368,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             dockerfile_path="docker/api.Dockerfile",
             build_context_dir="services/api",
             environment_configs=[
-                {"environment_name": "dev", "enabled": True, "agent_id": "agent-1"},
+                {"environment_name": "production", "enabled": True, "agent_id": "agent-1"},
             ],
         )
         return project, service
@@ -385,14 +385,20 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             agent_online=lambda agent_id: agent_id == "agent-1",
         )
 
-    def test_project_creation_creates_default_dev_environment_and_slug(self) -> None:
+    def test_project_creation_creates_default_production_environment_and_slug(self) -> None:
         project = self.project_service.create_project("Billing API", "core billing")
 
         environments = self.environment_service.list_environments(project.id)
 
         self.assertEqual(project.slug, "billing-api")
-        self.assertEqual([item.name for item in environments], ["dev"])
+        self.assertEqual([item.name for item in environments], ["production"])
         self.assertTrue(environments[0].is_default)
+
+    def test_production_project_environment_cannot_be_deleted(self) -> None:
+        project = self.project_service.create_project("Billing")
+
+        with self.assertRaisesRegex(ValueError, "production environment cannot be deleted"):
+            self.environment_service.delete_environment(project.id, "production")
 
     def test_project_environment_name_is_project_unique(self) -> None:
         project = self.project_service.create_project("Billing")
@@ -409,22 +415,35 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             container_name="api",
             image_repository_id=self.image_repository.id,
             ports=["8080:80"],
-            env={"APP_ENV": "dev"},
+            env=[{
+                "key": "APP_ENV",
+                "value": "production",
+                "sensitive": False,
+                "note": "应用运行环境",
+            }],
             restart_policy="always",
             environment_configs=[
-                {"environment_name": "dev", "enabled": True, "agent_id": "agent-1"},
+                {"environment_name": "production", "enabled": True, "agent_id": "agent-1"},
             ],
         )
 
-        self.assertEqual(service.default_environment_name, "dev")
+        self.assertEqual(service.default_environment_name, "production")
         self.assertEqual(len(service.environments), 1)
         environment = service.environments[0]
-        self.assertEqual(environment.environment_name, "dev")
+        self.assertEqual(environment.environment_name, "production")
         self.assertEqual(environment.agent_id, "agent-1")
         self.assertEqual(environment.container_base_name, "api")
-        self.assertEqual(environment.container_name, "billing_dev_api")
+        self.assertEqual(environment.container_name, "billing_production_api")
         self.assertEqual(environment.ports, ["8080:80"])
-        self.assertEqual(environment.env, {"APP_ENV": "dev"})
+        self.assertEqual({key: environment.env[0][key] for key in ("key", "value", "sensitive", "note")}, {
+            "key": "APP_ENV",
+            "value": "production",
+            "sensitive": False,
+            "note": "应用运行环境",
+        })
+        self.assertTrue(environment.env[0]["id"])
+        self.assertTrue(environment.env[0]["created_at"])
+        self.assertTrue(environment.env[0]["updated_at"])
 
     def test_service_environment_remark_is_persisted_on_update(self) -> None:
         project, service = self.create_service()
@@ -432,11 +451,11 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         updated = self.service_service.update_environment(
             project.id,
             service.id,
-            "dev",
+            "production",
             agent_id="agent-1",
             container_base_name="billing-api",
             ports=["8080:80"],
-            env={"APP_ENV": "prod"},
+            env=[{"key": "APP_ENV", "value": "prod", "sensitive": False, "note": None}],
             volumes=["/data/billing:/app/data"],
             network_ids=[],
             memory_limit_mb=1024,
@@ -450,17 +469,92 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(reloaded)
         self.assertEqual(reloaded.environments[0].remark, "生产环境")
 
+    def test_environment_variable_tracks_its_own_update_time(self) -> None:
+        project, service = self.create_service()
+        environment = service.environments[0]
+        original = dict(environment.env[0])
+
+        unchanged = self.service_service.update_environment(
+            project.id,
+            service.id,
+            "production",
+            env=[original],
+        ).env[0]
+        self.assertEqual(unchanged["id"], original["id"])
+        self.assertEqual(unchanged["created_at"], original["created_at"])
+        self.assertEqual(unchanged["updated_at"], original["updated_at"])
+
+        changed_input = {**unchanged, "value": "updated"}
+        changed = self.service_service.update_environment(
+            project.id,
+            service.id,
+            "production",
+            env=[changed_input],
+        ).env[0]
+        self.assertEqual(changed["id"], original["id"])
+        self.assertEqual(changed["created_at"], original["created_at"])
+        self.assertNotEqual(changed["updated_at"], original["updated_at"])
+
     def test_enable_non_default_environment_copies_default_config(self) -> None:
         project, service = self.create_service()
         self.environment_service.create_environment(project.id, "prod")
 
-        prod = self.service_service.enable_environment(project.id, service.id, "prod")
+        prod = self.service_service.enable_environment(
+            project.id,
+            service.id,
+            "prod",
+            agent_id="agent-1",
+        )
 
         self.assertEqual(prod.environment_name, "prod")
         self.assertEqual(prod.agent_id, "agent-1")
         self.assertEqual(prod.container_base_name, "billing-api")
         self.assertEqual(prod.container_name, "billing_prod_billing_api")
         self.assertEqual(prod.ports, ["8080:80"])
+
+    def test_enable_environment_uses_selected_agent_and_imports_variables_from_another_environment(self) -> None:
+        project = self.project_service.create_project("Billing")
+        self.environment_service.create_environment(project.id, "staging")
+        target = self.service_service.create_service(
+            project_id=project.id,
+            name="target",
+            container_name="target",
+            image_repository_id=self.image_repository.id,
+            env=[{
+                "key": "SHARED_TOKEN",
+                "value": "production-value",
+                "sensitive": True,
+                "note": "共享令牌",
+            }],
+            environment_configs=[
+                {"environment_name": "production", "enabled": True, "agent_id": "agent-1"},
+            ],
+        )
+
+        staging = self.service_service.enable_environment(
+            project.id,
+            target.id,
+            "staging",
+            agent_id="agent-2",
+            import_variables_from_environment_name="production",
+        )
+
+        self.assertEqual(staging.agent_id, "agent-2")
+        self.assertEqual({key: staging.env[0][key] for key in ("key", "value", "sensitive", "note")}, {
+            "key": "SHARED_TOKEN",
+            "value": "production-value",
+            "sensitive": True,
+            "note": "共享令牌",
+        })
+        self.assertTrue(staging.env[0]["id"])
+        self.assertTrue(staging.env[0]["created_at"])
+        self.assertTrue(staging.env[0]["updated_at"])
+
+    def test_production_service_environment_cannot_be_deleted(self) -> None:
+        project, service = self.create_service()
+
+        with self.assertRaisesRegex(ValueError, "production service environment cannot be deleted"):
+            self.service_service.delete_environment(project.id, service.id, "production")
 
     def test_create_service_uses_per_environment_agent_configs(self) -> None:
         project = self.project_service.create_project("Billing")
@@ -474,7 +568,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             container_name="billing-api",
             image_repository_id=self.image_repository.id,
             environment_configs=[
-                {"environment_name": "dev", "enabled": True, "agent_id": "agent-1"},
+                {"environment_name": "production", "enabled": True, "agent_id": "agent-1"},
                 {"environment_name": "prod", "enabled": True, "agent_id": "agent-2"},
                 {"environment_name": "stage", "enabled": False, "agent_id": ""},
             ],
@@ -484,8 +578,8 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             environment.environment_name: environment
             for environment in service.environments
         }
-        self.assertEqual(sorted(environments), ["dev", "prod"])
-        self.assertEqual(environments["dev"].agent_id, "agent-1")
+        self.assertEqual(sorted(environments), ["prod", "production"])
+        self.assertEqual(environments["production"].agent_id, "agent-1")
         self.assertEqual(environments["prod"].agent_id, "agent-2")
         self.assertEqual(environments["prod"].container_name, "billing_prod_billing_api")
 
@@ -499,7 +593,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 container_name="billing-api",
                 image_repository_id=self.image_repository.id,
                 environment_configs=[
-                    {"environment_name": "dev", "enabled": False, "agent_id": ""},
+                    {"environment_name": "production", "enabled": False, "agent_id": ""},
                 ],
             )
 
@@ -512,7 +606,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [(item.environment_name, item.name, item.docker_name) for item in networks],
             [
-                ("dev", "backend", "billing_dev_backend"),
+                ("production", "backend", "billing_production_backend"),
                 ("prod", "backend", "billing_prod_backend"),
             ],
         )
@@ -539,11 +633,11 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
     def test_deployment_uses_service_environment_snapshot(self) -> None:
         project, service = self.create_service()
 
-        deployment = self.deployment_service.start_deployment(project.id, service.id, "dev", "v1")
+        deployment = self.deployment_service.start_deployment(project.id, service.id, "production", "v1")
 
-        self.assertEqual(deployment.environment_name, "dev")
+        self.assertEqual(deployment.environment_name, "production")
         self.assertEqual(deployment.target_agent_id, "agent-1")
-        self.assertEqual(deployment.container_name, "billing_dev_billing_api")
+        self.assertEqual(deployment.container_name, "billing_production_billing_api")
         self.assertEqual(deployment.image_tag, "v1")
 
     def test_runtime_service_defaults_to_project_default_environment(self) -> None:
@@ -552,8 +646,8 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
 
         environment = runtime._require_service_environment(project.id, service.id, None)
 
-        self.assertEqual(environment.environment_name, "dev")
-        self.assertEqual(environment.container_name, "billing_dev_billing_api")
+        self.assertEqual(environment.environment_name, "production")
+        self.assertEqual(environment.container_name, "billing_production_billing_api")
 
     def test_runtime_service_rejects_disabled_environment(self) -> None:
         project, service = self.create_service()
@@ -572,9 +666,9 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             CreateDeploymentRequest.model_validate({"image_tag": "v1"})
 
         request = CreateDeploymentRequest.model_validate(
-            {"environment_name": "dev", "image_tag": "v1"}
+            {"environment_name": "production", "image_tag": "v1"}
         )
-        self.assertEqual(request.environment_name, "dev")
+        self.assertEqual(request.environment_name, "production")
 
     def test_project_crud_updates_and_deletes_project(self) -> None:
         project = self.project_service.create_project("Billing", "core billing")
@@ -610,7 +704,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 container_name="billing-api",
                 image_repository_id=self.image_repository.id,
                 environment_configs=[
-                    {"environment_name": "dev", "enabled": True, "agent_id": "missing-agent"},
+                {"environment_name": "production", "enabled": True, "agent_id": "missing-agent"},
                 ],
             )
 
@@ -729,11 +823,26 @@ volumes:
         )
         self.assertEqual(
             payload["env"],
-            {
-                "UNIPORTAL_STORAGE_PATH": "/data/uniportal",
-                "UNIPORTAL_SYNC_INTERVAL_SECONDS": "10",
-                "DATA_DIR": "/app/data",
-            },
+            [
+                {
+                    "key": "UNIPORTAL_STORAGE_PATH",
+                    "value": "/data/uniportal",
+                    "sensitive": False,
+                    "note": None,
+                },
+                {
+                    "key": "UNIPORTAL_SYNC_INTERVAL_SECONDS",
+                    "value": "10",
+                    "sensitive": False,
+                    "note": None,
+                },
+                {
+                    "key": "DATA_DIR",
+                    "value": "/app/data",
+                    "sensitive": False,
+                    "note": None,
+                },
+            ],
         )
         self.assertEqual(payload["restart_policy"], "unless-stopped")
 
@@ -772,16 +881,16 @@ services:
         self.deployment_repo.create_deployment(
             project_id=project.id,
             service_id=service.id,
-            environment_name="dev",
+            environment_name="production",
             target_agent_id="agent-1",
-            container_name="billing_dev_billing_api",
+            container_name="billing_production_billing_api",
             image_tag="old",
             resolved_image="registry.example.com/billing/api:old",
             status="Running",
         )
 
         with self.assertRaisesRegex(ValueError, "deployment already running"):
-            self.deployment_service.start_deployment(project.id, service.id, "dev", "new")
+            self.deployment_service.start_deployment(project.id, service.id, "production", "new")
 
 
 
@@ -852,8 +961,8 @@ services:
         self.assertEqual(status.resources.disk_write_bytes, 4740000)
         self.assertEqual(status.resources.network_rx_bytes, 872)
         self.assertEqual(status.resources.network_tx_bytes, 126)
-        self.assertEqual(self.executor.commands[0], "docker inspect --format '{{json .}}' billing_dev_billing_api")
-        self.assertEqual(self.executor.commands[1], "docker stats --no-stream --format '{{json .}}' billing_dev_billing_api")
+        self.assertEqual(self.executor.commands[0], "docker inspect --format '{{json .}}' billing_production_billing_api")
+        self.assertEqual(self.executor.commands[1], "docker stats --no-stream --format '{{json .}}' billing_production_billing_api")
 
     async def test_container_resource_parser_reads_disk_and_network_io(self):
         from app.modules.container_runtime.service import ContainerRuntimeService
@@ -875,7 +984,7 @@ services:
             agent_online=lambda agent_id: True,
         )
 
-        resources = await runtime._read_resources("agent-1", "billing_dev_billing_api")
+        resources = await runtime._read_resources("agent-1", "billing_production_billing_api")
 
         self.assertIsNotNone(resources)
         assert resources is not None
@@ -899,14 +1008,8 @@ services:
         self.executor.results = [
             FakeCommandResult(
                 0,
-                '{"State":{"Status":"running","Running":true},'
-                '"Config":{"Image":"registry.example.com/billing/api:20260623"},'
-                '"NetworkSettings":{"Ports":{}}}\n',
-                "",
-            ),
-            FakeCommandResult(
-                0,
-                '{"CPUPerc":"22.25%","MemUsage":"256MiB / 2GiB","MemPerc":"12.50%",'
+                '{"Name":"billing_production_billing_api","CPUPerc":"22.25%",'
+                '"MemUsage":"256MiB / 2GiB","MemPerc":"12.50%",'
                 '"BlockIO":"1.25MB / 512kB","NetIO":"2.5kB / 1kB"}\n',
                 "",
             ),
@@ -927,7 +1030,7 @@ services:
         history = await runtime.get_resource_history(project.id, service.id)
 
         self.assertEqual(history.agent_id, "agent-1")
-        self.assertEqual(history.container_name, "billing_dev_billing_api")
+        self.assertEqual(history.container_name, "billing_production_billing_api")
         self.assertEqual(len(history.items), 1)
         self.assertEqual(history.items[0].sampled_at, now)
         self.assertEqual(history.items[0].cpu_percent, 22.25)
@@ -938,6 +1041,79 @@ services:
         self.assertEqual(history.items[0].disk_write_bytes, 512000)
         self.assertEqual(history.items[0].network_rx_bytes, 2500)
         self.assertEqual(history.items[0].network_tx_bytes, 1000)
+        self.assertEqual(
+            self.executor.commands,
+            [
+                "docker stats --no-stream --format '{{json .}}' "
+                "billing_production_billing_api"
+            ],
+        )
+
+    async def test_resource_sampler_groups_containers_by_agent(self):
+        from app.modules.container_runtime.service import (
+            ContainerRuntimeService,
+            InMemoryContainerResourceHistoryStore,
+        )
+
+        project, api_service = self.create_service()
+        worker_service = self.service_service.create_service(
+            project_id=project.id,
+            name="worker",
+            default_agent_id="agent-1",
+            container_name="billing-worker",
+            image_repository_id=self.image_repository.id,
+            environment_configs=[
+                {"environment_name": "production", "enabled": True, "agent_id": "agent-1"},
+            ],
+        )
+        api_environment = self.service_environment_repo.get_environment(
+            api_service.id,
+            "production",
+        )
+        worker_environment = self.service_environment_repo.get_environment(
+            worker_service.id,
+            "production",
+        )
+        assert api_environment is not None
+        assert worker_environment is not None
+        self.executor.results = [
+            FakeCommandResult(
+                0,
+                '{"Name":"billing_production_billing_api","CPUPerc":"10%",'
+                '"MemUsage":"128MiB / 1GiB","MemPerc":"12.5%",'
+                '"BlockIO":"1kB / 2kB","NetIO":"3kB / 4kB"}\n'
+                '{"Name":"billing_production_billing_worker","CPUPerc":"20%",'
+                '"MemUsage":"256MiB / 1GiB","MemPerc":"25%",'
+                '"BlockIO":"5kB / 6kB","NetIO":"7kB / 8kB"}\n',
+                "",
+            ),
+        ]
+        history_store = InMemoryContainerResourceHistoryStore()
+        runtime = ContainerRuntimeService(
+            self.service_repo,
+            self.project_repo,
+            self.service_environment_repo,
+            self.environment_repo,
+            self.executor,
+            agent_online=lambda agent_id: agent_id == "agent-1",
+            history_store=history_store,
+        )
+
+        await runtime.sample_all_running_containers()
+
+        api_history = await history_store.list("agent-1", api_environment.container_name)
+        worker_history = await history_store.list("agent-1", worker_environment.container_name)
+        self.assertEqual(len(api_history.items), 1)
+        self.assertEqual(api_history.items[0].cpu_percent, 10.0)
+        self.assertEqual(len(worker_history.items), 1)
+        self.assertEqual(worker_history.items[0].cpu_percent, 20.0)
+        self.assertEqual(
+            self.executor.commands,
+            [
+                "docker stats --no-stream --format '{{json .}}' "
+                "billing_production_billing_api billing_production_billing_worker"
+            ],
+        )
 
 
     async def test_resource_sampler_lifecycle_starts_once_and_stops(self):
@@ -1020,9 +1196,9 @@ services:
         logs = await runtime.get_logs(project.id, service.id)
 
         self.assertEqual(logs.agent_id, "agent-1")
-        self.assertEqual(logs.container_name, "billing_dev_billing_api")
+        self.assertEqual(logs.container_name, "billing_production_billing_api")
         self.assertEqual(logs.logs, "ready\nwarning\n")
-        self.assertEqual(self.executor.commands, ["docker logs --tail 200 --timestamps billing_dev_billing_api"])
+        self.assertEqual(self.executor.commands, ["docker logs --tail 200 --timestamps billing_production_billing_api"])
 
     async def test_container_status_returns_not_found_without_stats(self):
         from app.modules.container_runtime.service import ContainerRuntimeService
@@ -1073,9 +1249,9 @@ services:
         self.assertEqual(
             self.executor.commands,
             [
-                "docker start billing_dev_billing_api",
-                "docker stop billing_dev_billing_api",
-                "docker restart billing_dev_billing_api",
+                "docker start billing_production_billing_api",
+                "docker stop billing_production_billing_api",
+                "docker restart billing_production_billing_api",
             ],
         )
 
@@ -1097,10 +1273,10 @@ services:
 
         self.assertEqual(deleted.action, "delete")
         self.assertEqual(deleted.agent_id, "agent-1")
-        self.assertEqual(deleted.container_name, "billing_dev_billing_api")
+        self.assertEqual(deleted.container_name, "billing_production_billing_api")
         self.assertTrue(deleted.ok)
         self.assertEqual(deleted.message, "billing-api")
-        self.assertEqual(self.executor.commands, ["docker rm -f billing_dev_billing_api"])
+        self.assertEqual(self.executor.commands, ["docker rm -f billing_production_billing_api"])
 
 
 class FakeCommandResult:

@@ -156,7 +156,7 @@ class PostgresServiceRepository:
             project_id=row["project_id"],
             name=row["name"],
             docker_name=row["docker_name"],
-            environment_name=row.get("environment_name") or "dev",
+            environment_name=row.get("environment_name") or "production",
             driver=row["driver"] or "bridge",
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -182,7 +182,7 @@ class PostgresServiceRepository:
             build_platforms=list(row.get("build_platforms") or []),
             build_timeout_minutes=int(row.get("build_timeout_minutes") or 10),
             ports=list(row["ports"] or []),
-            env=dict(row["env"] or {}),
+            env=[dict(variable) for variable in (row["env"] or [])],
             volumes=list(row["volumes"] or []),
             network_ids=[network.id for network in networks],
             networks=networks,
@@ -335,7 +335,7 @@ class PostgresServiceEnvironmentRepository:
             project_id=row["project_id"],
             name=row["name"],
             docker_name=row["docker_name"],
-            environment_name=row.get("environment_name") or "dev",
+            environment_name=row.get("environment_name") or "production",
             driver=row["driver"] or "bridge",
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -352,7 +352,7 @@ class PostgresServiceEnvironmentRepository:
             container_name=row["container_name"],
             remark=row["remark"] or "",
             ports=list(row["ports"] or []),
-            env=dict(row["env"] or {}),
+            env=[dict(variable) for variable in (row["env"] or [])],
             volumes=list(row["volumes"] or []),
             network_ids=[network.id for network in networks],
             networks=networks,
@@ -363,5 +363,3 @@ class PostgresServiceEnvironmentRepository:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
-
-

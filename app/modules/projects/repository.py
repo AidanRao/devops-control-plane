@@ -344,10 +344,9 @@ class PostgresProjectNetworkRepository:
             project_id=row["project_id"],
             name=row["name"],
             docker_name=row["docker_name"],
-            environment_name=row.get("environment_name") or "dev",
+            environment_name=row.get("environment_name") or "production",
             driver=row["driver"] or "bridge",
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
-
 

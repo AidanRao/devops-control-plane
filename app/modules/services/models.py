@@ -44,7 +44,7 @@ services = Table(
     Column("build_platforms", JSON, nullable=False, default=list),
     Column("build_timeout_minutes", Integer, nullable=False, default=10),
     Column("ports", JSON, nullable=False, default=list),
-    Column("env", JSON, nullable=False, default=dict),
+    Column("env", JSON, nullable=False, default=list),
     Column("volumes", JSON, nullable=False, default=list),
     Column("memory_limit_mb", Integer, nullable=False, default=0),
     Column("cpu_limit", Float, nullable=False, default=0),
@@ -78,7 +78,7 @@ service_environments = Table(
     Column("container_name", String(300), nullable=False),
     Column("remark", String(100), nullable=False, default=""),
     Column("ports", JSON, nullable=False, default=list),
-    Column("env", JSON, nullable=False, default=dict),
+    Column("env", JSON, nullable=False, default=list),
     Column("volumes", JSON, nullable=False, default=list),
     Column("memory_limit_mb", Integer, nullable=False, default=0),
     Column("cpu_limit", Float, nullable=False, default=0),
@@ -96,4 +96,3 @@ service_environment_networks = Table(
     Column("network_id", String(64), ForeignKey("project_networks.id", ondelete="CASCADE"), primary_key=True),
     Column("position", Integer, nullable=False, default=0),
 )
-

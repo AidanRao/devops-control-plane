@@ -47,7 +47,7 @@ class ProjectService:
             ProjectEnvironment(
                 id=str(uuid.uuid4()),
                 project_id=saved.id,
-                name="dev",
+                name="production",
                 is_default=True,
             )
         )
@@ -119,6 +119,8 @@ class ProjectEnvironmentService:
         environment = self.repository.get_environment(project_id, slugify_name(name))
         if environment is None:
             raise KeyError("project environment not found")
+        if environment.name != "production":
+            raise ValueError("production is the fixed default environment")
         environment.is_default = True
         return self.repository.save_environment(environment)
 
@@ -126,8 +128,8 @@ class ProjectEnvironmentService:
         environment = self.repository.get_environment(project_id, slugify_name(name))
         if environment is None:
             return False
-        if environment.is_default:
-            raise ValueError("default environment cannot be deleted")
+        if environment.name == "production":
+            raise ValueError("production environment cannot be deleted")
         return self.repository.delete_environment(project_id, environment.name)
 
     def _require_project(self, project_id: str) -> None:
@@ -164,7 +166,7 @@ class ProjectNetworkService:
                 project_id=project_id,
                 name=self._clean_name(name),
                 docker_name=self._clean_docker_name(docker_name),
-                environment_name="dev",
+                environment_name="production",
                 driver="bridge",
             )
             self._ensure_docker_name_available(network.docker_name)
@@ -213,7 +215,7 @@ class ProjectNetworkService:
             project_id=project_id,
             name=self._clean_name(name),
             docker_name=self._clean_docker_name(docker_name),
-            environment_name="dev",
+            environment_name="production",
             driver="bridge",
         )
         self._ensure_docker_name_available(network.docker_name)
@@ -267,7 +269,6 @@ class ProjectNetworkService:
     def _ensure_docker_name_available(self, docker_name: str) -> None:
         if self.repository.find_by_docker_name(docker_name) is not None:
             raise ValueError("docker network name already exists")
-
 
 
 

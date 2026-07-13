@@ -29,7 +29,7 @@ function createValidBuildForm() {
     dockerfilePath: 'Dockerfile',
     buildContextDir: '.',
     environmentConfigs: [
-      { environmentName: 'dev', enabled: true, agentId: 'agent-1' },
+      { environmentName: 'production', enabled: true, agentId: 'agent-1' },
     ],
   })
   return form
@@ -245,7 +245,7 @@ describe('service creation wizard', () => {
     const form = createValidBuildForm()
     form.defaultAgentId = ''
     form.environmentConfigs = [
-      { environmentName: 'dev', enabled: true, agentId: 'agent-1' },
+      { environmentName: 'production', enabled: true, agentId: 'agent-1' },
       { environmentName: 'prod', enabled: true, agentId: 'agent-2' },
       { environmentName: 'stage', enabled: false, agentId: '' },
     ]
@@ -253,7 +253,7 @@ describe('service creation wizard', () => {
     expect(serviceConfigFormToPayload(form)).toMatchObject({
       default_agent_id: 'agent-1',
       environment_configs: [
-        { environment_name: 'dev', enabled: true, agent_id: 'agent-1' },
+        { environment_name: 'production', enabled: true, agent_id: 'agent-1' },
         { environment_name: 'prod', enabled: true, agent_id: 'agent-2' },
         { environment_name: 'stage', enabled: false, agent_id: '' },
       ],
@@ -316,7 +316,16 @@ describe('service creation wizard', () => {
     form.name = 'api:worker'
     form.networkIds = ['network-1']
     form.networkDockerNames = ['team:backend']
-    form.env.push({ id: 1, key: 'APP:MODE', value: 'prod' })
+    form.env.push({
+      id: 1,
+      variableId: null,
+      key: 'APP:MODE',
+      value: 'prod',
+      sensitive: false,
+      note: '',
+      createdAt: null,
+      updatedAt: null,
+    })
 
     const preview = buildComposePreview(form)
 

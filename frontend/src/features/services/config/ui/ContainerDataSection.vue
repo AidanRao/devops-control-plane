@@ -48,7 +48,7 @@ const emit = defineEmits<{
       </div>
       <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
         <span class="text-xs text-slate-500">环境变量</span>
-        <span class="text-[13px] text-slate-800">{{ Object.keys(service.env).length }} 项</span>
+        <span class="text-[13px] text-slate-800">{{ service.env.length }} 项</span>
       </div>
       <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
         <span class="text-xs text-slate-500">卷挂载</span>

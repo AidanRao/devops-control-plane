@@ -80,7 +80,7 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(overviewStylesSource).not.toContain('repeat(auto-fit')
   })
 
-  it('scopes environment selection to runtime and config', () => {
+  it('uses an environment list and detail flow in config', () => {
     expect(runtimeTabSource).toContain('运行环境')
     expect(runtimeTabSource).toContain('MonitorTab')
     expect(runtimeTabSource).toContain('LogsTab')
@@ -88,9 +88,19 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(configTabSource).toContain('General')
     expect(configTabSource).toContain('Environment')
     expect(configTabSource).toContain('Build and Deployment')
-    expect(configTabSource).toContain('项目已有环境')
-    expect(configTabSource).toContain('添加新环境')
-    expect(configTabSource).toContain('启用环境')
+    expect(configTabSource).toContain('Create Environment')
+    expect(configTabSource).toContain('All Environments')
+    expect(configTabSource).toContain('environment-table-row')
+    expect(configTabSource).toContain('environment-detail-select')
+    expect(configTabSource).toContain('v-for="environment in sortedEnabledEnvironments"')
+    expect(configTabSource).not.toContain('v-for="environment in projectEnvironments"')
+    expect(configTabSource).toContain('availableProjectEnvironments')
+    expect(configTabSource).toContain('Create Pre-production Environment')
+    expect(configTabSource).toContain('Import Variables')
+    expect(configTabSource).toContain('importVariablesFromEnvironmentName')
+    expect(configTabSource).toContain('Running Agent')
+    expect(configTabSource).toContain("environmentName !== 'production'")
+    expect(configTabSource).toContain('CircleArrowUp')
     expect(configTabSource).toContain('删除当前环境')
   })
 

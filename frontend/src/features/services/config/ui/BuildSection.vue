@@ -4,6 +4,9 @@ import type { DockerService } from '@/entities/service'
 import type { AgentInfo } from '@/entities/agent'
 import type { BuildPlatform } from '@/entities/service'
 import { GitHubRepositoryPicker } from '@/features/github-app'
+import SettingsCard from './SettingsCard.vue'
+import SettingsField from './SettingsField.vue'
+import SettingsFormField from './SettingsFormField.vue'
 
 defineProps<{
   service: DockerService
@@ -31,83 +34,65 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="rounded-lg border border-slate-200 bg-white p-5">
-    <div class="mb-4 flex items-center justify-between gap-3">
-      <h3 class="section-title">镜像构建</h3>
-      <ElButton v-if="!editing" size="small" @click="emit('edit')">编辑</ElButton>
-      <template v-else>
-        <ElButton size="small" @click="emit('cancel')">取消</ElButton>
-        <ElButton type="primary" size="small" :loading="saving" @click="emit('save')">保存</ElButton>
+  <SettingsCard
+    title="镜像构建"
+    description="连接代码仓库，选择构建 Agent，并配置工作目录、目标平台与超时时间。"
+    footer-text="构建配置用于生成可发布的服务镜像"
+    :editing="editing"
+    :saving="saving"
+    @edit="emit('edit')"
+    @cancel="emit('cancel')"
+    @save="emit('save')"
+  >
+    <div v-if="!editing" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <SettingsField label="构建启用" :value="service.build_enabled ? '是' : '否'" wide />
+      <template v-if="service.build_enabled">
+        <SettingsField label="构建 Agent" :value="agents.find(a => a.device_id === service.build_agent_id)?.remark || service.build_agent_id" />
+        <SettingsField label="代码仓库" :value="service.github_repository_full_name" mono />
+        <SettingsField label="构建目录" :value="service.build_context_dir || '.'" mono />
+        <SettingsField label="多平台构建" :value="service.multi_platform_build_enabled ? '是' : '否'" />
+        <SettingsField v-if="service.multi_platform_build_enabled" label="构建平台" :value="service.build_platforms.join(', ')" mono />
+        <SettingsField label="最长构建时间" :value="`${service.build_timeout_minutes} 分钟`" />
+        <SettingsField label="GitHub App installation" :value="service.github_installation_id" mono />
+        <SettingsField label="Webhook URL" value="/api/github/webhook" mono />
       </template>
     </div>
-    <div v-if="!editing" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">构建启用</span>
-        <span class="text-[13px] text-slate-800">{{ service.build_enabled ? '是' : '否' }}</span>
-      </div>
-      <div v-if="service.build_enabled" class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">构建 Agent</span>
-        <span class="text-[13px] text-slate-800">{{ agents.find(a => a.device_id === service.build_agent_id)?.remark || service.build_agent_id }}</span>
-      </div>
-      <div v-if="service.build_enabled" class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">代码仓库</span>
-        <span class="font-mono text-[13px] text-slate-800">{{ service.github_repository_full_name }}</span>
-      </div>
-      <div v-if="service.build_enabled" class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">构建目录</span>
-        <span class="font-mono text-[13px] text-slate-800">{{ service.build_context_dir || '.' }}</span>
-      </div>
-      <div v-if="service.build_enabled" class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">多平台构建</span>
-        <span class="text-[13px] text-slate-800">{{ service.multi_platform_build_enabled ? '是' : '否' }}</span>
-      </div>
-      <div v-if="service.build_enabled && service.multi_platform_build_enabled" class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">构建平台</span>
-        <span class="font-mono text-[13px] text-slate-800">{{ service.build_platforms.join(', ') }}</span>
-      </div>
-      <div v-if="service.build_enabled" class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">最长构建时间</span>
-        <span class="text-[13px] text-slate-800">{{ service.build_timeout_minutes }} 分钟</span>
-      </div>
-      <div v-if="service.build_enabled" class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">GitHub App installation</span>
-        <span class="text-[13px] text-slate-800">{{ service.github_installation_id }}</span>
-      </div>
-      <div v-if="service.build_enabled" class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">Webhook URL</span>
-        <span class="font-mono text-[13px] text-slate-800">/api/github/webhook</span>
-      </div>
-    </div>
-    <div v-else>
-      <div class="mb-4 flex items-center gap-3">
-        <span class="text-sm text-slate-500">启用构建</span>
+    <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <SettingsFormField label="启用构建" wide>
         <ElSwitch v-model="form.buildEnabled" />
-      </div>
-      <div v-if="form.buildEnabled" class="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <ElSelect v-model="form.buildAgentId" filterable placeholder="构建 Agent">
-          <el-option v-for="agent in agents" :key="agent.device_id" :label="agent.remark || agent.device_id" :value="agent.device_id" />
-        </ElSelect>
-        <GitHubRepositoryPicker
-          v-model:installation-id="form.githubInstallationId"
-          v-model:repository-id="form.githubRepositoryId"
-          v-model:repository-full-name="form.githubRepositoryFullName"
-        />
-        <ElInput v-model="form.buildContextDir" placeholder="构建工作目录，例如 . 或 services/api" />
-        <div class="mb-4 flex items-center gap-3">
-          <span class="text-sm text-slate-500">多平台构建</span>
+      </SettingsFormField>
+      <template v-if="form.buildEnabled">
+        <SettingsFormField label="构建 Agent">
+          <ElSelect v-model="form.buildAgentId" filterable placeholder="选择构建 Agent">
+            <el-option v-for="agent in agents" :key="agent.device_id" :label="agent.remark || agent.device_id" :value="agent.device_id" />
+          </ElSelect>
+        </SettingsFormField>
+        <SettingsFormField label="GitHub 仓库">
+          <GitHubRepositoryPicker
+            v-model:installation-id="form.githubInstallationId"
+            v-model:repository-id="form.githubRepositoryId"
+            v-model:repository-full-name="form.githubRepositoryFullName"
+          />
+        </SettingsFormField>
+        <SettingsFormField label="构建工作目录">
+          <ElInput v-model="form.buildContextDir" placeholder="例如 . 或 services/api" />
+        </SettingsFormField>
+        <SettingsFormField label="多平台构建">
           <ElSwitch v-model="form.multiPlatformBuildEnabled" />
-        </div>
-        <ElCheckboxGroup v-if="form.multiPlatformBuildEnabled" v-model="form.buildPlatforms">
-          <ElCheckbox value="linux/amd64">linux/amd64</ElCheckbox>
-          <ElCheckbox value="linux/arm64">linux/arm64</ElCheckbox>
-        </ElCheckboxGroup>
-        <ElInputNumber
-          v-model="form.buildTimeoutMinutes"
-          :min="1"
-          :max="60"
-          :step="1"
-        />
-      </div>
+        </SettingsFormField>
+        <SettingsFormField v-if="form.multiPlatformBuildEnabled" label="构建平台" wide>
+          <ElCheckboxGroup v-model="form.buildPlatforms">
+            <ElCheckbox value="linux/amd64">linux/amd64</ElCheckbox>
+            <ElCheckbox value="linux/arm64">linux/arm64</ElCheckbox>
+          </ElCheckboxGroup>
+        </SettingsFormField>
+        <SettingsFormField label="最长构建时间（分钟）">
+          <ElInputNumber v-model="form.buildTimeoutMinutes" :min="1" :max="60" :step="1" />
+        </SettingsFormField>
+      </template>
     </div>
-  </div>
+    <template #actions>
+      <ElButton v-if="editing && form.buildEnabled" size="small" text disabled>Webhook 自动配置</ElButton>
+    </template>
+  </SettingsCard>
 </template>

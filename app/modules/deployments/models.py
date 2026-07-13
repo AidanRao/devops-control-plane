@@ -23,7 +23,7 @@ deployments = Table(
     Column("id", String(64), primary_key=True),
     Column("project_id", String(64), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True),
     Column("service_id", String(64), ForeignKey("services.id", ondelete="CASCADE"), nullable=False, index=True),
-    Column("environment_name", String(80), nullable=False, default="dev"),
+    Column("environment_name", String(80), nullable=False, default="production"),
     Column("target_agent_id", String(200), nullable=False),
     Column("container_name", String(200), nullable=False),
     Column("image_tag", String(200), nullable=False),
@@ -55,4 +55,3 @@ deployment_steps = Table(
     Column("finished_at", DateTime(timezone=True), nullable=True),
     Column("exit_code", Integer, nullable=True),
 )
-

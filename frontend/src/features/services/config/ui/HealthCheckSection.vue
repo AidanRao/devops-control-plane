@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { ElButton, ElInput } from 'element-plus'
+import { ElInput } from 'element-plus'
 import type { DockerService } from '@/entities/service'
+import SettingsCard from './SettingsCard.vue'
+import SettingsField from './SettingsField.vue'
+import SettingsFormField from './SettingsFormField.vue'
 
 defineProps<{
   service: DockerService
@@ -23,43 +26,39 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="rounded-lg border border-slate-200 bg-white p-5">
-    <div class="mb-4 flex items-center justify-between gap-3">
-      <h3 class="section-title">健康检查</h3>
-      <ElButton v-if="!editing" size="small" @click="emit('edit')">编辑</ElButton>
-      <template v-else>
-        <ElButton size="small" @click="emit('cancel')">取消</ElButton>
-        <ElButton type="primary" size="small" :loading="saving" @click="emit('save')">保存</ElButton>
-      </template>
-    </div>
+  <SettingsCard
+    title="健康检查"
+    description="定期检查服务是否可用；检查失败时，发布流程会等待或报告异常。"
+    footer-text="设置容器内的 HTTP 健康检查"
+    :editing="editing"
+    :saving="saving"
+    @edit="emit('edit')"
+    @cancel="emit('cancel')"
+    @save="emit('save')"
+  >
     <div v-if="!editing" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">检查端口</span>
-        <span class="text-[13px] text-slate-800">{{ service.health_check_port || '跳过' }}</span>
-      </div>
-      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">检查路径</span>
-        <span class="text-[13px] text-slate-800">{{ service.health_check_path }}</span>
-      </div>
-      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">超时时间</span>
-        <span class="text-[13px] text-slate-800">{{ service.health_check_timeout_seconds }} 秒</span>
-      </div>
-      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">检查间隔</span>
-        <span class="text-[13px] text-slate-800">{{ service.health_check_interval_seconds }} 秒</span>
-      </div>
-      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">重试次数</span>
-        <span class="text-[13px] text-slate-800">{{ service.health_check_retries }}</span>
-      </div>
+      <SettingsField label="检查端口" :value="service.health_check_port || '跳过'" mono />
+      <SettingsField label="检查路径" :value="service.health_check_path" mono />
+      <SettingsField label="超时时间" :value="`${service.health_check_timeout_seconds} 秒`" />
+      <SettingsField label="检查间隔" :value="`${service.health_check_interval_seconds} 秒`" />
+      <SettingsField label="重试次数" :value="service.health_check_retries" />
     </div>
-    <div v-else class="grid grid-cols-1 gap-3 md:grid-cols-2">
-      <ElInput v-model.number="form.healthCheckPort" type="number" placeholder="容器内健康检查端口，0 为跳过" />
-      <ElInput v-model="form.healthCheckPath" placeholder="健康检查路径，例如 /health" />
-      <ElInput v-model.number="form.healthCheckTimeoutSeconds" type="number" placeholder="超时秒数" />
-      <ElInput v-model.number="form.healthCheckIntervalSeconds" type="number" placeholder="间隔秒数" />
-      <ElInput v-model.number="form.healthCheckRetries" type="number" placeholder="重试次数" />
+    <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <SettingsFormField label="检查端口">
+        <ElInput v-model.number="form.healthCheckPort" type="number" placeholder="容器内端口" />
+      </SettingsFormField>
+      <SettingsFormField label="检查路径">
+        <ElInput v-model="form.healthCheckPath" placeholder="例如 /health" />
+      </SettingsFormField>
+      <SettingsFormField label="超时时间（秒）">
+        <ElInput v-model.number="form.healthCheckTimeoutSeconds" type="number" placeholder="超时秒数" />
+      </SettingsFormField>
+      <SettingsFormField label="检查间隔（秒）">
+        <ElInput v-model.number="form.healthCheckIntervalSeconds" type="number" placeholder="间隔秒数" />
+      </SettingsFormField>
+      <SettingsFormField label="重试次数">
+        <ElInput v-model.number="form.healthCheckRetries" type="number" placeholder="重试次数" />
+      </SettingsFormField>
     </div>
-  </div>
+  </SettingsCard>
 </template>

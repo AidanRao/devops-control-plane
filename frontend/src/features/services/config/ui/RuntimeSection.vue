@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import { ElButton, ElInputNumber, ElOption, ElSelect } from 'element-plus'
+import { ElInput, ElInputNumber } from 'element-plus'
 import type { DockerService } from '@/entities/service'
+import SettingsCard from './SettingsCard.vue'
+import SettingsField from './SettingsField.vue'
+import SettingsFormField from './SettingsFormField.vue'
 
 defineProps<{
   service: DockerService
   editing: boolean
   saving: boolean
   form: {
-    memoryLimitMb: number
-    cpuLimit: number
-    restartPolicy: string
     healthCheckPort: number
     healthCheckPath: string
     healthCheckTimeoutSeconds: number
@@ -26,38 +26,39 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="rounded-lg border border-slate-200 bg-white p-5">
-    <div class="mb-4 flex items-center justify-between gap-3">
-      <h3 class="section-title">运行资源与策略</h3>
-      <ElButton v-if="!editing" size="small" @click="emit('edit')">编辑</ElButton>
-      <template v-else>
-        <ElButton size="small" @click="emit('cancel')">取消</ElButton>
-        <ElButton type="primary" size="small" :loading="saving" @click="emit('save')">保存</ElButton>
-      </template>
-    </div>
+  <SettingsCard
+    title="运行资源与策略"
+    description="配置容器的健康检查规则。"
+    footer-text="健康检查作用于当前环境"
+    :editing="editing"
+    :saving="saving"
+    @edit="emit('edit')"
+    @cancel="emit('cancel')"
+    @save="emit('save')"
+  >
     <div v-if="!editing" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">最大内存</span>
-        <span class="text-[13px] text-slate-800">{{ service.memory_limit_mb > 0 ? `${service.memory_limit_mb} MB` : '不限制' }}</span>
-      </div>
-      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">最大 CPU</span>
-        <span class="text-[13px] text-slate-800">{{ service.cpu_limit > 0 ? service.cpu_limit : '不限制' }}</span>
-      </div>
-      <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
-        <span class="text-xs text-slate-500">重启策略</span>
-        <span class="text-[13px] text-slate-800">{{ service.restart_policy }}</span>
-      </div>
+      <SettingsField label="健康检查端口" :value="service.health_check_port > 0 ? service.health_check_port : '未配置'" />
+      <SettingsField label="健康检查路径" :value="service.health_check_path || '未配置'" />
+      <SettingsField label="超时时间" :value="service.health_check_timeout_seconds > 0 ? `${service.health_check_timeout_seconds} 秒` : '未配置'" />
+      <SettingsField label="检查间隔" :value="service.health_check_interval_seconds > 0 ? `${service.health_check_interval_seconds} 秒` : '未配置'" />
+      <SettingsField label="重试次数" :value="service.health_check_retries > 0 ? service.health_check_retries : '未配置'" />
     </div>
-    <div v-else class="grid grid-cols-1 gap-3 md:grid-cols-2">
-      <ElInputNumber v-model="form.memoryLimitMb" :min="1" controls-position="right" placeholder="最大内存 MB" />
-      <ElInputNumber v-model="form.cpuLimit" :min="0.1" :step="0.1" controls-position="right" placeholder="最大 CPU" />
-      <ElSelect v-model="form.restartPolicy" placeholder="重启策略">
-        <ElOption label="unless-stopped" value="unless-stopped" />
-        <ElOption label="always" value="always" />
-        <ElOption label="on-failure" value="on-failure" />
-        <ElOption label="no" value="no" />
-      </ElSelect>
+    <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <SettingsFormField label="健康检查端口">
+        <ElInputNumber v-model="form.healthCheckPort" :min="0" controls-position="right" placeholder="健康检查端口" />
+      </SettingsFormField>
+      <SettingsFormField label="健康检查路径">
+        <ElInput v-model="form.healthCheckPath" placeholder="/" />
+      </SettingsFormField>
+      <SettingsFormField label="超时时间（秒）">
+        <ElInputNumber v-model="form.healthCheckTimeoutSeconds" :min="1" controls-position="right" placeholder="超时时间" />
+      </SettingsFormField>
+      <SettingsFormField label="检查间隔（秒）">
+        <ElInputNumber v-model="form.healthCheckIntervalSeconds" :min="1" controls-position="right" placeholder="检查间隔" />
+      </SettingsFormField>
+      <SettingsFormField label="重试次数">
+        <ElInputNumber v-model="form.healthCheckRetries" :min="1" controls-position="right" placeholder="重试次数" />
+      </SettingsFormField>
     </div>
-  </div>
+  </SettingsCard>
 </template>

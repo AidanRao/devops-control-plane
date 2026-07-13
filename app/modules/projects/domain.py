@@ -30,7 +30,7 @@ class ProjectNetwork:
     project_id: str
     name: str
     docker_name: str
-    environment_name: str = "dev"
+    environment_name: str = "production"
     driver: str = "bridge"
     created_at: datetime = field(default_factory=utcnow)
     updated_at: datetime = field(default_factory=utcnow)

@@ -5,6 +5,7 @@ import type {
   ContainerResourceHistory,
   ContainerStatus,
   DockerService,
+  EnableServiceEnvironmentPayload,
   ParsedComposeServiceConfig,
   ServiceEnvironment,
   ServiceEnvironmentPayload,
@@ -155,9 +156,11 @@ export async function enableServiceEnvironment(
   projectId: string,
   serviceId: string,
   environmentName: string,
+  payload: EnableServiceEnvironmentPayload,
 ): Promise<ServiceEnvironment> {
   const { data } = await http.post<ServiceEnvironment>(
     `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/environments/${encodeURIComponent(environmentName)}/enable`,
+    payload,
   )
   return data
 }

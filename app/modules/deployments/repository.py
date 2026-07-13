@@ -157,7 +157,7 @@ class PostgresDeploymentRepository:
             id=row["id"],
             project_id=row["project_id"],
             service_id=row["service_id"],
-            environment_name=row.get("environment_name") or "dev",
+            environment_name=row.get("environment_name") or "production",
             target_agent_id=row["target_agent_id"],
             container_name=row["container_name"],
             image_tag=row["image_tag"],
@@ -189,5 +189,4 @@ class PostgresDeploymentRepository:
             finished_at=row["finished_at"],
             exit_code=row["exit_code"],
         )
-
 

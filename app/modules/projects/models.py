@@ -45,7 +45,7 @@ project_networks = Table(
     metadata,
     Column("id", String(64), primary_key=True),
     Column("project_id", String(64), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True),
-    Column("environment_name", String(80), nullable=False, default="dev"),
+    Column("environment_name", String(80), nullable=False, default="production"),
     Column("name", String(100), nullable=False),
     Column("docker_name", String(200), nullable=False),
     Column("driver", String(40), nullable=False, default="bridge"),
@@ -54,4 +54,3 @@ project_networks = Table(
     UniqueConstraint("project_id", "environment_name", "name"),
     UniqueConstraint("project_id", "environment_name", "docker_name"),
 )
-

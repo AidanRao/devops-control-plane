@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from ...shared.utils import utcnow
 from ..projects.domain import ProjectEnvironment, ProjectNetwork
@@ -17,7 +17,7 @@ class ServiceEnvironment:
     container_name: str
     remark: str = ""
     ports: List[str] = field(default_factory=list)
-    env: Dict[str, str] = field(default_factory=dict)
+    env: List[Dict[str, Any]] = field(default_factory=list)
     volumes: List[str] = field(default_factory=list)
     network_ids: List[str] = field(default_factory=list)
     networks: List[ProjectNetwork] = field(default_factory=list)
@@ -50,7 +50,7 @@ class DockerService:
     build_platforms: List[str] = field(default_factory=list)
     build_timeout_minutes: int = 10
     ports: List[str] = field(default_factory=list)
-    env: Dict[str, str] = field(default_factory=dict)
+    env: List[Dict[str, Any]] = field(default_factory=list)
     volumes: List[str] = field(default_factory=list)
     network_ids: List[str] = field(default_factory=list)
     networks: List[ProjectNetwork] = field(default_factory=list)
@@ -64,6 +64,6 @@ class DockerService:
     health_check_retries: int = 5
     environments: List[ServiceEnvironment] = field(default_factory=list)
     project_environments: List[ProjectEnvironment] = field(default_factory=list)
-    default_environment_name: str = "dev"
+    default_environment_name: str = "production"
     created_at: datetime = field(default_factory=utcnow)
     updated_at: datetime = field(default_factory=utcnow)

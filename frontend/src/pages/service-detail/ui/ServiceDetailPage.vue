@@ -15,6 +15,7 @@ import {
   type ContainerLogs,
   type ContainerStatus,
   type DockerService,
+  type EnableServiceEnvironmentPayload,
   type ServiceEnvironment,
 } from '@/entities/service'
 import { createDeployment, fetchDeployments, type Deployment } from '@/entities/deployment'
@@ -26,7 +27,6 @@ import {
   type ImageBuild,
 } from '@/entities/image-build'
 import {
-  createProjectEnvironment,
   fetchProject,
   fetchProjectEnvironments,
   type Project,
@@ -50,6 +50,7 @@ import {
   serviceConfigFormToEnvironmentPayload,
   serviceConfigFormToPayload,
 } from '@/features/services/config/model/serviceConfigForm'
+import type { EnvRowInput } from '@/features/services/config/model/serviceConfigForm'
 import { resolveBuildBranch } from '@/features/services/create/model/serviceCreateWizard'
 
 const props = defineProps<{ projectId: string; serviceId: string }>()
@@ -108,7 +109,7 @@ const selectedEnvironmentName = computed({
     if (requested && enabledServiceEnvironments.value.some((item) => item.environment_name === requested)) {
       return requested
     }
-    return service.value?.default_environment_name || enabledServiceEnvironments.value[0]?.environment_name || 'dev'
+    return service.value?.default_environment_name || enabledServiceEnvironments.value[0]?.environment_name || 'production'
   },
   set: (value: string) => {
     router.replace({ query: { ...route.query, env: value || undefined } })
@@ -168,8 +169,20 @@ function addEnv() {
   configForm.env.push(createEnvRow())
 }
 
+function addEnvValues(variables: EnvRowInput[]) {
+  for (const variable of variables) {
+    configForm.env.push({ ...createEnvRow(), ...variable })
+  }
+}
+
 function removeEnv(id: number) {
   configForm.env = configForm.env.filter((row) => row.id !== id)
+}
+
+async function deleteEnv(key: string) {
+  startEditSection('env')
+  configForm.env = configForm.env.filter((row) => row.key !== key)
+  await submitConfigUpdate()
 }
 
 function addVolume() {
@@ -394,29 +407,31 @@ function openEnvironmentConfig(environmentName: string) {
   activeTab.value = 'config'
 }
 
-async function enableEnvironment(environmentName: string) {
+async function enableEnvironment(
+  environmentName: string,
+  payload: EnableServiceEnvironmentPayload,
+) {
   try {
-    await enableServiceEnvironment(props.projectId, props.serviceId, environmentName)
+    await enableServiceEnvironment(props.projectId, props.serviceId, environmentName, payload)
     service.value = await fetchService(props.projectId, props.serviceId)
     selectedEnvironmentName.value = environmentName
     deployEnvironmentName.value = environmentName
-    ElMessage.success('服务环境已启用')
+    ElMessage.success('服务环境已添加')
     await refreshAllEnvironmentStatuses()
   } catch (error: any) {
     ElMessage.error(error?.response?.data?.detail || '启用服务环境失败')
   }
 }
 
-async function createEnvironment(environmentName: string) {
-  try {
-    await createProjectEnvironment(props.projectId, { name: environmentName })
-    projectEnvironments.value = await fetchProjectEnvironments(props.projectId)
-    networks.value = await fetchProjectNetworks(props.projectId)
-    await enableEnvironment(environmentName)
-    ElMessage.success('项目环境已添加')
-  } catch (error: any) {
-    ElMessage.error(error?.response?.data?.detail || '添加项目环境失败')
-  }
+async function createEnvironment(payload: {
+  environmentName: string
+  agentId: string
+  importVariablesFromEnvironmentName?: string
+}) {
+  await enableEnvironment(payload.environmentName, {
+    agent_id: payload.agentId,
+    import_variables_from_environment_name: payload.importVariablesFromEnvironmentName || null,
+  })
 }
 
 async function deleteEnvironment() {
@@ -424,7 +439,7 @@ async function deleteEnvironment() {
     const environmentName = selectedEnvironmentName.value
     await deleteServiceEnvironment(props.projectId, props.serviceId, environmentName)
     service.value = await fetchService(props.projectId, props.serviceId)
-    selectedEnvironmentName.value = service.value.default_environment_name || enabledServiceEnvironments.value[0]?.environment_name || 'dev'
+    selectedEnvironmentName.value = service.value.default_environment_name || enabledServiceEnvironments.value[0]?.environment_name || 'production'
     deployEnvironmentName.value = selectedEnvironmentName.value
     ElMessage.success('服务环境已删除')
     await refreshAllEnvironmentStatuses()
@@ -671,10 +686,11 @@ watch(() => route.query.env, () => {
               @add-port="addPort"
               @remove-port="removePort"
               @add-env="addEnv"
+              @add-env-values="addEnvValues"
               @remove-env="removeEnv"
+              @delete-env="deleteEnv"
               @add-volume="addVolume"
               @remove-volume="removeVolume"
-              @enable-environment="enableEnvironment"
               @create-environment="createEnvironment"
               @delete-environment="deleteEnvironment"
               @select-environment="(name) => { selectedEnvironmentName = name }"

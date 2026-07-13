@@ -6,6 +6,16 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ..projects.schemas import ProjectEnvironmentView, ProjectNetworkView
 
 
+class EnvironmentVariablePayload(BaseModel):
+    id: Optional[str] = Field(default=None, max_length=64)
+    key: str = Field(..., min_length=1, max_length=256)
+    value: str = ""
+    sensitive: bool = False
+    note: Optional[str] = Field(default=None, max_length=500)
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
 class ServicePayload(BaseModel):
     name: str = Field(..., max_length=100)
     default_agent_id: str = Field(..., max_length=200)
@@ -23,7 +33,7 @@ class ServicePayload(BaseModel):
     build_platforms: List[Literal["linux/amd64", "linux/arm64"]] = Field(default_factory=list)
     build_timeout_minutes: int = Field(default=10, ge=1, le=60)
     ports: List[str] = Field(default_factory=list)
-    env: dict[str, str] = Field(default_factory=dict)
+    env: List[EnvironmentVariablePayload] = Field(default_factory=list)
     volumes: List[str] = Field(default_factory=list)
     network_ids: List[str] = Field(default_factory=list)
     memory_limit_mb: int = Field(default=1024, ge=1)
@@ -52,12 +62,17 @@ class ServiceEnvironmentConfigPayload(BaseModel):
     agent_id: str = Field(default="", max_length=200)
 
 
+class EnableServiceEnvironmentPayload(BaseModel):
+    agent_id: str = Field(..., max_length=200)
+    import_variables_from_environment_name: Optional[str] = Field(default=None, max_length=80)
+
+
 class ServiceEnvironmentPayload(BaseModel):
     agent_id: str = Field(..., max_length=200)
     container_base_name: str = Field(..., max_length=200)
     remark: Optional[str] = Field(default=None, max_length=100)
     ports: List[str] = Field(default_factory=list)
-    env: dict[str, str] = Field(default_factory=dict)
+    env: List[EnvironmentVariablePayload] = Field(default_factory=list)
     volumes: List[str] = Field(default_factory=list)
     network_ids: List[str] = Field(default_factory=list)
     memory_limit_mb: int = Field(default=1024, ge=1)
@@ -86,7 +101,7 @@ class ServiceView(ServicePayload):
     project_id: str
     image_repository: str = ""
     networks: List[ProjectNetworkView] = Field(default_factory=list)
-    default_environment_name: str = "dev"
+    default_environment_name: str = "production"
     project_environments: List[ProjectEnvironmentView] = Field(default_factory=list)
     environments: List[ServiceEnvironmentView] = Field(default_factory=list)
     created_at: datetime

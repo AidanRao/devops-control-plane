@@ -322,7 +322,10 @@ class DockerDeploymentRunner:
             "detach": True,
             "restartPolicy": service_environment.restart_policy,
             "ports": [self._parse_port(port) for port in service_environment.ports],
-            "env": dict(service_environment.env),
+            "env": {
+                str(variable["key"]): str(variable.get("value") or "")
+                for variable in service_environment.env
+            },
             "volumes": [self._parse_volume(volume) for volume in service_environment.volumes],
             "networks": network_names[:1],
             "resources": {
@@ -354,4 +357,3 @@ class DockerDeploymentRunner:
         target = parts[1] if len(parts) > 1 else ""
         mode = parts[2] if len(parts) > 2 else "rw"
         return {"source": source, "target": target, "mode": mode or "rw"}
-

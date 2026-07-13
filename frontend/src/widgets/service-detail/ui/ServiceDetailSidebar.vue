@@ -45,7 +45,7 @@ async function handleCopyGitRepo() {
 }
 
 function envCount() {
-  return props.service ? Object.keys(props.service.env).length : 0
+  return props.service?.env.length ?? 0
 }
 
 function volumeCount() {
