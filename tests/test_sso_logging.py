@@ -35,7 +35,7 @@ def _install_import_stubs() -> None:
 class SsoRequestLoggingTests(unittest.TestCase):
     def test_token_exchange_uses_standard_basic_auth_encoding(self) -> None:
         _install_import_stubs()
-        from app.services import sso_auth
+        from app.modules.auth import service as sso_auth
 
         requests = []
 
@@ -76,7 +76,7 @@ class SsoRequestLoggingTests(unittest.TestCase):
 
     def test_logs_http_error_status_and_endpoint(self) -> None:
         _install_import_stubs()
-        from app.services import sso_auth
+        from app.modules.auth import service as sso_auth
 
         def raise_http_error(*_args: object, **_kwargs: object) -> object:
             raise HTTPError(
@@ -90,7 +90,7 @@ class SsoRequestLoggingTests(unittest.TestCase):
         original_urlopen = sso_auth.urlopen
         sso_auth.urlopen = raise_http_error
         try:
-            with self.assertLogs("app.services.sso_auth", level="WARNING") as logs:
+            with self.assertLogs("app.modules.auth.service", level="WARNING") as logs:
                 with self.assertRaises(sso_auth.HTTPException):
                     sso_auth._request_json(
                         "https://sso.example.test/oauth/token",

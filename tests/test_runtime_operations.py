@@ -4,7 +4,7 @@ import asyncio
 
 class RuntimeOperationSchemaTests(unittest.TestCase):
     def test_push_payload_accepts_operation_spec(self) -> None:
-        from app.schemas.ws import RuntimeOperationPushPayload
+        from app.modules.agents.schemas import RuntimeOperationPushPayload
 
         payload = RuntimeOperationPushPayload.model_validate(
             {
@@ -36,7 +36,7 @@ class RuntimeOperationSchemaTests(unittest.TestCase):
         self.assertEqual(payload.spec["containerName"], "billing-api")
 
     def test_result_payload_requires_structured_result_fields(self) -> None:
-        from app.schemas.ws import RuntimeOperationResultPayload
+        from app.modules.agents.schemas import RuntimeOperationResultPayload
 
         payload = RuntimeOperationResultPayload.model_validate(
             {
@@ -69,8 +69,8 @@ class FakeWebSocketManager:
 
 class RuntimeOperationServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_execute_sends_push_and_returns_matching_result(self) -> None:
-        from app.schemas.ws import RuntimeOperationResultPayload
-        from app.services.runtime_operations import RuntimeOperationService
+        from app.modules.agents.schemas import RuntimeOperationResultPayload
+        from app.modules.agents.runtime_operations import RuntimeOperationService
 
         manager = FakeWebSocketManager()
         service = RuntimeOperationService(manager=manager, now_ms=lambda: 1780000000000)
@@ -121,7 +121,7 @@ class RuntimeOperationServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manager.events[-1][1], "runtime.operation.ack")
 
     async def test_execute_returns_timeout_when_agent_never_finishes(self) -> None:
-        from app.services.runtime_operations import RuntimeOperationService
+        from app.modules.agents.runtime_operations import RuntimeOperationService
 
         manager = FakeWebSocketManager()
         service = RuntimeOperationService(manager=manager, now_ms=lambda: 1780000000000)
@@ -142,9 +142,9 @@ class RuntimeOperationServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manager.events[0][1], "runtime.operation.push")
 
     async def test_ws_runtime_result_handler_resolves_pending_operation(self) -> None:
-        from app.schemas.ws import RuntimeOperationResultPayload
-        from app.services.runtime_operations import RuntimeOperationService
-        import app.ws.routes as routes
+        from app.modules.agents.schemas import RuntimeOperationResultPayload
+        from app.modules.agents.runtime_operations import RuntimeOperationService
+        import app.modules.agents.websocket as routes
 
         manager = FakeWebSocketManager()
         service = RuntimeOperationService(manager=manager, now_ms=lambda: 1780000000000)

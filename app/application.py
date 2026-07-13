@@ -8,8 +8,8 @@ unrelated API or business-module import happening first.
 
 from dishka.integrations.celery import setup_dishka as setup_celery_dishka
 
-from .celery_app import celery_app
-from .deployments.wiring import create_application_container
+from .infrastructure.celery.app import celery_app
+from .bootstrap.container import create_application_container
 
 
 container = create_application_container(celery=celery_app)

@@ -5,12 +5,14 @@ import unittest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.db.schema import agent_commands, agents, metadata
-from app.tasks.domain import TaskStatus
-from app.tasks.repository import PostgresTaskRepository, TaskConflictError
-from app.tasks.commands import AgentCommandStore
-from app.services.agent_presence import AgentPresenceRepository
-from app.tasks.service import TaskService, TaskSubmissionError
+from app.infrastructure.database.base import metadata
+from app.modules.agents.models import agents
+from app.modules.tasks.models import agent_commands
+from app.modules.tasks.commands import AgentCommandStore
+from app.modules.tasks.domain import TaskStatus
+from app.modules.tasks.repository import PostgresTaskRepository, TaskConflictError
+from app.modules.agents.service import AgentPresenceRepository
+from app.modules.tasks.service import TaskService, TaskSubmissionError
 from sqlalchemy import select
 
 

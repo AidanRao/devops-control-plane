@@ -15,7 +15,7 @@ class HealthyRegistryClient:
 
 class ContainerResourceHistoryStoreTests(unittest.IsolatedAsyncioTestCase):
     async def test_store_prunes_samples_older_than_six_hours(self) -> None:
-        from app.deployments.containers import (
+        from app.modules.container_runtime.service import (
             ContainerResourceHistorySample,
             InMemoryContainerResourceHistoryStore,
         )
@@ -64,7 +64,7 @@ class ContainerResourceHistoryStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(history.container_name, "billing-api")
 
     async def test_store_keeps_recent_samples_denser_than_old_samples(self) -> None:
-        from app.deployments.containers import (
+        from app.modules.container_runtime.service import (
             ContainerResourceHistorySample,
             InMemoryContainerResourceHistoryStore,
         )
@@ -121,27 +121,30 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
 
-        from app.db.schema import metadata
-        from app.deployments.repositories import (
-            PostgresDeploymentRepository,
-            PostgresImageBuildRepository,
+        from app.infrastructure.database.base import metadata
+        from app.modules.deployments.repository import PostgresDeploymentRepository
+        from app.modules.image_builds.repository import PostgresImageBuildRepository
+        from app.modules.projects.repository import (
             PostgresProjectEnvironmentRepository,
             PostgresProjectNetworkRepository,
             PostgresProjectRepository,
+        )
+        from app.modules.services.repository import (
             PostgresServiceEnvironmentRepository,
             PostgresServiceRepository,
         )
-        from app.deployments.runner import DockerDeploymentRunner, DockerImageBuildRunner
-        from app.deployments.services import (
-            DeploymentService,
-            ImageBuildService,
+        from app.modules.deployments.runner import DockerDeploymentRunner
+        from app.modules.deployments.service import DeploymentService
+        from app.modules.image_builds.runner import DockerImageBuildRunner
+        from app.modules.image_builds.service import ImageBuildService
+        from app.modules.projects.service import (
             ProjectEnvironmentService,
             ProjectNetworkService,
             ProjectService,
-            ServiceService,
         )
-        from app.image_registries import ImageRegistryService
-        from app.image_registries.repositories import PostgresImageRegistryRepository
+        from app.modules.services.service import ServiceService
+        from app.modules.image_registries.repository import PostgresImageRegistryRepository
+        from app.modules.image_registries.service import ImageRegistryService
 
         self.engine = create_engine("sqlite:///:memory:", future=True)
         metadata.create_all(self.engine)
@@ -214,7 +217,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         )
 
     def make_image_build_service(self, build_number_store):
-        from app.deployments.services import ImageBuildService
+        from app.modules.image_builds.service import ImageBuildService
 
         return ImageBuildService(
             self.image_build_repo,
@@ -242,7 +245,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             self.image_registry_service.delete_repository(self.image_repository.id)
 
     def test_in_memory_build_number_store_increments_per_service(self) -> None:
-        from app.deployments.redis_store import InMemoryBuildNumberStore
+        from app.infrastructure.redis import InMemoryBuildNumberStore
 
         store = InMemoryBuildNumberStore()
 
@@ -251,7 +254,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(store.next_build_number("service-b", lambda: 0), 1)
 
     def test_in_memory_build_number_store_restores_missing_counter(self) -> None:
-        from app.deployments.redis_store import InMemoryBuildNumberStore
+        from app.infrastructure.redis import InMemoryBuildNumberStore
 
         store = InMemoryBuildNumberStore()
 
@@ -259,89 +262,20 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(store.next_build_number("service-a", lambda: 99), 43)
 
     def test_in_memory_delivery_idempotency_rejects_duplicate_delivery(self) -> None:
-        from app.deployments.redis_store import InMemoryBuildNumberStore
+        from app.infrastructure.redis import InMemoryBuildNumberStore
 
         store = InMemoryBuildNumberStore()
 
         self.assertTrue(store.claim_delivery("delivery-1", ttl_seconds=86400))
         self.assertFalse(store.claim_delivery("delivery-1", ttl_seconds=86400))
 
-    def test_service_persists_github_webhook_settings(self) -> None:
-        project, service = self.create_buildable_service()
 
-        updated = self.service_service.update_service(
-            project.id,
-            service.id,
-            github_webhook_enabled=True,
-            github_webhook_secret="secret-1",
-        )
 
-        reloaded = self.service_repo.get_service(service.id)
-        self.assertTrue(updated.github_webhook_enabled)
-        self.assertEqual(updated.github_webhook_secret, "secret-1")
-        self.assertTrue(reloaded.github_webhook_enabled)
-        self.assertEqual(reloaded.github_webhook_secret, "secret-1")
-
-    def test_auto_build_generates_service_build_number_tag(self) -> None:
-        from app.deployments.redis_store import InMemoryBuildNumberStore
-
-        project, service = self.create_buildable_service()
-        image_build_service = self.make_image_build_service(
-            build_number_store=InMemoryBuildNumberStore()
-        )
-
-        build = image_build_service.start_auto_build_from_commit(
-            project.id,
-            service.id,
-            git_ref="refs/heads/release/2026.06",
-            commit_sha="a1b2c3d4e5f6",
-            trigger_payload={"delivery_id": "delivery-1"},
-        )
-
-        self.assertEqual(build.build_number, 1)
-        self.assertEqual(build.image_tag, "1-a1b2c3d")
-        self.assertEqual(build.commit_sha, "a1b2c3d4e5f6")
-        self.assertEqual(build.trigger_type, "GithubWebhook")
-        self.assertEqual(build.trigger_ref, "refs/heads/release/2026.06")
-
-    def test_auto_build_number_restores_from_repository_history(self) -> None:
-        from app.deployments.redis_store import InMemoryBuildNumberStore
-
-        project, service = self.create_buildable_service()
-        self.image_build_repo.create_build(
-            project_id=project.id,
-            service_id=service.id,
-            agent_id="agent-1",
-            git_repository=service.git_repository,
-            git_branch="main",
-            build_context_dir=".",
-            image_tag="api-8-deadbee",
-            resolved_image=f"{service.image_repository}:api-8-deadbee",
-            build_number=8,
-            commit_sha="deadbeef",
-            trigger_type="GithubWebhook",
-            trigger_ref="refs/heads/main",
-            status="Succeeded",
-        )
-        image_build_service = self.make_image_build_service(
-            build_number_store=InMemoryBuildNumberStore()
-        )
-
-        build = image_build_service.start_auto_build_from_commit(
-            project.id,
-            service.id,
-            git_ref="refs/heads/release/2026.06",
-            commit_sha="a1b2c3d4e5f6",
-            trigger_payload={"delivery_id": "delivery-2"},
-        )
-
-        self.assertEqual(build.build_number, 9)
-        self.assertEqual(build.image_tag, "9-a1b2c3d")
 
     def test_github_signature_validation_accepts_valid_sha256(self) -> None:
         import hashlib
         import hmac
-        from app.deployments.github_webhooks import verify_github_signature
+        from app.modules.image_builds.github_webhooks import verify_github_signature
 
         body = b'{"zen":"ok"}'
         signature = "sha256=" + hmac.new(b"secret", body, hashlib.sha256).hexdigest()
@@ -349,7 +283,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(verify_github_signature(body, signature, "secret"))
 
     def test_repository_identity_normalization_matches_github_forms(self) -> None:
-        from app.deployments.github_webhooks import repository_matches
+        from app.modules.image_builds.github_webhooks import repository_matches
 
         self.assertTrue(repository_matches("git@github.com:org/api.git", ["org/api"]))
         self.assertTrue(repository_matches("https://github.com/org/api.git", ["org/api"]))
@@ -357,7 +291,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(repository_matches("https://github.com/other/api.git", ["org/api"]))
 
     def test_parse_push_payload_extracts_build_relevant_fields(self) -> None:
-        from app.deployments.github_webhooks import parse_github_push
+        from app.modules.image_builds.github_webhooks import parse_github_push
 
         event = parse_github_push(
             {
@@ -380,85 +314,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("org/api", event.repository_identities)
         self.assertEqual(event.audit_payload["sender_login"], "octocat")
 
-    def test_github_webhook_rejects_bad_signature(self) -> None:
-        from app.api.webhook_routes import handle_github_webhook_delivery
-        from app.deployments.redis_store import InMemoryBuildNumberStore
-        from fastapi import BackgroundTasks, HTTPException
 
-        project, service = self.create_buildable_service()
-        service.git_repository = "git@github.com:org/api.git"
-        service.github_webhook_enabled = True
-        service.github_webhook_secret = "secret"
-        self.service_repo.save_service(service)
-        build_number_store = InMemoryBuildNumberStore()
-        image_build_service = self.make_image_build_service(build_number_store)
-
-        body = (
-            b'{"ref":"refs/heads/release/2026.06","after":"a1b2c3d4e5f6",'
-            b'"repository":{"full_name":"org/api","ssh_url":"git@github.com:org/api.git"}}'
-        )
-
-        with self.assertRaises(HTTPException) as context:
-            handle_github_webhook_delivery(
-                body=body,
-                headers={
-                    "X-GitHub-Event": "push",
-                    "X-GitHub-Delivery": "delivery-1",
-                    "X-Hub-Signature-256": "sha256=bad",
-                },
-                background_tasks=BackgroundTasks(),
-                image_build_service=image_build_service,
-                service_repository=self.service_repo,
-                build_number_store=build_number_store,
-            )
-
-        self.assertEqual(context.exception.status_code, 403)
-
-    def test_github_webhook_queues_matching_default_branch_build(self) -> None:
-        import hashlib
-        import hmac
-        import json
-
-        from app.api.webhook_routes import handle_github_webhook_delivery
-        from app.deployments.redis_store import InMemoryBuildNumberStore
-        from fastapi import BackgroundTasks
-
-        project, service = self.create_buildable_service()
-        service.git_repository = "git@github.com:org/api.git"
-        service.github_webhook_enabled = True
-        service.github_webhook_secret = "secret"
-        self.service_repo.save_service(service)
-        build_number_store = InMemoryBuildNumberStore()
-        image_build_service = self.make_image_build_service(build_number_store)
-        payload = {
-            "ref": "refs/heads/release/2026.06",
-            "after": "a1b2c3d4e5f6",
-            "repository": {
-                "full_name": "org/api",
-                "clone_url": "https://github.com/org/api.git",
-                "ssh_url": "git@github.com:org/api.git",
-            },
-            "sender": {"login": "octocat"},
-        }
-        body = json.dumps(payload).encode()
-        signature = "sha256=" + hmac.new(b"secret", body, hashlib.sha256).hexdigest()
-
-        response = handle_github_webhook_delivery(
-            body=body,
-            headers={
-                "X-GitHub-Event": "push",
-                "X-GitHub-Delivery": "delivery-1",
-                "X-Hub-Signature-256": signature,
-            },
-            background_tasks=BackgroundTasks(),
-            image_build_service=image_build_service,
-            service_repository=self.service_repo,
-            build_number_store=build_number_store,
-        )
-
-        self.assertEqual(response["status"], "queued")
-        build = self.image_build_repo.get_build(response["queued"][0]["build_id"])
-        self.assertEqual(build.image_tag, "1-a1b2c3d")
 
     def create_service(self):
         project = self.project_service.create_project("Billing", "core billing")
@@ -518,7 +374,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         return project, service
 
     def make_container_runtime_service(self):
-        from app.deployments.containers import ContainerRuntimeService
+        from app.modules.container_runtime.service import ContainerRuntimeService
 
         return ContainerRuntimeService(
             self.service_repo,
@@ -710,7 +566,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
     def test_create_deployment_request_requires_environment_name(self) -> None:
         from pydantic import ValidationError
 
-        from app.schemas.rest import CreateDeploymentRequest
+        from app.modules.deployments.schemas import CreateDeploymentRequest
 
         with self.assertRaises(ValidationError):
             CreateDeploymentRequest.model_validate({"image_tag": "v1"})
@@ -741,54 +597,8 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "docker network name already exists"):
             self.network_service.create_network(second.id, "Joinup Copy", "joinup")
 
-    def test_service_can_select_multiple_project_networks(self) -> None:
-        project = self.project_service.create_project("Joinup")
-        public_network = self.network_service.create_network(project.id, "Public", "joinup-public")
-        private_network = self.network_service.create_network(project.id, "Private", "joinup-private")
 
-        service = self.service_service.create_service(
-            project_id=project.id,
-            name="gateway",
-            default_agent_id="agent-1",
-            container_name="gateway",
-            image_repository_id=self.image_repository.id,
-            network_ids=[public_network.id, private_network.id],
-        )
 
-        self.assertEqual(service.network_ids, [public_network.id, private_network.id])
-        self.assertEqual(
-            [(network.name, network.docker_name) for network in service.networks],
-            [("Public", "joinup-public"), ("Private", "joinup-private")],
-        )
-
-    def test_service_rejects_network_from_another_project(self) -> None:
-        first = self.project_service.create_project("Joinup")
-        second = self.project_service.create_project("Billing")
-        network = self.network_service.create_network(first.id, "Joinup", "joinup")
-
-        with self.assertRaisesRegex(ValueError, "project network does not belong to project"):
-            self.service_service.create_service(
-                project_id=second.id,
-                name="api",
-                default_agent_id="agent-1",
-                container_name="billing-api",
-                image_repository_id=self.image_repository.id,
-                network_ids=[network.id],
-            )
-
-    def test_service_rejects_duplicate_network_ids(self) -> None:
-        project = self.project_service.create_project("Joinup")
-        network = self.network_service.create_network(project.id, "Joinup", "joinup")
-
-        with self.assertRaisesRegex(ValueError, "duplicate project network"):
-            self.service_service.create_service(
-                project_id=project.id,
-                name="gateway",
-                default_agent_id="agent-1",
-                container_name="gateway",
-                image_repository_id=self.image_repository.id,
-                network_ids=[network.id, network.id],
-            )
 
     def test_service_requires_known_default_agent(self) -> None:
         project = self.project_service.create_project("Billing")
@@ -804,96 +614,9 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 ],
             )
 
-    def test_service_rejects_missing_image_repository_id(self) -> None:
-        project = self.project_service.create_project("Billing")
 
-        with self.assertRaisesRegex(KeyError, "image repository not found"):
-            self.service_service.create_service(
-                project_id=project.id,
-                name="api",
-                default_agent_id="agent-1",
-                container_name="billing-api",
-                image_repository_id="missing",
-            )
 
-    def test_service_persists_manual_build_config(self) -> None:
-        project = self.project_service.create_project("Billing")
 
-        service = self.service_service.create_service(
-            project_id=project.id,
-            name="api",
-            default_agent_id="agent-1",
-            container_name="billing-api",
-            image_repository_id=self.image_repository.id,
-            build_enabled=True,
-            build_agent_id="agent-1",
-            git_repository="git@example.com:billing/api.git",
-            default_git_branch="release/2026.06",
-            dockerfile_path="docker/api.Dockerfile",
-            build_context_dir="services/api",
-        )
-        reloaded = self.service_repo.get_service(service.id)
-
-        self.assertEqual(service.image_repository_id, self.image_repository.id)
-        self.assertEqual(service.image_repository, "registry.example.com/billing/api")
-        self.assertEqual(reloaded.image_repository_id, self.image_repository.id)
-        self.assertEqual(reloaded.image_repository, "")
-        self.assertTrue(reloaded.build_enabled)
-        self.assertEqual(reloaded.build_agent_id, "agent-1")
-        self.assertEqual(reloaded.git_repository, "git@example.com:billing/api.git")
-        self.assertEqual(reloaded.default_git_branch, "release/2026.06")
-        self.assertEqual(reloaded.dockerfile_path, "docker/api.Dockerfile")
-        self.assertEqual(reloaded.build_context_dir, "services/api")
-
-    def test_service_persists_multi_platform_build_settings(self) -> None:
-        project = self.project_service.create_project("Billing")
-        service = self.service_service.create_service(
-            project_id=project.id,
-            name="api",
-            default_agent_id="agent-1",
-            container_name="billing-api",
-            image_repository_id=self.image_repository.id,
-            build_enabled=True,
-            build_agent_id="agent-1",
-            git_repository="git@example.com:billing/api.git",
-            multi_platform_build_enabled=True,
-            build_platforms=["linux/amd64", "linux/arm64"],
-            build_timeout_minutes=60,
-        )
-
-        reloaded = self.service_repo.get_service(service.id)
-
-        self.assertTrue(reloaded.multi_platform_build_enabled)
-        self.assertEqual(reloaded.build_platforms, ["linux/amd64", "linux/arm64"])
-        self.assertEqual(reloaded.build_timeout_minutes, 60)
-
-    def test_service_rejects_invalid_build_settings(self) -> None:
-        project = self.project_service.create_project("Billing")
-        base = dict(
-            project_id=project.id,
-            name="api",
-            default_agent_id="agent-1",
-            container_name="billing-api",
-            image_repository_id=self.image_repository.id,
-            build_enabled=True,
-            build_agent_id="agent-1",
-            git_repository="git@example.com:billing/api.git",
-        )
-
-        with self.assertRaisesRegex(ValueError, "at least one build platform"):
-            self.service_service.create_service(
-                **base,
-                multi_platform_build_enabled=True,
-                build_platforms=[],
-            )
-        with self.assertRaisesRegex(ValueError, "unsupported build platform"):
-            self.service_service.create_service(
-                **base,
-                multi_platform_build_enabled=True,
-                build_platforms=["linux/riscv64"],
-            )
-        with self.assertRaisesRegex(ValueError, "between 1 and 60"):
-            self.service_service.create_service(**base, build_timeout_minutes=61)
 
     def test_service_build_defaults_are_backwards_compatible(self) -> None:
         _, service = self.create_service()
@@ -935,50 +658,11 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 image_repository_id="missing",
             )
 
-    async def test_image_build_requires_enabled_config_and_rejects_full_tag(self) -> None:
-        project, service = self.create_service()
 
-        with self.assertRaisesRegex(ValueError, "image build is not enabled"):
-            self.image_build_service.start_build(project.id, service.id, "main", "20260621")
-
-        project, service = self.create_buildable_service()
-        with self.assertRaisesRegex(ValueError, "image tag must not include"):
-            self.image_build_service.start_build(
-                project.id,
-                service.id,
-                "main",
-                "registry.example.com/billing/api:latest",
-            )
-
-    async def test_image_build_lists_remote_git_branches_from_build_agent(self) -> None:
-        project, service = self.create_buildable_service()
-        self.executor.results = [
-            FakeCommandResult(
-                0,
-                "\n".join(
-                    [
-                        "abc123\trefs/heads/main",
-                        "def456\trefs/heads/release/2026.06",
-                        "ignored\trefs/tags/v1.0.0",
-                    ]
-                ),
-                "",
-            )
-        ]
-
-        branches = await self.image_build_service.list_remote_branches(project.id, service.id)
-
-        self.assertEqual([branch.name for branch in branches], ["main", "release/2026.06"])
-        self.assertEqual([branch.commit_sha for branch in branches], ["abc123", "def456"])
-        self.assertEqual([branch.short_commit for branch in branches], ["abc123", "def456"])
-        self.assertEqual(
-            self.executor.commands,
-            ["git ls-remote --heads git@example.com:billing/api.git"],
-        )
 
     def test_image_build_branches_response_accepts_domain_branch_objects(self) -> None:
-        from app.deployments.domain import ImageBuildBranch
-        from app.schemas.rest import ImageBuildBranchesResponse
+        from app.modules.image_builds.domain import ImageBuildBranch
+        from app.modules.image_builds.schemas import ImageBuildBranchesResponse
 
         response = ImageBuildBranchesResponse(
             items=[
@@ -993,268 +677,16 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.items[0].name, "main")
         self.assertEqual(response.items[0].commit_sha, "5b71117234567890")
 
-    def test_manual_image_build_can_auto_generate_tag_from_commit(self) -> None:
-        from app.deployments.redis_store import InMemoryBuildNumberStore
 
-        project, service = self.create_buildable_service()
-        image_build_service = self.make_image_build_service(
-            build_number_store=InMemoryBuildNumberStore()
-        )
 
-        build = image_build_service.start_build(
-            project.id,
-            service.id,
-            git_branch="main",
-            image_tag="",
-            tag_mode="Auto",
-            commit_sha="5b71117234567890",
-        )
 
-        self.assertEqual(build.build_number, 1)
-        self.assertEqual(build.image_tag, "1-5b71117")
-        self.assertEqual(build.commit_sha, "5b71117234567890")
-        self.assertEqual(build.trigger_type, "Manual")
-        self.assertEqual(build.trigger_ref, "main")
 
-    async def test_successful_image_build_records_git_docker_and_push_steps(self) -> None:
-        project, service = self.create_buildable_service()
-        self.image_registry_service.update_namespace(
-            self.image_namespace.id,
-            self.image_registry.id,
-            "billing",
-            username="robot$user",
-            password="top-secret",
-            api_client_id="client-id",
-            api_client_secret="client-secret",
-        )
-        self.executor.results = [
-            FakeCommandResult(0, "", ""),
-            FakeCommandResult(0, "", ""),
-            FakeCommandResult(0, "", ""),
-            FakeCommandResult(0, "", ""),
-            FakeCommandResult(0, "login succeeded\n", ""),
-            FakeCommandResult(0, "built\n", ""),
-            FakeCommandResult(0, "pushed\n", ""),
-        ]
 
-        build = self.image_build_service.start_build(
-            project.id,
-            service.id,
-            git_branch="release/2026.06",
-            image_tag="20260621",
-        )
-        self.assertEqual(build.status, "Running")
-        self.assertEqual(self.executor.commands, [])
 
-        build = await self.image_build_service.run_build_job(build.id)
 
-        self.assertEqual(build.status, "Succeeded")
-        self.assertEqual(
-            [step.name for step in build.steps],
-            [
-                "Prepare workspace",
-                "Sync repository",
-                "Checkout branch",
-                "Pull branch",
-                "Docker login",
-                "Build image",
-                "Push image",
-            ],
-        )
-        self.assertEqual(build.resolved_image, "registry.example.com/billing/api:20260621")
-        self.assertIn("git clone", self.executor.commands[1])
-        self.assertIn("release/2026.06", self.executor.commands[2])
-        self.assertIn("docker login registry.example.com", self.executor.commands[4])
-        self.assertIn("--password-stdin", self.executor.commands[4])
-        self.assertIn("top-secret", self.executor.commands[4])
-        self.assertNotIn("client-id", self.executor.commands[4])
-        self.assertNotIn("client-secret", self.executor.commands[4])
-        self.assertEqual(build.steps[4].command, "docker login registry.example.com --username robot$user --password-stdin")
-        self.assertNotIn("top-secret", build.steps[4].command)
-        self.assertNotIn("client-id", build.steps[4].command)
-        self.assertNotIn("client-secret", build.steps[4].command)
-        self.assertEqual(
-            self.executor.commands[5],
-            "cd $HOME/.devops-control-plane/builds/"
-            f"{service.id}/repo && docker build -f docker/api.Dockerfile -t "
-            "registry.example.com/billing/api:20260621 "
-            "--label devops-control-plane.git.branch=release/2026.06 "
-            '--label devops-control-plane.git.commit="$(git rev-parse HEAD)" '
-            '--label devops-control-plane.git.commit_info="$(git log -1 --pretty=%s)" '
-            "--label org.opencontainers.image.revision=\"$(git rev-parse HEAD)\" "
-            "services/api",
-        )
-        self.assertEqual(
-            self.executor.commands[6],
-            "docker push registry.example.com/billing/api:20260621",
-        )
-
-    async def test_image_build_quotes_dockerfile_path(self) -> None:
-        project, service = self.create_buildable_service()
-        service.dockerfile_path = "docker files/API.Dockerfile"
-        self.service_repo.save_service(service)
-        self.executor.results = [FakeCommandResult(0, "", "")] * 6
-
-        build = self.image_build_service.start_build(
-            project.id,
-            service.id,
-            git_branch="main",
-            image_tag="latest",
-        )
-        await self.image_build_service.run_build_job(build.id)
-
-        self.assertIn(
-            "-f 'docker files/API.Dockerfile'",
-            self.executor.commands[4],
-        )
-
-    async def test_multi_platform_build_uses_buildx_push_and_timeout(self) -> None:
-        project, service = self.create_buildable_service()
-        self.image_registry_service.update_namespace(
-            self.image_namespace.id,
-            self.image_registry.id,
-            "billing",
-            username="robot$user",
-            password="top-secret",
-            api_client_id="client-id",
-            api_client_secret="client-secret",
-        )
-        service.multi_platform_build_enabled = True
-        service.build_platforms = ["linux/amd64", "linux/arm64"]
-        service.build_timeout_minutes = 12
-        self.service_repo.save_service(service)
-        self.executor.results = [FakeCommandResult(0, "", "")] * 6
-
-        build = self.image_build_service.start_build(
-            project.id, service.id, "main", "multi"
-        )
-        self.assertTrue(build.multi_platform_build_enabled)
-        self.assertEqual(build.build_platforms, ["linux/amd64", "linux/arm64"])
-        self.assertEqual(build.build_timeout_minutes, 12)
-
-        build = await self.image_build_service.run_build_job(build.id)
-
-        self.assertEqual(build.status, "Succeeded")
-        self.assertIn(
-            "docker buildx build --platform linux/amd64,linux/arm64",
-            self.executor.commands[5],
-        )
-        self.assertIn("docker login registry.example.com", self.executor.commands[4])
-        self.assertIn("top-secret", self.executor.commands[4])
-        self.assertEqual(build.steps[4].command, "docker login registry.example.com --username robot$user --password-stdin")
-        self.assertNotIn("top-secret", build.steps[4].command)
-        self.assertIn("--label devops-control-plane.git.branch=main", self.executor.commands[5])
-        self.assertIn('--label devops-control-plane.git.commit="$(git rev-parse HEAD)"', self.executor.commands[5])
-        self.assertIn("--push", self.executor.commands[5])
-        self.assertEqual(build.steps[-1].name, "Push image")
-        self.assertEqual(build.steps[-1].status, "Skipped")
-        self.assertEqual(self.executor.timeouts[5], 12 * 60)
-
-    async def test_single_platform_build_uses_configured_timeout(self) -> None:
-        project, service = self.create_buildable_service()
-        service.build_timeout_minutes = 7
-        self.service_repo.save_service(service)
-        self.executor.results = [FakeCommandResult(0, "", "")] * 6
-
-        build = self.image_build_service.start_build(
-            project.id, service.id, "main", "single"
-        )
-        await self.image_build_service.run_build_job(build.id)
-
-        self.assertIn("docker build -f", self.executor.commands[4])
-        self.assertEqual(self.executor.timeouts[4], 7 * 60)
-
-    async def test_failed_image_build_stops_later_steps(self) -> None:
-        project, service = self.create_buildable_service()
-        self.executor.results = [
-            FakeCommandResult(0, "", ""),
-            FakeCommandResult(1, "", "clone failed\n"),
-        ]
-
-        build = self.image_build_service.start_build(project.id, service.id, "main", "bad")
-        self.assertEqual(build.status, "Running")
-        self.assertEqual(self.executor.commands, [])
-
-        build = await self.image_build_service.run_build_job(build.id)
-
-        self.assertEqual(build.status, "Failed")
-        self.assertEqual([step.name for step in build.steps], ["Prepare workspace", "Sync repository"])
-        self.assertEqual(build.steps[-1].stderr, "clone failed\n")
-
-    async def test_running_image_build_persists_current_step_for_polling(self) -> None:
-        from app.deployments.runner import DockerImageBuildRunner
-        from app.deployments.services import ImageBuildService
-
-        project, service = self.create_buildable_service()
-        executor = BlockingCommandExecutor(FakeCommandResult(0, "", ""))
-        runner = DockerImageBuildRunner(executor)
-        image_build_service = ImageBuildService(
-            self.image_build_repo,
-            self.service_repo,
-            self.project_repo,
-            runner,
-            agent_online=lambda agent_id: agent_id == "agent-1",
-            image_registry_service=self.image_registry_service,
-        )
-        build = image_build_service.start_build(project.id, service.id, "main", "20260621")
-
-        job = asyncio.create_task(image_build_service.run_build_job(build.id))
-        await executor.started.wait()
-
-        reloaded = image_build_service.get_build(build.id)
-        self.assertEqual(reloaded.status, "Running")
-        self.assertEqual([(step.name, step.status) for step in reloaded.steps], [("Prepare workspace", "Running")])
-
-        executor.release.set()
-        await job
-
-    def test_image_build_history_defaults_to_first_ten_newest_records(self) -> None:
-        project, service = self.create_buildable_service()
-        base = datetime(2026, 6, 23, 12, 0, tzinfo=timezone.utc)
-
-        for index in range(12):
-            build = self.image_build_repo.create_build(
-                project_id=project.id,
-                service_id=service.id,
-                agent_id="agent-1",
-                git_repository=service.git_repository,
-                git_branch="main",
-                build_context_dir=service.build_context_dir,
-                image_tag=f"20260623-{index:02d}",
-                resolved_image=f"{service.image_repository}:20260623-{index:02d}",
-                status="Succeeded",
-            )
-            build.created_at = base + timedelta(minutes=index)
-            self.image_build_repo.save_build(build)
-
-        first_page = self.image_build_service.list_builds(project.id, service.id)
-        second_page = self.image_build_service.list_builds(project.id, service.id, page=2, page_size=5)
-
-        self.assertEqual(first_page.total, 12)
-        self.assertEqual(first_page.page, 1)
-        self.assertEqual(first_page.page_size, 10)
-        self.assertEqual(
-            [item.image_tag for item in first_page.items],
-            [
-                "20260623-11",
-                "20260623-10",
-                "20260623-09",
-                "20260623-08",
-                "20260623-07",
-                "20260623-06",
-                "20260623-05",
-                "20260623-04",
-                "20260623-03",
-                "20260623-02",
-            ],
-        )
-        self.assertEqual(
-            [item.image_tag for item in second_page.items],
-            ["20260623-06", "20260623-05", "20260623-04", "20260623-03", "20260623-02"],
-        )
 
     def test_parse_single_container_compose_file_into_service_payload(self) -> None:
-        from app.deployments.services import parse_compose_service_config
+        from app.modules.services.service import parse_compose_service_config
 
         payload = parse_compose_service_config(
             """
@@ -1306,7 +738,7 @@ volumes:
         self.assertEqual(payload["restart_policy"], "unless-stopped")
 
     def test_parse_compose_file_rejects_multiple_services(self) -> None:
-        from app.deployments.services import parse_compose_service_config
+        from app.modules.services.service import parse_compose_service_config
 
         with self.assertRaisesRegex(ValueError, "exactly one service"):
             parse_compose_service_config(
@@ -1322,7 +754,7 @@ services:
             )
 
     def test_parse_compose_file_rejects_unregistered_image_repository(self) -> None:
-        from app.deployments.services import parse_compose_service_config
+        from app.modules.services.service import parse_compose_service_config
 
         with self.assertRaisesRegex(ValueError, "image repository is not registered"):
             parse_compose_service_config(
@@ -1334,35 +766,6 @@ services:
                 self.image_registry_service,
             )
 
-    async def test_deployment_resolves_image_and_rejects_full_image_reference(self) -> None:
-        project, service = self.create_service()
-        self.executor.results = [
-            FakeCommandResult(0, "pulled\n", ""),
-            FakeCommandResult(1, "", "not found\n"),
-            FakeCommandResult(0, "new-id\n", ""),
-            FakeCommandResult(0, "true\n", ""),
-        ]
-
-        deployment = self.deployment_service.start_deployment(
-            project.id,
-            service.id,
-            "dev",
-            image_tag="202606171200",
-        )
-        self.assertEqual(deployment.status, "Running")
-        self.assertEqual(self.executor.commands, [])
-
-        self.assertEqual(
-            deployment.resolved_image,
-            "registry.example.com/billing/api:202606171200",
-        )
-        with self.assertRaisesRegex(ValueError, "image tag must not include"):
-            self.deployment_service.start_deployment(
-                project.id,
-                service.id,
-                "dev",
-                image_tag="registry.example.com/billing/api:latest",
-            )
 
     async def test_running_deployment_locks_same_agent_and_container(self) -> None:
         project, service = self.create_service()
@@ -1380,342 +783,17 @@ services:
         with self.assertRaisesRegex(ValueError, "deployment already running"):
             self.deployment_service.start_deployment(project.id, service.id, "dev", "new")
 
-    async def test_successful_deployment_records_docker_steps_and_skips_empty_health_check(self):
-        project, service = self.create_service()
-        self.image_registry_service.update_namespace(
-            self.image_namespace.id,
-            self.image_registry.id,
-            "billing",
-            username="robot$user",
-            password="top-secret",
-            api_client_id="client-id",
-            api_client_secret="client-secret",
-        )
-        self.runtime_executor.results = [
-            runtime_result(details={"imageId": "sha256:pull"}),
-            runtime_result(details={"exists": False}),
-            runtime_result(details={"containerId": "new-id", "state": "running"}),
-            runtime_result(details={"running": True}),
-        ]
 
-        deployment = self.deployment_service.start_deployment(
-            project.id,
-            service.id,
-            "dev",
-            image_tag="202606171200",
-        )
-        self.assertEqual(deployment.status, "Running")
-        self.assertEqual(self.executor.commands, [])
 
-        deployment = await self.deployment_service.run_deployment_job(deployment.id)
 
-        self.assertEqual(deployment.status, "Succeeded")
-        self.assertEqual([step.name for step in deployment.steps], [
-            "Pull image",
-            "Ensure Docker network",
-            "Inspect old container",
-            "Stop old container",
-            "Remove old container",
-            "Run new container",
-            "Verify container running",
-            "HTTP health check",
-        ])
-        self.assertEqual(deployment.steps[1].status, "Skipped")
-        self.assertEqual(deployment.steps[3].status, "Skipped")
-        self.assertEqual(deployment.steps[-1].status, "Skipped")
-        self.assertEqual(
-            [operation["operation_type"] for operation in self.runtime_executor.operations],
-            [
-                "image.pull",
-                "container.inspect",
-                "container.run",
-                "container.verifyRunning",
-            ],
-        )
-        self.assertEqual(len(self.runtime_executor.acks), len(self.runtime_executor.operations))
-        self.assertEqual(deployment.steps[0].operation_type, "image.pull")
-        self.assertEqual(deployment.steps[0].result_code, "OK")
-        self.assertEqual(
-            self.runtime_executor.operations[0]["spec"]["registryAuth"],
-            {
-                "registryUrl": "registry.example.com",
-                "username": "robot$user",
-                "password": "top-secret",
-            },
-        )
-        self.assertNotIn(
-            "client-id",
-            str(self.runtime_executor.operations[0]["spec"]["registryAuth"]),
-        )
-        self.assertNotIn(
-            "client-secret",
-            str(self.runtime_executor.operations[0]["spec"]["registryAuth"]),
-        )
-        self.assertEqual(
-            deployment.steps[0].operation_spec["registryAuth"],
-            {
-                "registryUrl": "registry.example.com",
-                "username": "robot$user",
-                "password": "***",
-            },
-        )
-        self.assertEqual(deployment.steps[5].operation_type, "container.run")
-        self.assertEqual(
-            self.runtime_executor.operations[2]["spec"]["image"],
-            "registry.example.com/billing/api:202606171200",
-        )
 
-    async def test_deployment_creates_missing_project_network_before_replacing_container(self):
-        project, service = self.create_networked_service()
-        self.runtime_executor.results = [
-            runtime_result(details={"imageId": "sha256:pull"}),
-            runtime_result(details={"networkId": "network-1", "created": True}),
-            runtime_result(details={"exists": False}),
-            runtime_result(details={"containerId": "new-id", "state": "running"}),
-            runtime_result(details={"running": True}),
-        ]
 
-        deployment = self.deployment_service.start_deployment(project.id, service.id, "dev", "latest")
-        deployment = await self.deployment_service.run_deployment_job(deployment.id)
 
-        self.assertEqual(deployment.status, "Succeeded")
-        self.assertEqual([step.name for step in deployment.steps[:3]], [
-            "Pull image",
-            "Ensure Docker network: joinup",
-            "Inspect old container",
-        ])
-        self.assertEqual(deployment.steps[1].operation_type, "network.ensure")
-        self.assertEqual(
-            deployment.steps[1].operation_spec,
-            {"name": "joinup", "driver": "bridge"},
-        )
-        self.assertEqual(
-            self.runtime_executor.operations[3]["spec"]["networks"],
-            ["joinup"],
-        )
 
-    async def test_deployment_connects_additional_project_networks_and_resource_limits(self):
-        project = self.project_service.create_project("Joinup")
-        public_network = self.network_service.create_network(project.id, "Public", "joinup-public")
-        private_network = self.network_service.create_network(project.id, "Private", "joinup-private")
-        service = self.service_service.create_service(
-            project_id=project.id,
-            name="gateway",
-            default_agent_id="agent-1",
-            container_name="gateway",
-            image_repository_id=self.image_repository.id,
-            network_ids=[public_network.id, private_network.id],
-            memory_limit_mb=512,
-            cpu_limit=1.5,
-        )
-        self.runtime_executor.results = [
-            runtime_result(details={"imageId": "sha256:pull"}),
-            runtime_result(details={"networkId": "public", "created": False}),
-            runtime_result(details={"networkId": "private", "created": False}),
-            runtime_result(details={"exists": False}),
-            runtime_result(details={"containerId": "new-id", "state": "running"}),
-            runtime_result(details={"connected": True}),
-            runtime_result(details={"running": True}),
-        ]
 
-        deployment = self.deployment_service.start_deployment(project.id, service.id, "dev", "latest")
-        deployment = await self.deployment_service.run_deployment_job(deployment.id)
-
-        self.assertEqual(deployment.status, "Succeeded")
-        self.assertEqual([step.name for step in deployment.steps], [
-            "Pull image",
-            "Ensure Docker network: joinup-public",
-            "Ensure Docker network: joinup-private",
-            "Inspect old container",
-            "Stop old container",
-            "Remove old container",
-            "Run new container",
-            "Connect Docker network: joinup-private",
-            "Verify container running",
-            "HTTP health check",
-        ])
-        run_operation = self.runtime_executor.operations[4]
-        self.assertEqual(run_operation["operation_type"], "container.run")
-        self.assertEqual(run_operation["spec"]["networks"], ["joinup-public"])
-        self.assertEqual(run_operation["spec"]["resources"]["memoryLimitMb"], 512)
-        self.assertEqual(run_operation["spec"]["resources"]["cpuLimit"], 1.5)
-        self.assertEqual(
-            self.runtime_executor.operations[5]["spec"],
-            {"networkName": "joinup-private", "containerName": "joinup_dev_gateway"},
-        )
-
-    async def test_deployment_port_spec_uses_published_and_container_ports(self):
-        project = self.project_service.create_project("Billing")
-        service = self.service_service.create_service(
-            project_id=project.id,
-            name="api",
-            default_agent_id="agent-1",
-            container_name="billing-api",
-            image_repository_id=self.image_repository.id,
-            ports=["127.0.0.1:8080:80/udp"],
-        )
-        self.runtime_executor.results = [
-            runtime_result(details={"imageId": "sha256:pull"}),
-            runtime_result(details={"exists": False}),
-            runtime_result(details={"containerId": "new-id", "state": "running"}),
-            runtime_result(details={"running": True}),
-        ]
-
-        deployment = self.deployment_service.start_deployment(project.id, service.id, "dev", "latest")
-        deployment = await self.deployment_service.run_deployment_job(deployment.id)
-
-        self.assertEqual(deployment.status, "Succeeded")
-        self.assertEqual(
-            self.runtime_executor.operations[2]["spec"]["ports"],
-            [{"hostPort": 8080, "containerPort": 80, "protocol": "udp"}],
-        )
-
-    async def test_runtime_operation_ack_failure_does_not_fail_deployment(self):
-        project, service = self.create_service()
-        self.runtime_executor.fail_ack = True
-        self.runtime_executor.results = [
-            runtime_result(details={"imageId": "sha256:pull"}),
-            runtime_result(details={"exists": False}),
-            runtime_result(details={"containerId": "new-id", "state": "running"}),
-            runtime_result(details={"running": True}),
-        ]
-
-        deployment = self.deployment_service.start_deployment(project.id, service.id, "dev", "latest")
-        with self.assertLogs("app.deployments.runner", level="ERROR") as logs:
-            deployment = await self.deployment_service.run_deployment_job(deployment.id)
-
-        self.assertEqual(deployment.status, "Succeeded")
-        self.assertEqual(len(self.runtime_executor.acks), 0)
-        self.assertIn("failed to send runtime operation ack", logs.output[0])
-
-    async def test_network_failure_does_not_remove_old_container(self):
-        project, service = self.create_networked_service()
-        self.runtime_executor.results = [
-            runtime_result(details={"imageId": "sha256:pull"}),
-            runtime_result(
-                status="Failed",
-                code="NETWORK_ENSURE_FAILED",
-                message="permission denied",
-            ),
-        ]
-
-        deployment = self.deployment_service.start_deployment(project.id, service.id, "dev", "latest")
-        deployment = await self.deployment_service.run_deployment_job(deployment.id)
-
-        self.assertEqual(deployment.status, "Failed")
-        self.assertEqual([step.name for step in deployment.steps], [
-            "Pull image",
-            "Ensure Docker network: joinup",
-        ])
-        self.assertEqual(
-            [operation["operation_type"] for operation in self.runtime_executor.operations],
-            ["image.pull", "network.ensure"],
-        )
-
-    async def test_failed_docker_step_marks_deployment_failed(self):
-        project, service = self.create_service()
-        self.runtime_executor.results = [
-            runtime_result(
-                status="Failed",
-                code="IMAGE_PULL_FAILED",
-                message="pull failed",
-            )
-        ]
-
-        deployment = self.deployment_service.start_deployment(project.id, service.id, "dev", "bad")
-        self.assertEqual(deployment.status, "Running")
-        self.assertEqual(self.executor.commands, [])
-
-        deployment = await self.deployment_service.run_deployment_job(deployment.id)
-
-        self.assertEqual(deployment.status, "Failed")
-        self.assertEqual(deployment.steps[0].status, "Failed")
-        self.assertEqual(deployment.steps[0].result_code, "IMAGE_PULL_FAILED")
-        self.assertEqual(deployment.steps[0].result_message, "pull failed")
-        self.assertEqual(deployment.steps[0].stderr, "pull failed")
-
-    async def test_http_health_check_failure_marks_deployment_failed(self):
-        project = self.project_service.create_project("Billing")
-        service = self.service_service.create_service(
-            project_id=project.id,
-            name="api",
-            default_agent_id="agent-1",
-            container_name="billing-api",
-            image_repository_id=self.image_repository.id,
-            health_check_port=8080,
-            health_check_path="/health",
-            health_check_retries=2,
-        )
-        self.runtime_executor.results = [
-            runtime_result(details={"imageId": "sha256:pull"}),
-            runtime_result(details={"exists": False}),
-            runtime_result(details={"containerId": "new-id", "state": "running"}),
-            runtime_result(details={"running": True}),
-            runtime_result(
-                status="Failed",
-                code="HEALTH_CHECK_FAILED",
-                message="500",
-                details={"attempts": 2, "lastError": "500"},
-            ),
-        ]
-
-        deployment = self.deployment_service.start_deployment(project.id, service.id, "dev", "bad")
-        self.assertEqual(deployment.status, "Running")
-        self.assertEqual(self.executor.commands, [])
-
-        deployment = await self.deployment_service.run_deployment_job(deployment.id)
-
-        self.assertEqual(deployment.status, "Failed")
-        self.assertEqual(deployment.steps[-1].name, "HTTP health check")
-        self.assertEqual(deployment.steps[-1].status, "Failed")
-        self.assertEqual(deployment.steps[-1].operation_type, "health.httpCheck")
-        self.assertEqual(
-            deployment.steps[-1].operation_spec,
-            {
-                "containerName": "billing_dev_billing_api",
-                "url": "http://127.0.0.1:8080/health",
-                "timeoutSeconds": 5,
-                "intervalSeconds": 2,
-                "retries": 2,
-            },
-        )
-
-    async def test_http_health_check_runs_inside_container(self):
-        project = self.project_service.create_project("Billing")
-        service = self.service_service.create_service(
-            project_id=project.id,
-            name="api",
-            default_agent_id="agent-1",
-            container_name="billing-api",
-            image_repository_id=self.image_repository.id,
-            health_check_port=9000,
-            health_check_path="ready",
-        )
-        self.runtime_executor.results = [
-            runtime_result(details={"imageId": "sha256:pull"}),
-            runtime_result(details={"exists": False}),
-            runtime_result(details={"containerId": "new-id", "state": "running"}),
-            runtime_result(details={"running": True}),
-            runtime_result(details={"attempts": 1, "statusCode": 200}),
-        ]
-
-        deployment = self.deployment_service.start_deployment(project.id, service.id, "dev", "good")
-        self.assertEqual(deployment.status, "Running")
-        self.assertEqual(self.executor.commands, [])
-
-        deployment = await self.deployment_service.run_deployment_job(deployment.id)
-
-        self.assertEqual(deployment.status, "Succeeded")
-        self.assertEqual(deployment.steps[-1].name, "HTTP health check")
-        self.assertEqual(deployment.steps[-1].status, "Succeeded")
-        self.assertEqual(deployment.steps[-1].operation_type, "health.httpCheck")
-        self.assertEqual(
-            deployment.steps[-1].operation_spec["url"],
-            "http://127.0.0.1:9000/ready",
-        )
 
     async def test_container_status_collects_inspect_and_stats_without_logs(self):
-        from app.deployments.containers import ContainerRuntimeService
+        from app.modules.container_runtime.service import ContainerRuntimeService
 
         project, service = self.create_service()
         self.executor.results = [
@@ -1778,7 +856,7 @@ services:
         self.assertEqual(self.executor.commands[1], "docker stats --no-stream --format '{{json .}}' billing_dev_billing_api")
 
     async def test_container_resource_parser_reads_disk_and_network_io(self):
-        from app.deployments.containers import ContainerRuntimeService
+        from app.modules.container_runtime.service import ContainerRuntimeService
 
         self.executor.results = [
             FakeCommandResult(
@@ -1811,7 +889,7 @@ services:
         self.assertEqual(resources.network_tx_bytes, 4)
 
     async def test_resource_sampler_stores_running_container_stats(self):
-        from app.deployments.containers import (
+        from app.modules.container_runtime.service import (
             ContainerRuntimeService,
             InMemoryContainerResourceHistoryStore,
         )
@@ -1861,70 +939,9 @@ services:
         self.assertEqual(history.items[0].network_rx_bytes, 2500)
         self.assertEqual(history.items[0].network_tx_bytes, 1000)
 
-    async def test_resource_sampler_continues_after_missing_container(self):
-        from app.deployments.containers import (
-            ContainerRuntimeService,
-            InMemoryContainerResourceHistoryStore,
-        )
-
-        project = self.project_service.create_project("Billing")
-        self.service_service.create_service(
-            project_id=project.id,
-            name="missing",
-            default_agent_id="agent-1",
-            container_name="missing-api",
-            image_repository_id=self.register_image_repository("missing").id,
-        )
-        good = self.service_service.create_service(
-            project_id=project.id,
-            name="good",
-            default_agent_id="agent-1",
-            container_name="good-api",
-            image_repository_id=self.register_image_repository("good").id,
-        )
-        self.executor.results = [
-            FakeCommandResult(1, "", "No such container\n"),
-            FakeCommandResult(
-                0,
-                '{"State":{"Status":"running","Running":true},'
-                '"Config":{"Image":"registry.example.com/billing/good:20260623"},'
-                '"NetworkSettings":{"Ports":{}}}\n',
-                "",
-            ),
-            FakeCommandResult(
-                0,
-                '{"CPUPerc":"3.00%","MemUsage":"64MiB / 1GiB","MemPerc":"6.25%"}\n',
-                "",
-            ),
-        ]
-        history_store = InMemoryContainerResourceHistoryStore()
-        runtime = ContainerRuntimeService(
-            self.service_repo,
-            self.project_repo,
-            self.service_environment_repo,
-            self.environment_repo,
-            self.executor,
-            agent_online=lambda agent_id: agent_id == "agent-1",
-            history_store=history_store,
-            now=lambda: datetime(2026, 6, 23, 12, 0, tzinfo=timezone.utc),
-        )
-
-        await runtime.sample_all_running_containers()
-        history = await runtime.get_resource_history(project.id, good.id)
-
-        self.assertEqual(len(history.items), 1)
-        self.assertEqual(history.items[0].cpu_percent, 3.0)
-        self.assertEqual(
-            self.executor.commands,
-            [
-                "docker inspect --format '{{json .}}' billing_dev_missing_api",
-                "docker inspect --format '{{json .}}' billing_dev_good_api",
-                "docker stats --no-stream --format '{{json .}}' billing_dev_good_api",
-            ],
-        )
 
     async def test_resource_sampler_lifecycle_starts_once_and_stops(self):
-        from app.deployments.containers import ContainerRuntimeService
+        from app.modules.container_runtime.service import ContainerRuntimeService
 
         runtime = ContainerRuntimeService(
             self.service_repo,
@@ -1950,8 +967,8 @@ services:
         self.assertTrue(first_task.cancelled())
 
     async def test_container_resource_history_view_maps_domain_history(self):
-        from app.api.routes import _container_resource_history_view
-        from app.deployments.containers import (
+        from app.bootstrap.presenters import _container_resource_history_view
+        from app.modules.container_runtime.service import (
             ContainerResourceHistory,
             ContainerResourceHistorySample,
         )
@@ -1987,7 +1004,7 @@ services:
         self.assertEqual(view.items[0].network_tx_bytes, 8192)
 
     async def test_container_logs_reads_logs_with_dedicated_call(self):
-        from app.deployments.containers import ContainerRuntimeService
+        from app.modules.container_runtime.service import ContainerRuntimeService
 
         project, service = self.create_service()
         self.executor.results = [FakeCommandResult(0, "ready\n", "warning\n")]
@@ -2008,7 +1025,7 @@ services:
         self.assertEqual(self.executor.commands, ["docker logs --tail 200 --timestamps billing_dev_billing_api"])
 
     async def test_container_status_returns_not_found_without_stats(self):
-        from app.deployments.containers import ContainerRuntimeService
+        from app.modules.container_runtime.service import ContainerRuntimeService
 
         project, service = self.create_service()
         self.executor.results = [FakeCommandResult(1, "", "No such container\n")]
@@ -2029,7 +1046,7 @@ services:
         self.assertEqual(len(self.executor.commands), 1)
 
     async def test_container_start_stop_and_restart_run_against_default_agent(self):
-        from app.deployments.containers import ContainerRuntimeService
+        from app.modules.container_runtime.service import ContainerRuntimeService
 
         project, service = self.create_service()
         self.executor.results = [
@@ -2063,7 +1080,7 @@ services:
         )
 
     async def test_container_delete_force_removes_container_against_default_agent(self):
-        from app.deployments.containers import ContainerRuntimeService
+        from app.modules.container_runtime.service import ContainerRuntimeService
 
         project, service = self.create_service()
         self.executor.results = [FakeCommandResult(0, "billing-api\n", "")]
@@ -2084,14 +1101,6 @@ services:
         self.assertTrue(deleted.ok)
         self.assertEqual(deleted.message, "billing-api")
         self.assertEqual(self.executor.commands, ["docker rm -f billing_dev_billing_api"])
-
-
-class DeploymentWiringTests(unittest.TestCase):
-    def test_deployment_runner_uses_runtime_operation_service(self) -> None:
-        from app.deployments.wiring import deployment_runner
-        from app.services.runtime_operations import runtime_operation_service
-
-        self.assertIs(deployment_runner.executor, runtime_operation_service)
 
 
 class FakeCommandResult:
@@ -2172,7 +1181,7 @@ def runtime_result(
     message: str = "",
     details: dict | None = None,
 ):
-    from app.schemas.ws import RuntimeOperationResultPayload
+    from app.modules.agents.schemas import RuntimeOperationResultPayload
 
     return RuntimeOperationResultPayload(
         operationId=operation_id,

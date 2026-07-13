@@ -1,9 +1,11 @@
 import unittest
 import base64
 
-from app.deployments.domain import CommandExecutionResult, DockerService, ImageBuild
-from app.deployments.runner import DockerImageBuildRunner
-from app.deployments.github_app import GitHubAppClient
+from app.infrastructure.github import GitHubAppClient
+from app.modules.agents.domain import CommandExecutionResult
+from app.modules.image_builds.domain import ImageBuild
+from app.modules.image_builds.runner import DockerImageBuildRunner
+from app.modules.services.domain import DockerService
 
 
 class RecordingExecutor:

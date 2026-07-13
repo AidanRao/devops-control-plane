@@ -1,10 +1,11 @@
 from types import SimpleNamespace
 
-from app.deployments.wiring import create_application_container
-from app.deployments.runner import DockerDeploymentRunner
-from app.deployments.services import ProjectService, ServiceService
-from app.tasks.repository import PostgresTaskRepository
-from app.tasks.service import TaskService
+from app.bootstrap.container import create_application_container
+from app.modules.deployments.runner import DockerDeploymentRunner
+from app.modules.projects.service import ProjectService
+from app.modules.services.service import ServiceService
+from app.modules.tasks.repository import PostgresTaskRepository
+from app.modules.tasks.service import TaskService
 
 
 def test_application_container_accepts_explicit_dependencies():

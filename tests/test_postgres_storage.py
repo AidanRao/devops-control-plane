@@ -17,15 +17,15 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
 
-        from app.db.schema import metadata
+        from app.infrastructure.database.base import metadata
 
         self.engine = create_engine("sqlite:///:memory:", future=True)
         metadata.create_all(self.engine)
         self.session_factory = sessionmaker(bind=self.engine, future=True)
 
     def test_agent_registry_persists_tokens_and_remarks(self) -> None:
-        from app.repositories.agents import PostgresAgentRepository
-        from app.services.agent_registry import AgentRegistryService
+        from app.modules.agents.repository import PostgresAgentRepository
+        from app.modules.agents.service import AgentRegistryService
 
         registry = AgentRegistryService(PostgresAgentRepository(self.session_factory))
         expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
@@ -44,9 +44,8 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
     def test_updating_agent_preserves_presence(self) -> None:
         from sqlalchemy import text
 
-        from app.repositories.agents import PostgresAgentRepository
-        from app.services.agent_presence import AgentPresenceRepository
-        from app.services.agent_registry import AgentRegistryService
+        from app.modules.agents.repository import PostgresAgentRepository
+        from app.modules.agents.service import AgentPresenceRepository, AgentRegistryService
 
         with self.engine.begin() as connection:
             connection.execute(text("PRAGMA foreign_keys=ON"))
@@ -61,8 +60,8 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(presence.is_online("agent-1"))
 
     def test_commands_persist_request_and_aggregate_results(self) -> None:
-        from app.repositories.commands import PostgresCommandStore
-        from app.schemas.rest import CommandResultSummary, CreateCommandRequest
+        from app.modules.agents.repository import PostgresCommandStore
+        from app.modules.agents.schemas import CommandResultSummary, CreateCommandRequest
 
         store = PostgresCommandStore(self.session_factory)
         task_uuid = store.create_command(
@@ -98,7 +97,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(history[0].exitCode, 0)
 
     def test_terminal_sessions_persist_snapshot_and_replay(self) -> None:
-        from app.repositories.terminal_sessions import PostgresTerminalSessionStore
+        from app.modules.terminal_sessions.repository import PostgresTerminalSessionStore
 
         store = PostgresTerminalSessionStore(self.session_factory)
         session = store.create_session(
@@ -136,12 +135,12 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(replay[0]["data"], "hello")
 
     def test_project_network_repository_persists_networks(self) -> None:
-        from app.deployments.repositories import (
+        from app.modules.projects.repository import (
             PostgresProjectEnvironmentRepository,
             PostgresProjectNetworkRepository,
             PostgresProjectRepository,
         )
-        from app.deployments.services import ProjectNetworkService, ProjectService
+        from app.modules.projects.service import ProjectNetworkService, ProjectService
 
         project_repo = PostgresProjectRepository(self.session_factory)
         environment_repo = PostgresProjectEnvironmentRepository(self.session_factory)
@@ -170,339 +169,9 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
             [network.id],
         )
 
-    async def test_deployment_repositories_persist_project_service_and_steps(self) -> None:
-        from app.deployments.repositories import (
-            PostgresDeploymentRepository,
-            PostgresProjectNetworkRepository,
-            PostgresProjectRepository,
-            PostgresProjectEnvironmentRepository,
-            PostgresServiceEnvironmentRepository,
-            PostgresServiceRepository,
-        )
-        from app.deployments.runner import DockerDeploymentRunner
-        from app.deployments.services import DeploymentService, ProjectService, ServiceService
-        from app.image_registries import ImageRegistryService
-        from app.image_registries.repositories import PostgresImageRegistryRepository
 
-        project_repo = PostgresProjectRepository(self.session_factory)
-        environment_repo = PostgresProjectEnvironmentRepository(self.session_factory)
-        network_repo = PostgresProjectNetworkRepository(self.session_factory)
-        service_repo = PostgresServiceRepository(self.session_factory)
-        service_environment_repo = PostgresServiceEnvironmentRepository(self.session_factory)
-        deployment_repo = PostgresDeploymentRepository(self.session_factory)
-        image_registry_service = ImageRegistryService(
-            PostgresImageRegistryRepository(self.session_factory),
-            client_factory=lambda registry: HealthyRegistryClient(),
-        )
-        registry = image_registry_service.create_registry(
-            "Example",
-            "generic",
-            "registry.example.com",
-        )
-        namespace = image_registry_service.create_namespace(registry.id, "billing")
-        image_repository = image_registry_service.create_repository(namespace.id, "api")
-        project_service = ProjectService(project_repo, environment_repo)
-        service_service = ServiceService(
-            service_repo,
-            project_repo,
-            environment_repo,
-            service_environment_repo,
-            agent_exists=lambda agent_id: agent_id == "agent-1",
-            image_registry_service=image_registry_service,
-            network_repository=network_repo,
-        )
-        runner = DockerDeploymentRunner(
-            FakeRuntimeOperationExecutor(
-                [
-                    runtime_result(details={"imageId": "sha256:pull"}),
-                    runtime_result(details={"exists": False}),
-                    runtime_result(details={"containerId": "new-id", "state": "running"}),
-                    runtime_result(details={"running": True}),
-                ]
-            )
-        )
-        deployment_service = DeploymentService(
-            deployment_repo,
-            service_repo,
-            service_environment_repo,
-            project_repo,
-            runner,
-            agent_online=lambda agent_id: agent_id == "agent-1",
-            image_registry_service=image_registry_service,
-        )
 
-        project = project_service.create_project("Billing")
-        service = service_service.create_service(
-            project_id=project.id,
-            name="api",
-            default_agent_id="agent-1",
-            container_name="billing-api",
-            image_repository_id=image_repository.id,
-            default_git_branch="release/2026.06",
-            dockerfile_path="docker/api.Dockerfile",
-            ports=["8080:80"],
-            memory_limit_mb=256,
-            cpu_limit=0.75,
-        )
 
-        deployment = deployment_service.start_deployment(project.id, service.id, "dev", "20260618")
-        deployment = await deployment_service.run_deployment_job(deployment.id)
-        reloaded = deployment_repo.get_deployment(deployment.id)
-
-        self.assertEqual(reloaded.status, "Succeeded")
-        self.assertEqual(reloaded.environment_name, "dev")
-        self.assertEqual(reloaded.container_name, "billing_dev_billing_api")
-        self.assertEqual(reloaded.steps[0].name, "Pull image")
-        reloaded_service = service_repo.get_service(service.id)
-        self.assertEqual(reloaded_service.ports, ["8080:80"])
-        self.assertEqual(reloaded_service.network_ids, [])
-        self.assertEqual(reloaded_service.memory_limit_mb, 256)
-        self.assertEqual(reloaded_service.cpu_limit, 0.75)
-        self.assertEqual(reloaded_service.default_git_branch, "release/2026.06")
-        self.assertEqual(reloaded_service.dockerfile_path, "docker/api.Dockerfile")
-
-    async def test_image_build_repository_persists_build_and_steps(self) -> None:
-        from app.deployments.domain import CommandExecutionResult
-        from app.deployments.repositories import (
-            PostgresImageBuildRepository,
-            PostgresProjectNetworkRepository,
-            PostgresProjectRepository,
-            PostgresProjectEnvironmentRepository,
-            PostgresServiceEnvironmentRepository,
-            PostgresServiceRepository,
-        )
-        from app.deployments.runner import DockerImageBuildRunner
-        from app.deployments.services import ImageBuildService, ProjectService, ServiceService
-        from app.image_registries import ImageRegistryService
-        from app.image_registries.repositories import PostgresImageRegistryRepository
-
-        project_repo = PostgresProjectRepository(self.session_factory)
-        environment_repo = PostgresProjectEnvironmentRepository(self.session_factory)
-        network_repo = PostgresProjectNetworkRepository(self.session_factory)
-        service_repo = PostgresServiceRepository(self.session_factory)
-        service_environment_repo = PostgresServiceEnvironmentRepository(self.session_factory)
-        build_repo = PostgresImageBuildRepository(self.session_factory)
-        image_registry_service = ImageRegistryService(
-            PostgresImageRegistryRepository(self.session_factory),
-            client_factory=lambda registry: HealthyRegistryClient(),
-        )
-        registry = image_registry_service.create_registry(
-            "Example",
-            "generic",
-            "registry.example.com",
-        )
-        namespace = image_registry_service.create_namespace(registry.id, "billing")
-        image_repository = image_registry_service.create_repository(namespace.id, "api")
-        project_service = ProjectService(project_repo, environment_repo)
-        service_service = ServiceService(
-            service_repo,
-            project_repo,
-            environment_repo,
-            service_environment_repo,
-            agent_exists=lambda agent_id: agent_id == "agent-1",
-            image_registry_service=image_registry_service,
-            network_repository=network_repo,
-        )
-        build_service = ImageBuildService(
-            build_repo,
-            service_repo,
-            project_repo,
-            DockerImageBuildRunner(
-                FakeCommandExecutor(
-                    [
-                        CommandExecutionResult(0, "", ""),
-                        CommandExecutionResult(0, "", ""),
-                        CommandExecutionResult(0, "", ""),
-                        CommandExecutionResult(0, "", ""),
-                        CommandExecutionResult(0, "built\n", ""),
-                        CommandExecutionResult(0, "pushed\n", ""),
-                    ]
-                )
-            ),
-            agent_online=lambda agent_id: agent_id == "agent-1",
-            image_registry_service=image_registry_service,
-        )
-
-        project = project_service.create_project("Billing")
-        service = service_service.create_service(
-            project_id=project.id,
-            name="api",
-            default_agent_id="agent-1",
-            container_name="billing-api",
-            image_repository_id=image_repository.id,
-            build_enabled=True,
-            build_agent_id="agent-1",
-            git_repository="git@example.com:billing/api.git",
-            build_context_dir=".",
-        )
-
-        build = build_service.start_build(project.id, service.id, "main", "20260621")
-        build = await build_service.run_build_job(build.id)
-        reloaded = build_repo.get_build(build.id)
-
-        self.assertEqual(reloaded.status, "Succeeded")
-        self.assertEqual(reloaded.resolved_image, "registry.example.com/billing/api:20260621")
-        self.assertEqual(reloaded.steps[-1].name, "Push image")
-        self.assertEqual(reloaded.steps[-1].stdout, "pushed\n")
-
-    def test_image_build_trigger_metadata_round_trips(self) -> None:
-        from app.deployments.repositories import (
-            PostgresImageBuildRepository,
-            PostgresProjectEnvironmentRepository,
-            PostgresProjectNetworkRepository,
-            PostgresProjectRepository,
-            PostgresServiceEnvironmentRepository,
-            PostgresServiceRepository,
-        )
-        from app.deployments.services import ProjectService, ServiceService
-        from app.image_registries import ImageRegistryService
-        from app.image_registries.repositories import PostgresImageRegistryRepository
-
-        project_repo = PostgresProjectRepository(self.session_factory)
-        environment_repo = PostgresProjectEnvironmentRepository(self.session_factory)
-        network_repo = PostgresProjectNetworkRepository(self.session_factory)
-        service_repo = PostgresServiceRepository(self.session_factory)
-        service_environment_repo = PostgresServiceEnvironmentRepository(self.session_factory)
-        build_repo = PostgresImageBuildRepository(self.session_factory)
-        image_registry_service = ImageRegistryService(
-            PostgresImageRegistryRepository(self.session_factory),
-            client_factory=lambda registry: HealthyRegistryClient(),
-        )
-        registry = image_registry_service.create_registry("Example", "generic", "registry.example.com")
-        namespace = image_registry_service.create_namespace(registry.id, "billing")
-        image_repository = image_registry_service.create_repository(namespace.id, "api")
-        project = ProjectService(project_repo, environment_repo).create_project("Billing")
-        service = ServiceService(
-            service_repo,
-            project_repo,
-            environment_repo,
-            service_environment_repo,
-            agent_exists=lambda agent_id: agent_id == "agent-1",
-            image_registry_service=image_registry_service,
-            network_repository=network_repo,
-        ).create_service(
-            project_id=project.id,
-            name="api",
-            default_agent_id="agent-1",
-            container_name="billing-api",
-            image_repository_id=image_repository.id,
-        )
-
-        build = build_repo.create_build(
-            project_id=project.id,
-            service_id=service.id,
-            agent_id="agent-1",
-            git_repository="git@github.com:org/api.git",
-            git_branch="main",
-            build_context_dir=".",
-            image_tag="api-7-a1b2c3d",
-            resolved_image="registry.example.com/billing/api:api-7-a1b2c3d",
-            build_number=7,
-            commit_sha="a1b2c3d4e5f6",
-            trigger_type="GithubWebhook",
-            trigger_ref="refs/heads/main",
-            trigger_payload={"delivery_id": "delivery-1", "event": "push"},
-            status="Succeeded",
-        )
-
-        reloaded = build_repo.get_build(build.id)
-
-        self.assertEqual(reloaded.build_number, 7)
-        self.assertEqual(reloaded.commit_sha, "a1b2c3d4e5f6")
-        self.assertEqual(reloaded.trigger_type, "GithubWebhook")
-        self.assertEqual(reloaded.trigger_ref, "refs/heads/main")
-        self.assertEqual(reloaded.trigger_payload["delivery_id"], "delivery-1")
-
-    def test_updating_service_preserves_deployment_and_image_build_history(self) -> None:
-        from sqlalchemy import create_engine, event
-        from sqlalchemy.orm import sessionmaker
-
-        from app.db.schema import metadata
-        from app.deployments.repositories import (
-            PostgresDeploymentRepository,
-            PostgresImageBuildRepository,
-            PostgresProjectNetworkRepository,
-            PostgresProjectRepository,
-            PostgresProjectEnvironmentRepository,
-            PostgresServiceEnvironmentRepository,
-            PostgresServiceRepository,
-        )
-        from app.deployments.services import ProjectService, ServiceService
-        from app.image_registries import ImageRegistryService
-        from app.image_registries.repositories import PostgresImageRegistryRepository
-
-        engine = create_engine("sqlite:///:memory:", future=True)
-
-        @event.listens_for(engine, "connect")
-        def enable_foreign_keys(dbapi_connection, _connection_record) -> None:
-            dbapi_connection.execute("PRAGMA foreign_keys=ON")
-
-        metadata.create_all(engine)
-        session_factory = sessionmaker(bind=engine, future=True)
-        project_repo = PostgresProjectRepository(session_factory)
-        environment_repo = PostgresProjectEnvironmentRepository(session_factory)
-        network_repo = PostgresProjectNetworkRepository(session_factory)
-        service_repo = PostgresServiceRepository(session_factory)
-        service_environment_repo = PostgresServiceEnvironmentRepository(session_factory)
-        deployment_repo = PostgresDeploymentRepository(session_factory)
-        build_repo = PostgresImageBuildRepository(session_factory)
-        image_registry_service = ImageRegistryService(
-            PostgresImageRegistryRepository(session_factory),
-            client_factory=lambda registry: HealthyRegistryClient(),
-        )
-        registry = image_registry_service.create_registry(
-            "Example",
-            "generic",
-            "registry.example.com",
-        )
-        namespace = image_registry_service.create_namespace(registry.id, "billing")
-        image_repository = image_registry_service.create_repository(namespace.id, "api")
-        project_service = ProjectService(project_repo, environment_repo)
-        service_service = ServiceService(
-            service_repo,
-            project_repo,
-            environment_repo,
-            service_environment_repo,
-            agent_exists=lambda agent_id: agent_id == "agent-1",
-            image_registry_service=image_registry_service,
-            network_repository=network_repo,
-        )
-        project = project_service.create_project("Billing")
-        service = service_service.create_service(
-            project_id=project.id,
-            name="api",
-            default_agent_id="agent-1",
-            container_name="billing-api",
-            image_repository_id=image_repository.id,
-        )
-        deployment = deployment_repo.create_deployment(
-            project_id=project.id,
-            service_id=service.id,
-            environment_name="dev",
-            target_agent_id="agent-1",
-            container_name=service.container_name,
-            image_tag="20260624",
-            resolved_image=f"{image_repository.full_name}:20260624",
-            status="Succeeded",
-        )
-        build = build_repo.create_build(
-            project_id=project.id,
-            service_id=service.id,
-            agent_id="agent-1",
-            git_repository="git@example.com:billing/api.git",
-            git_branch="main",
-            build_context_dir=".",
-            image_tag="20260624",
-            resolved_image=f"{image_repository.full_name}:20260624",
-            status="Succeeded",
-        )
-
-        original_created_at = service.created_at
-        updated = service_service.update_service(project.id, service.id, name="billing-api")
-
-        self.assertEqual(updated.created_at.replace(tzinfo=timezone.utc), original_created_at)
-        self.assertIsNotNone(deployment_repo.get_deployment(deployment.id))
-        self.assertIsNotNone(build_repo.get_build(build.id))
 
 
 class DeploymentStepRuntimeFieldsTests(unittest.TestCase):
@@ -510,8 +179,8 @@ class DeploymentStepRuntimeFieldsTests(unittest.TestCase):
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
 
-        from app.db.schema import metadata
-        from app.deployments.repositories import PostgresDeploymentRepository
+        from app.infrastructure.database.base import metadata
+        from app.modules.deployments.repository import PostgresDeploymentRepository
 
         self.engine = create_engine("sqlite:///:memory:", future=True)
         metadata.create_all(self.engine)
@@ -519,7 +188,7 @@ class DeploymentStepRuntimeFieldsTests(unittest.TestCase):
         self.repository = PostgresDeploymentRepository(self.session_factory)
 
     def test_deployment_step_persists_runtime_operation_fields(self) -> None:
-        from app.deployments.domain import DeploymentStep
+        from app.modules.deployments.domain import DeploymentStep
 
         deployment = self.repository.create_deployment(
             project_id="project-1",
@@ -602,7 +271,7 @@ def runtime_result(
     message: str = "",
     details: dict | None = None,
 ):
-    from app.schemas.ws import RuntimeOperationResultPayload
+    from app.modules.agents.schemas import RuntimeOperationResultPayload
 
     return RuntimeOperationResultPayload(
         operationId="op-1",

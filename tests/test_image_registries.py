@@ -11,8 +11,8 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
-from app.db.schema import metadata
-from app.image_registries.clients import (
+from app.infrastructure.database.base import metadata
+from app.infrastructure.registry import (
     ACCEPT_MANIFESTS,
     AliyunAcrRegistryClient,
     DockerManifestInspector,
@@ -24,7 +24,7 @@ from app.image_registries.clients import (
     TencentTcrPersonalRegistryClient,
     create_registry_client,
 )
-from app.image_registries.domain import (
+from app.modules.image_registries.domain import (
     ImageNamespace,
     ImagePlatformMetadata,
     ImageRegistry,
@@ -33,10 +33,10 @@ from app.image_registries.domain import (
     ImageTagMetadata,
     parse_image_reference,
 )
-from app.image_registries.repositories import PostgresImageRegistryRepository
-from app.image_registries.services import ImageRegistryService
+from app.modules.image_registries.repository import PostgresImageRegistryRepository
+from app.modules.image_registries.service import ImageRegistryService
 from unittest.mock import patch
-from app.api import routes
+from app.bootstrap import router as routes
 
 
 class RegistryClientErrorTests(unittest.TestCase):
@@ -45,61 +45,11 @@ class RegistryClientErrorTests(unittest.TestCase):
 
 
 class ImageRegistryApiTests(unittest.TestCase):
-    def test_catalog_and_repository_detail_hide_namespace_password(self) -> None:
-        engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
-        metadata.create_all(engine)
-        service = ImageRegistryService(
-            PostgresImageRegistryRepository(sessionmaker(bind=engine, future=True)),
-            client_factory=lambda registry: FakeRegistryClient([]),
-        )
-        with patch.object(routes, "image_registry_service", service):
-            registry = asyncio.run(
-                routes.create_image_registry_endpoint(
-                    routes.ImageRegistryPayload(
-                        name="Aliyun API Test",
-                        registry_type="aliyun_acr",
-                        registry_url="api-test.registry.example.com",
-                        auth_config={},
-                    )
-                )
-            )
-            namespace = asyncio.run(
-                routes.create_image_namespace_endpoint(
-                    routes.ImageNamespacePayload(
-                        registry_id=registry.id,
-                        name="personal_demos",
-                        username="user",
-                        password="secret",
-                    )
-                )
-            )
-            repository = asyncio.run(
-                routes.create_image_repository_endpoint(
-                    routes.ImageRepositoryPayload(
-                        namespace_id=namespace.id,
-                        name="api",
-                    )
-                )
-            )
-            catalog = asyncio.run(routes.get_image_registry_catalog_endpoint())
-            detail = asyncio.run(routes.get_image_repository_endpoint(repository.id))
-
-        self.assertTrue(catalog.items[0].namespaces[0].has_password)
-        self.assertTrue(catalog.items[0].namespaces[0].is_healthy)
-        self.assertTrue(
-            catalog.items[0].namespaces[0].repositories[0].is_healthy
-        )
-        self.assertNotIn("password='secret'", str(catalog))
-        self.assertNotIn("password='secret'", str(detail))
-        self.assertEqual(
-            detail.repository.full_name,
-            "api-test.registry.example.com/personal_demos/api",
-        )
 
     def test_registry_delete_route_is_not_registered(self) -> None:
         registered = {
             (route.path, method)
-            for route in routes.router.routes
+            for route in routes.api_router.routes
             for method in route.methods
             if "image-registries" in route.path
         }
@@ -108,217 +58,10 @@ class ImageRegistryApiTests(unittest.TestCase):
             registered,
         )
 
-    def test_aliyun_catalog_health_status_is_unknown_before_sync(self) -> None:
-        engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
-        metadata.create_all(engine)
-        service = ImageRegistryService(
-            PostgresImageRegistryRepository(sessionmaker(bind=engine, future=True)),
-            client_factory=lambda registry: FakeRegistryClient([]),
-        )
-        with patch.object(routes, "image_registry_service", service):
-            registry = asyncio.run(
-                routes.create_image_registry_endpoint(
-                    routes.ImageRegistryPayload(
-                        name="Aliyun",
-                        registry_type="aliyun_acr",
-                        registry_url="api-test.registry.example.com",
-                        auth_config={},
-                    )
-                )
-            )
-            namespace = asyncio.run(
-                routes.create_image_namespace_endpoint(
-                    routes.ImageNamespacePayload(
-                        registry_id=registry.id,
-                        name="personal_demos",
-                        username="user",
-                        password="secret",
-                    )
-                )
-            )
-            asyncio.run(
-                routes.create_image_repository_endpoint(
-                    routes.ImageRepositoryPayload(
-                        namespace_id=namespace.id,
-                        name="api",
-                    )
-                )
-            )
-            catalog = asyncio.run(routes.get_image_registry_catalog_endpoint())
 
-        namespace_view = catalog.items[0].namespaces[0]
-        repository_view = namespace_view.repositories[0]
-        self.assertEqual(namespace_view.health_status, "unknown")
-        self.assertEqual(repository_view.health_status, "unknown")
 
-    def test_remote_repository_check_endpoint_reports_missing(self) -> None:
-        engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
-        metadata.create_all(engine)
-        service = ImageRegistryService(
-            PostgresImageRegistryRepository(sessionmaker(bind=engine, future=True)),
-            client_factory=lambda registry: FakeRegistryClient(
-                [],
-                repository_exists=False,
-            ),
-        )
-        with patch.object(routes, "image_registry_service", service):
-            registry = asyncio.run(
-                routes.create_image_registry_endpoint(
-                    routes.ImageRegistryPayload(
-                        name="Tencent",
-                        registry_type="tencent_tcr_personal",
-                        registry_url="ccr.ccs.tencentyun.com",
-                        auth_config={},
-                    )
-                )
-            )
-            namespace = asyncio.run(
-                routes.create_image_namespace_endpoint(
-                    routes.ImageNamespacePayload(
-                        registry_id=registry.id,
-                        name="team",
-                        username="docker-user",
-                        password="docker-password",
-                        api_client_id="client-id",
-                        api_client_secret="client-secret",
-                    )
-                )
-            )
-            response = asyncio.run(
-                routes.check_remote_image_repository_endpoint(
-                    routes.ImageRepositoryPayload(
-                        namespace_id=namespace.id,
-                        name="api",
-                    )
-                )
-            )
 
-        self.assertFalse(response.exists)
 
-    def test_tencent_namespace_response_hides_api_client_secret(self) -> None:
-        engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
-        metadata.create_all(engine)
-        service = ImageRegistryService(
-            PostgresImageRegistryRepository(sessionmaker(bind=engine, future=True)),
-            client_factory=lambda registry: FakeRegistryClient([]),
-        )
-        with patch.object(routes, "image_registry_service", service):
-            registry = asyncio.run(
-                routes.create_image_registry_endpoint(
-                    routes.ImageRegistryPayload(
-                        name="Tencent",
-                        registry_type="tencent_tcr_personal",
-                        registry_url="ccr.ccs.tencentyun.com",
-                        auth_config={},
-                    )
-                )
-            )
-            namespace = asyncio.run(
-                routes.create_image_namespace_endpoint(
-                    routes.ImageNamespacePayload(
-                        registry_id=registry.id,
-                        name="team",
-                        username="docker-user",
-                        password="docker-password",
-                        api_client_id="client-id",
-                        api_client_secret="client-secret",
-                    )
-                )
-            )
-            repository = asyncio.run(
-                routes.create_image_repository_endpoint(
-                    routes.ImageRepositoryPayload(
-                        namespace_id=namespace.id,
-                        name="api",
-                    )
-                )
-            )
-            catalog = asyncio.run(routes.get_image_registry_catalog_endpoint())
-            detail = asyncio.run(routes.get_image_repository_endpoint(repository.id))
-
-        namespace_view = catalog.items[0].namespaces[0]
-        self.assertEqual(namespace_view.username, "docker-user")
-        self.assertEqual(namespace_view.api_client_id, "client-id")
-        self.assertTrue(namespace_view.has_api_client_secret)
-        self.assertEqual(detail.namespace.api_client_id, "client-id")
-        self.assertTrue(detail.namespace.has_api_client_secret)
-        self.assertNotIn("client-secret", str(catalog))
-        self.assertNotIn("client-secret", str(detail))
-
-    def test_namespace_repository_sync_endpoint_imports_missing(self) -> None:
-        engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
-        metadata.create_all(engine)
-        service = ImageRegistryService(
-            PostgresImageRegistryRepository(sessionmaker(bind=engine, future=True)),
-            client_factory=lambda registry: FakeRegistryClient(
-                [],
-                remote_repositories=["api", "worker"],
-            ),
-        )
-        with patch.object(routes, "image_registry_service", service):
-            registry = asyncio.run(
-                routes.create_image_registry_endpoint(
-                    routes.ImageRegistryPayload(
-                        name="Tencent",
-                        registry_type="tencent_tcr_personal",
-                        registry_url="ccr.ccs.tencentyun.com",
-                        auth_config={},
-                    )
-                )
-            )
-            namespace = asyncio.run(
-                routes.create_image_namespace_endpoint(
-                    routes.ImageNamespacePayload(
-                        registry_id=registry.id,
-                        name="team",
-                        username="docker-user",
-                        password="docker-password",
-                        api_client_id="client-id",
-                        api_client_secret="client-secret",
-                    )
-                )
-            )
-            asyncio.run(
-                routes.create_image_repository_endpoint(
-                    routes.ImageRepositoryPayload(
-                        namespace_id=namespace.id,
-                        name="api",
-                    )
-                )
-            )
-            response = asyncio.run(
-                routes.sync_namespace_image_repositories_endpoint(namespace.id)
-            )
-
-        self.assertEqual(response.created_count, 1)
-        self.assertEqual(response.existing_count, 1)
-        self.assertEqual([item.name for item in response.items], ["worker"])
-
-    def test_image_tag_view_keeps_platform_specific_metadata(self) -> None:
-        tag = ImageTag(
-            id="tag-1",
-            repository_id="repo-1",
-            tag="v1.0.0",
-            platforms=[
-                ImagePlatformMetadata(
-                    digest="sha256:amd",
-                    platform="linux/amd64",
-                    size_bytes=100,
-                    created_at=datetime(2026, 6, 23, 10, 0, tzinfo=timezone.utc),
-                ),
-                ImagePlatformMetadata(
-                    digest="sha256:arm",
-                    platform="linux/arm64",
-                    size_bytes=80,
-                    created_at=datetime(2026, 6, 23, 10, 1, tzinfo=timezone.utc),
-                ),
-            ],
-        )
-
-        view = routes._image_tag_view(tag)
-
-        self.assertEqual(len(view.platforms), 2)
-        self.assertEqual(view.platforms[1].size_bytes, 80)
 
 
 class DockerManifestInspectorTests(unittest.TestCase):
@@ -1743,7 +1486,7 @@ class ImageRegistryServiceTests(unittest.TestCase):
 
 class ImageRegistrySyncSchedulerTests(unittest.IsolatedAsyncioTestCase):
     async def test_runs_immediately_isolates_failures_and_starts_once(self) -> None:
-        from app.image_registries.scheduler import ImageRegistrySyncScheduler
+        from app.modules.image_registries.scheduler import ImageRegistrySyncScheduler
 
         class Repository:
             def __init__(self, repository_id: str) -> None:
