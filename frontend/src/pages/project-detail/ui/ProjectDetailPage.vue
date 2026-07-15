@@ -93,8 +93,8 @@ function serviceLink(service: DockerService) {
   }
 }
 
-function formatPorts(ports: string[]) {
-  return ports.length ? ports.join(', ') : '-'
+function formatPorts(ports: DockerService['ports']) {
+  return ports.length ? ports.map((port) => `${port.host_port}:${port.container_port}`).join(', ') : '-'
 }
 
 function openCreateNetwork() {

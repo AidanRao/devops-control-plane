@@ -83,7 +83,9 @@ const portLabel = computed(() => {
       .filter(Boolean)
       .join('，')
   }
-  return selectedEnvironment.value?.ports?.join('，') || '-'
+  return selectedEnvironment.value?.ports
+    ?.map((port) => `${port.host_port}:${port.container_port}`)
+    .join('，') || '-'
 })
 
 const startedAtLabel = computed(() => formatDateTime(props.containerStatus?.started_at || ''))

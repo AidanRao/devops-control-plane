@@ -140,6 +140,7 @@ const runtimeServiceView = computed<DockerService | null>(() => {
     memory_limit_mb: environment.memory_limit_mb,
     cpu_limit: environment.cpu_limit,
     restart_policy: environment.restart_policy,
+    updated_at: environment.updated_at,
   }
 })
 
@@ -163,6 +164,12 @@ function addPort() {
 
 function removePort(id: number) {
   configForm.ports = configForm.ports.filter((row) => row.id !== id)
+}
+
+async function deletePort(id: string) {
+  startEditSection('ports')
+  configForm.ports = configForm.ports.filter((row) => row.mappingId !== id)
+  await submitConfigUpdate()
 }
 
 function addEnv() {
@@ -685,6 +692,7 @@ watch(() => route.query.env, () => {
               @save="submitConfigUpdate"
               @add-port="addPort"
               @remove-port="removePort"
+              @delete-port="deletePort"
               @add-env="addEnv"
               @add-env-values="addEnvValues"
               @remove-env="removeEnv"

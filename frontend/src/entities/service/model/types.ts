@@ -13,6 +13,14 @@ export interface ServiceEnvironmentVariable {
   updated_at?: string | null
 }
 
+export interface ServicePortMapping {
+  id?: string | null
+  host_port: number
+  container_port: number
+  created_at?: string | null
+  updated_at?: string | null
+}
+
 export interface DockerService {
   id: string
   project_id: string
@@ -32,7 +40,7 @@ export interface DockerService {
   multi_platform_build_enabled: boolean
   build_platforms: BuildPlatform[]
   build_timeout_minutes: number
-  ports: string[]
+  ports: ServicePortMapping[]
   env: ServiceEnvironmentVariable[]
   volumes: string[]
   network_ids: string[]
@@ -56,7 +64,7 @@ export interface ServiceEnvironmentPayload {
   agent_id: string
   container_base_name: string
   remark?: string | null
-  ports: string[]
+  ports: ServicePortMapping[]
   env: ServiceEnvironmentVariable[]
   volumes: string[]
   network_ids: string[]
@@ -98,7 +106,7 @@ export interface ServicePayload {
   multi_platform_build_enabled: boolean
   build_platforms: BuildPlatform[]
   build_timeout_minutes: number
-  ports: string[]
+  ports: ServicePortMapping[]
   env: ServiceEnvironmentVariable[]
   volumes: string[]
   network_ids: string[]

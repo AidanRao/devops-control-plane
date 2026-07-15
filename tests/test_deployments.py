@@ -324,7 +324,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             default_agent_id="agent-1",
             container_name="billing-api",
             image_repository_id=self.image_repository.id,
-            ports=["8080:80"],
+            ports=[{"host_port": 8080, "container_port": 80}],
             env=[{"key": "APP_ENV", "value": "prod", "sensitive": False, "note": None}],
             volumes=["/data/billing:/app/data"],
             network="backend",
@@ -344,7 +344,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             default_agent_id="agent-1",
             container_name="gateway",
             image_repository_id=self.image_repository.id,
-            ports=["8080:8088"],
+            ports=[{"host_port": 8080, "container_port": 8088}],
             network_ids=[network.id],
             restart_policy="always",
             environment_configs=[
@@ -414,7 +414,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             name="api",
             container_name="api",
             image_repository_id=self.image_repository.id,
-            ports=["8080:80"],
+            ports=[{"host_port": 8080, "container_port": 80}],
             env=[{
                 "key": "APP_ENV",
                 "value": "production",
@@ -434,7 +434,13 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(environment.agent_id, "agent-1")
         self.assertEqual(environment.container_base_name, "api")
         self.assertEqual(environment.container_name, "billing_production_api")
-        self.assertEqual(environment.ports, ["8080:80"])
+        self.assertEqual(
+            {key: environment.ports[0][key] for key in ("host_port", "container_port")},
+            {"host_port": 8080, "container_port": 80},
+        )
+        self.assertTrue(environment.ports[0]["id"])
+        self.assertTrue(environment.ports[0]["created_at"])
+        self.assertTrue(environment.ports[0]["updated_at"])
         self.assertEqual({key: environment.env[0][key] for key in ("key", "value", "sensitive", "note")}, {
             "key": "APP_ENV",
             "value": "production",
@@ -454,7 +460,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             "production",
             agent_id="agent-1",
             container_base_name="billing-api",
-            ports=["8080:80"],
+            ports=service.environments[0].ports,
             env=[{"key": "APP_ENV", "value": "prod", "sensitive": False, "note": None}],
             volumes=["/data/billing:/app/data"],
             network_ids=[],
@@ -495,6 +501,30 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(changed["created_at"], original["created_at"])
         self.assertNotEqual(changed["updated_at"], original["updated_at"])
 
+    def test_port_mapping_tracks_its_own_update_time(self) -> None:
+        project, service = self.create_service()
+        original = dict(service.environments[0].ports[0])
+
+        unchanged = self.service_service.update_environment(
+            project.id,
+            service.id,
+            "production",
+            ports=[original],
+        ).ports[0]
+        self.assertEqual(unchanged["id"], original["id"])
+        self.assertEqual(unchanged["created_at"], original["created_at"])
+        self.assertEqual(unchanged["updated_at"], original["updated_at"])
+
+        changed = self.service_service.update_environment(
+            project.id,
+            service.id,
+            "production",
+            ports=[{**unchanged, "host_port": 8081}],
+        ).ports[0]
+        self.assertEqual(changed["id"], original["id"])
+        self.assertEqual(changed["created_at"], original["created_at"])
+        self.assertNotEqual(changed["updated_at"], original["updated_at"])
+
     def test_enable_non_default_environment_copies_default_config(self) -> None:
         project, service = self.create_service()
         self.environment_service.create_environment(project.id, "prod")
@@ -510,7 +540,10 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(prod.agent_id, "agent-1")
         self.assertEqual(prod.container_base_name, "billing-api")
         self.assertEqual(prod.container_name, "billing_prod_billing_api")
-        self.assertEqual(prod.ports, ["8080:80"])
+        self.assertEqual(
+            {key: prod.ports[0][key] for key in ("host_port", "container_port")},
+            {"host_port": 8080, "container_port": 80},
+        )
 
     def test_enable_environment_uses_selected_agent_and_imports_variables_from_another_environment(self) -> None:
         project = self.project_service.create_project("Billing")
@@ -812,7 +845,7 @@ volumes:
         self.assertEqual(payload["name"], "test-case-generate")
         self.assertEqual(payload["container_name"], "test-case-generate")
         self.assertEqual(payload["image_repository_id"], self.image_repository.id)
-        self.assertEqual(payload["ports"], ["8010:80"])
+        self.assertEqual(payload["ports"], [{"host_port": 8010, "container_port": 80}])
         self.assertEqual(
             payload["volumes"],
             [

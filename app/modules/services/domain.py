@@ -16,7 +16,7 @@ class ServiceEnvironment:
     container_base_name: str
     container_name: str
     remark: str = ""
-    ports: List[str] = field(default_factory=list)
+    ports: List[Dict[str, Any]] = field(default_factory=list)
     env: List[Dict[str, Any]] = field(default_factory=list)
     volumes: List[str] = field(default_factory=list)
     network_ids: List[str] = field(default_factory=list)
@@ -49,7 +49,7 @@ class DockerService:
     multi_platform_build_enabled: bool = False
     build_platforms: List[str] = field(default_factory=list)
     build_timeout_minutes: int = 10
-    ports: List[str] = field(default_factory=list)
+    ports: List[Dict[str, Any]] = field(default_factory=list)
     env: List[Dict[str, Any]] = field(default_factory=list)
     volumes: List[str] = field(default_factory=list)
     network_ids: List[str] = field(default_factory=list)

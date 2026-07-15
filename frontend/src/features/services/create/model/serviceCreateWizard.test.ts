@@ -301,7 +301,14 @@ describe('service creation wizard', () => {
       memoryLimitMb: 256,
       cpuLimit: 0.5,
     })
-    form.ports.push({ id: 1, host: '8080', container: '80' })
+    form.ports.push({
+      id: 1,
+      mappingId: null,
+      host: '8080',
+      container: '80',
+      createdAt: null,
+      updatedAt: null,
+    })
 
     const preview = buildComposePreview(form)
     expect(preview).toContain('"api":')

@@ -141,7 +141,9 @@ function formatMinuteTime(value?: string | null) {
 
 function portsText(environment: ServiceEnvironment) {
   if (!environment.ports.length) return '-'
-  return environment.ports.join(', ')
+  return environment.ports
+    .map((port) => `${port.host_port}:${port.container_port}`)
+    .join(', ')
 }
 
 function imageBuildInfo(environment: ServiceEnvironment) {

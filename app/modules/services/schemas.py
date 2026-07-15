@@ -16,6 +16,14 @@ class EnvironmentVariablePayload(BaseModel):
     updated_at: Optional[str] = None
 
 
+class PortMappingPayload(BaseModel):
+    id: Optional[str] = Field(default=None, max_length=64)
+    host_port: int = Field(..., ge=1, le=65535)
+    container_port: int = Field(..., ge=1, le=65535)
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
 class ServicePayload(BaseModel):
     name: str = Field(..., max_length=100)
     default_agent_id: str = Field(..., max_length=200)
@@ -32,7 +40,7 @@ class ServicePayload(BaseModel):
     multi_platform_build_enabled: bool = False
     build_platforms: List[Literal["linux/amd64", "linux/arm64"]] = Field(default_factory=list)
     build_timeout_minutes: int = Field(default=10, ge=1, le=60)
-    ports: List[str] = Field(default_factory=list)
+    ports: List[PortMappingPayload] = Field(default_factory=list)
     env: List[EnvironmentVariablePayload] = Field(default_factory=list)
     volumes: List[str] = Field(default_factory=list)
     network_ids: List[str] = Field(default_factory=list)
@@ -71,7 +79,7 @@ class ServiceEnvironmentPayload(BaseModel):
     agent_id: str = Field(..., max_length=200)
     container_base_name: str = Field(..., max_length=200)
     remark: Optional[str] = Field(default=None, max_length=100)
-    ports: List[str] = Field(default_factory=list)
+    ports: List[PortMappingPayload] = Field(default_factory=list)
     env: List[EnvironmentVariablePayload] = Field(default_factory=list)
     volumes: List[str] = Field(default_factory=list)
     network_ids: List[str] = Field(default_factory=list)

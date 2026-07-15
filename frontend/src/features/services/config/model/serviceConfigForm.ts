@@ -4,13 +4,17 @@ import type {
   ServiceEnvironmentConfigPayload,
   ServiceEnvironmentPayload,
   ServiceEnvironmentVariable,
+  ServicePortMapping,
   ServicePayload,
 } from '@/entities/service'
 
 export interface PortRow {
   id: number
+  mappingId: string | null
   host: string
   container: string
+  createdAt: string | null
+  updatedAt: string | null
 }
 
 export interface EnvRow {
@@ -86,7 +90,14 @@ function newId() {
 }
 
 export function createPortRow(): PortRow {
-  return { id: newId(), host: '', container: '' }
+  return {
+    id: newId(),
+    mappingId: null,
+    host: '',
+    container: '',
+    createdAt: null,
+    updatedAt: null,
+  }
 }
 
 export function createEnvRow(): EnvRow {
@@ -106,11 +117,15 @@ export function createVolumeRow(): VolumeRow {
   return { id: newId(), source: '', target: '', mode: '' }
 }
 
-export function parsePort(value: string): PortRow {
-  const parts = value.split(':')
-  const host = parts.length > 1 ? parts.slice(0, -1).join(':') : ''
-  const container = parts.length > 1 ? parts[parts.length - 1] : parts[0] ?? ''
-  return { id: newId(), host, container }
+export function parsePort(mapping: ServicePortMapping): PortRow {
+  return {
+    id: newId(),
+    mappingId: mapping.id ?? null,
+    host: String(mapping.host_port),
+    container: String(mapping.container_port),
+    createdAt: mapping.created_at ?? null,
+    updatedAt: mapping.updated_at ?? null,
+  }
 }
 
 export function parseVolume(value: string): VolumeRow {
@@ -227,13 +242,31 @@ export function applyServiceConfigForm(
 }
 
 function compactPorts(form: ServiceConfigForm) {
-  const ports: string[] = []
+  const ports: ServicePortMapping[] = []
+  const endpoints = new Set<string>()
   for (const row of form.ports) {
     const host = row.host.trim()
     const container = row.container.trim()
     if (!host && !container) continue
     if (!host || !container) throw new Error('端口映射需要同时填写主机端口和容器端口')
-    ports.push(`${host}:${container}`)
+    const hostPort = Number(host)
+    const containerPort = Number(container)
+    if (!Number.isInteger(hostPort) || hostPort < 1 || hostPort > 65535) {
+      throw new Error('主机端口必须是 1 到 65535 之间的整数')
+    }
+    if (!Number.isInteger(containerPort) || containerPort < 1 || containerPort > 65535) {
+      throw new Error('容器端口必须是 1 到 65535 之间的整数')
+    }
+    const endpoint = `${hostPort}:${containerPort}`
+    if (endpoints.has(endpoint)) throw new Error(`端口映射不能重复：${endpoint}`)
+    ports.push({
+      id: row.mappingId,
+      host_port: hostPort,
+      container_port: containerPort,
+      created_at: row.createdAt,
+      updated_at: row.updatedAt,
+    })
+    endpoints.add(endpoint)
   }
   return ports
 }

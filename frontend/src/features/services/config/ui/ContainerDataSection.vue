@@ -44,7 +44,7 @@ const emit = defineEmits<{
     <div v-if="!editing" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
         <span class="text-xs text-slate-500">端口映射</span>
-        <span class="text-[13px] text-slate-800">{{ service.ports.length ? service.ports.join(', ') : '-' }}</span>
+        <span class="text-[13px] text-slate-800">{{ service.ports.length ? service.ports.map(port => `${port.host_port}:${port.container_port}`).join(', ') : '-' }}</span>
       </div>
       <div class="flex min-w-0 flex-col gap-1 rounded-lg bg-slate-50 p-3">
         <span class="text-xs text-slate-500">环境变量</span>

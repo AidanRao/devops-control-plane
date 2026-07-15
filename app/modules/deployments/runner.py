@@ -321,7 +321,14 @@ class DockerDeploymentRunner:
             "image": resolved_image,
             "detach": True,
             "restartPolicy": service_environment.restart_policy,
-            "ports": [self._parse_port(port) for port in service_environment.ports],
+            "ports": [
+                {
+                    "hostPort": int(port["host_port"]),
+                    "containerPort": int(port["container_port"]),
+                    "protocol": "tcp",
+                }
+                for port in service_environment.ports
+            ],
             "env": {
                 str(variable["key"]): str(variable.get("value") or "")
                 for variable in service_environment.env
@@ -332,23 +339,6 @@ class DockerDeploymentRunner:
                 "memoryLimitMb": int(service_environment.memory_limit_mb),
                 "cpuLimit": float(service_environment.cpu_limit),
             },
-        }
-
-    def _parse_port(self, value: str) -> dict:
-        main = value
-        protocol = "tcp"
-        if "/" in value:
-            main, protocol = value.rsplit("/", 1)
-        port_parts = main.split(":")
-        if len(port_parts) >= 2:
-            host_port, container_port = port_parts[-2], port_parts[-1]
-        else:
-            host_port = port_parts[0]
-            container_port = port_parts[0]
-        return {
-            "hostPort": int(host_port),
-            "containerPort": int(container_port),
-            "protocol": protocol or "tcp",
         }
 
     def _parse_volume(self, value: str) -> dict:

@@ -88,28 +88,36 @@ def parse_compose_service_config(
         "health_check_retries": 5,
     }
 
-def _parse_compose_ports(value: object) -> List[str]:
+def _parse_compose_ports(value: object) -> List[Dict[str, int]]:
     if value is None:
         return []
     if not isinstance(value, list):
         raise ValueError("docker compose ports must be a list")
 
-    ports: List[str] = []
+    ports: List[Dict[str, int]] = []
     for item in value:
         if isinstance(item, str):
-            ports.append(item.strip())
+            main = item.strip().split("/", 1)[0]
+            parts = main.rsplit(":", 2)
+            host_port = parts[-2] if len(parts) > 1 else parts[-1]
+            container_port = parts[-1]
         elif isinstance(item, Mapping):
             target = item.get("target")
             published = item.get("published")
             if target is None:
                 raise ValueError("docker compose port target is required")
-            protocol = str(item.get("protocol") or "").strip()
-            prefix = f"{published}:" if published is not None else ""
-            suffix = f"/{protocol}" if protocol and protocol != "tcp" else ""
-            ports.append(f"{prefix}{target}{suffix}")
+            host_port = published if published is not None else target
+            container_port = target
         else:
             raise ValueError("docker compose ports must contain strings or mappings")
-    return [port for port in ports if port]
+        try:
+            ports.append({
+                "host_port": int(host_port),
+                "container_port": int(container_port),
+            })
+        except (TypeError, ValueError) as exc:
+            raise ValueError("docker compose ports must be numeric") from exc
+    return ports
 
 
 def _parse_compose_environment(value: object) -> List[Dict[str, object]]:
@@ -141,6 +149,72 @@ def _parse_compose_environment(value: object) -> List[Dict[str, object]]:
             "note": None,
         })
     return env
+
+
+def normalize_port_mappings(
+    value: object,
+    existing_mappings: object = None,
+) -> List[Dict[str, object]]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError("port mappings must be a list")
+
+    existing_by_id = {
+        str(mapping.get("id")): mapping
+        for mapping in list(existing_mappings or [])
+        if isinstance(mapping, Mapping) and mapping.get("id")
+    }
+    mappings: List[Dict[str, object]] = []
+    endpoints: set[tuple[int, int]] = set()
+    for raw_mapping in value:
+        if not isinstance(raw_mapping, Mapping):
+            raise ValueError("port mapping must be an object")
+        try:
+            host_port = int(raw_mapping.get("host_port") or 0)
+            container_port = int(raw_mapping.get("container_port") or 0)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("port mapping ports must be numeric") from exc
+        if not 1 <= host_port <= 65535 or not 1 <= container_port <= 65535:
+            raise ValueError("port mapping ports must be between 1 and 65535")
+        endpoint = (host_port, container_port)
+        if endpoint in endpoints:
+            raise ValueError(f"duplicate port mapping: {host_port}:{container_port}")
+
+        mapping_id = str(raw_mapping.get("id") or "").strip()
+        existing = existing_by_id.get(mapping_id)
+        normalized = {
+            "host_port": host_port,
+            "container_port": container_port,
+        }
+        if existing is not None:
+            changed = any(existing.get(field) != normalized[field] for field in normalized)
+            mappings.append({
+                "id": mapping_id,
+                **normalized,
+                "created_at": str(existing.get("created_at") or utcnow().isoformat()),
+                "updated_at": utcnow().isoformat() if changed else str(existing.get("updated_at") or utcnow().isoformat()),
+            })
+        else:
+            now = utcnow().isoformat()
+            mappings.append({
+                "id": str(uuid.uuid4()),
+                **normalized,
+                "created_at": now,
+                "updated_at": now,
+            })
+        endpoints.add(endpoint)
+    return mappings
+
+
+def copy_port_mappings(value: List[Dict[str, object]]) -> List[Dict[str, object]]:
+    return [
+        {
+            "host_port": mapping.get("host_port"),
+            "container_port": mapping.get("container_port"),
+        }
+        for mapping in value
+    ]
 
 
 def normalize_environment_variables(
@@ -314,7 +388,7 @@ class ServiceService:
             ),
             build_platforms=list(values.get("build_platforms") or []),
             build_timeout_minutes=int(values.get("build_timeout_minutes") or 10),
-            ports=list(values.get("ports") or []),
+            ports=normalize_port_mappings(values.get("ports")),
             env=normalize_environment_variables(values.get("env")),
             volumes=list(values.get("volumes") or []),
             network_ids=[str(item).strip() for item in list(values.get("network_ids") or [])],
@@ -385,7 +459,9 @@ class ServiceService:
         for key, value in values.items():
             if value is None:
                 continue
-            if key in {"ports", "volumes", "network_ids"}:
+            if key == "ports":
+                service.ports = normalize_port_mappings(value, service.ports)
+            elif key in {"volumes", "network_ids"}:
                 setattr(service, key, list(value or []))
             elif key == "env":
                 service.env = normalize_environment_variables(value, service.env)
@@ -475,7 +551,7 @@ class ServiceService:
             agent_id=clean_agent_id,
             container_base_name=source.container_base_name,
             container_name=make_container_name(project.slug, target_environment.name, source.container_base_name),
-            ports=list(source.ports),
+            ports=normalize_port_mappings(copy_port_mappings(source.ports)),
             env=(
                 copy_environment_variables(imported_variables)
                 if imported_variables is not None
@@ -515,7 +591,9 @@ class ServiceService:
                 environment.agent_id = str(value or "").strip()
             elif key == "container_base_name":
                 environment.container_base_name = str(value or "").strip()
-            elif key in {"ports", "volumes", "network_ids"}:
+            elif key == "ports":
+                environment.ports = normalize_port_mappings(value, environment.ports)
+            elif key in {"volumes", "network_ids"}:
                 setattr(environment, key, list(value or []))
             elif key == "env":
                 environment.env = normalize_environment_variables(value, environment.env)
@@ -572,7 +650,7 @@ class ServiceService:
             container_base_name=container_base_name,
             container_name=make_container_name(project.slug, environment_name, container_base_name),
             remark=str(values.get("remark") or "").strip(),
-            ports=list(values.get("ports") or []),
+            ports=normalize_port_mappings(values.get("ports")),
             env=normalize_environment_variables(values.get("env")),
             volumes=list(values.get("volumes") or []),
             network_ids=[str(item).strip() for item in list(values.get("network_ids") or [])],

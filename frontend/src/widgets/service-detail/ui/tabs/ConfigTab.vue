@@ -5,7 +5,7 @@ import type { ProjectNetwork } from '@/entities/project-network'
 import type { ProjectEnvironment } from '@/entities/project'
 import type { AgentInfo } from '@/entities/agent'
 import { ElButton, ElDialog, ElOption, ElPopconfirm, ElSelect, ElSwitch, ElTag } from 'element-plus'
-import { ArrowLeft, ChevronRight, CircleArrowUp, Copy, Layers3, Plus, Server } from 'lucide-vue-next'
+import { ArrowLeft, ChevronRight, CircleArrowUp, Copy, Layers3, Network, Plus, Server } from 'lucide-vue-next'
 import BasicInfoSection from '@/features/services/config/ui/BasicInfoSection.vue'
 import BuildSection from '@/features/services/config/ui/BuildSection.vue'
 import EnvironmentBasicSection from '@/features/services/config/ui/EnvironmentBasicSection.vue'
@@ -13,7 +13,6 @@ import EnvSection from '@/features/services/config/ui/EnvSection.vue'
 import HealthCheckSection from '@/features/services/config/ui/HealthCheckSection.vue'
 import NetworkSection from '@/features/services/config/ui/NetworkSection.vue'
 import PortsSection from '@/features/services/config/ui/PortsSection.vue'
-import RuntimeSection from '@/features/services/config/ui/RuntimeSection.vue'
 import VolumesSection from '@/features/services/config/ui/VolumesSection.vue'
 import type { EnvRowInput, ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
 
@@ -36,6 +35,7 @@ const emit = defineEmits<{
   save: []
   addPort: []
   removePort: [id: number]
+  deletePort: [id: string]
   addEnv: []
   addEnvValues: [variables: EnvRowInput[]]
   removeEnv: [id: number]
@@ -57,7 +57,7 @@ const selectedEnvironmentAgentId = ref('')
 const importVariablesEnabled = ref(false)
 const importVariablesFromEnvironmentName = ref('')
 const environmentView = ref<'list' | 'detail'>('list')
-const activeModule = ref<'general' | 'environment' | 'build-and-deployment'>('general')
+const activeModule = ref<'general' | 'environment' | 'network' | 'build-and-deployment'>('general')
 
 const settingModules = [
   {
@@ -69,6 +69,11 @@ const settingModules = [
     key: 'environment',
     label: 'Environment',
     description: '项目环境与当前环境配置',
+  },
+  {
+    key: 'network',
+    label: '网络',
+    description: '服务间 Docker 通信',
   },
   {
     key: 'build-and-deployment',
@@ -329,27 +334,9 @@ function removeCurrentEnvironment() {
             @cancel="emit('cancelEdit')"
             @save="emit('save')"
           />
-          <NetworkSection
-            :service="environmentService"
-            :networks="networks"
-            :editing="editingSection === 'network'"
-            :saving="saving"
-            :form="configForm"
-            @edit="emit('startEdit', 'network')"
-            @cancel="emit('cancelEdit')"
-            @save="emit('save')"
-          />
-          <RuntimeSection
-            :service="environmentService"
-            :editing="editingSection === 'runtime'"
-            :saving="saving"
-            :form="configForm"
-            @edit="emit('startEdit', 'runtime')"
-            @cancel="emit('cancelEdit')"
-            @save="emit('save')"
-          />
           <PortsSection
             :service="environmentService"
+            :environment-name="environmentName"
             :editing="editingSection === 'ports'"
             :saving="saving"
             :form="configForm"
@@ -357,7 +344,7 @@ function removeCurrentEnvironment() {
             @cancel="emit('cancelEdit')"
             @save="emit('save')"
             @add-port="emit('addPort')"
-            @remove-port="emit('removePort', $event)"
+            @delete-port="emit('deletePort', $event)"
           />
           <EnvSection
             :service="environmentService"
@@ -385,6 +372,50 @@ function removeCurrentEnvironment() {
             @remove-volume="emit('removeVolume', $event)"
           />
         </template>
+      </section>
+
+      <section
+        v-show="activeModule === 'network'"
+        class="config-group"
+        data-settings-module="network"
+      >
+        <div class="network-module-heading">
+          <div>
+            <span class="network-module-eyebrow"><Network :size="14" /> Project Network</span>
+            <h3>网络</h3>
+            <p>为每个环境独立选择逻辑网络，让同一环境内的服务通过 Docker bridge 网络通信。</p>
+          </div>
+          <span class="network-module-count">{{ environmentService.networks.length }} 条连接</span>
+        </div>
+
+        <div class="network-environment-switcher" role="tablist" aria-label="网络环境">
+          <button
+            v-for="environment in sortedEnabledEnvironments"
+            :key="environment.environment_name"
+            type="button"
+            role="tab"
+            class="network-environment-tab"
+            :class="{ 'is-active': environment.environment_name === environmentName }"
+            :aria-selected="environment.environment_name === environmentName"
+            @click="selectEnvironment(environment.environment_name)"
+          >
+            <span class="network-environment-dot" />
+            {{ environment.environment_name }}
+            <small>{{ environment.networks.length }}</small>
+          </button>
+        </div>
+
+        <NetworkSection
+          :service="environmentService"
+          :environment-name="environmentName"
+          :networks="networks"
+          :editing="editingSection === 'network'"
+          :saving="saving"
+          :form="configForm"
+          @edit="emit('startEdit', 'network')"
+          @cancel="emit('cancelEdit')"
+          @save="emit('save')"
+        />
       </section>
 
       <section
@@ -603,6 +634,116 @@ function removeCurrentEnvironment() {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.network-module-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 2px 0 4px;
+}
+
+.network-module-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 9px;
+  color: #2563eb;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.network-module-heading h3 {
+  margin: 0;
+  color: #18181b;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -.035em;
+}
+
+.network-module-heading p {
+  max-width: 620px;
+  margin: 9px 0 0;
+  color: #52525b;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.network-module-count {
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  color: #2563eb;
+  font-size: 12px;
+  font-weight: 600;
+  background: #eff6ff;
+  border: 1px solid #dbeafe;
+  border-radius: 999px;
+}
+
+.network-environment-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px;
+  background: #f4f4f5;
+  border-radius: 10px;
+}
+
+.network-environment-tab {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 11px;
+  color: #52525b;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+}
+
+.network-environment-tab:hover {
+  color: #18181b;
+}
+
+.network-environment-tab.is-active {
+  color: #18181b;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 9%);
+}
+
+.network-environment-dot {
+  width: 7px;
+  height: 7px;
+  background: #a1a1aa;
+  border-radius: 50%;
+}
+
+.network-environment-tab.is-active .network-environment-dot {
+  background: #22c55e;
+  box-shadow: 0 0 0 3px #dcfce7;
+}
+
+.network-environment-tab small {
+  min-width: 19px;
+  padding: 1px 5px;
+  color: #71717a;
+  font-size: 10px;
+  text-align: center;
+  background: #e4e4e7;
+  border-radius: 999px;
+}
+
+.network-environment-tab.is-active small {
+  color: #2563eb;
+  background: #eff6ff;
 }
 
 .settings-config-content :deep(.el-button) {
