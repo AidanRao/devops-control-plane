@@ -10,7 +10,11 @@ import {
   type BuildPlatform,
 } from '@/entities/service'
 import { fetchProject, fetchProjectEnvironments, type Project, type ProjectEnvironment } from '@/entities/project'
-import { fetchProjectNetworks, type ProjectNetwork } from '@/entities/project-network'
+import {
+  fetchProjectNetworks,
+  getLogicalProjectNetworks,
+  type ProjectNetwork,
+} from '@/entities/project-network'
 import {
   fetchBuildPrecheck,
   startBuildPrecheck,
@@ -136,7 +140,7 @@ async function load() {
     agents.value = agentData
     registries.value = registryData
     repositories.value = repositoryData
-    networks.value = networkData
+    networks.value = getLogicalProjectNetworks(networkData)
     const firstAgentId = agentData[0]?.device_id ?? ''
     if (!form.buildAgentId) form.buildAgentId = firstAgentId
     syncEnvironmentConfigs()
@@ -194,7 +198,7 @@ function syncSelectedNetworks() {
     .map((id) => networks.value.find((network) => network.id === id))
     .filter((network): network is ProjectNetwork => Boolean(network))
   form.networkNames = selected.map((network) => network.name)
-  form.networkDockerNames = selected.map((network) => network.docker_name)
+  form.networkDockerNames = selected.map((network) => network.name)
 }
 
 function openComposePicker() {

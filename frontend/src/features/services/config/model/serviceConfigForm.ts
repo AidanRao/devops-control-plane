@@ -367,7 +367,6 @@ export function serviceConfigFormToEnvironmentPayload(form: ServiceConfigForm): 
     ports: compactPorts(form),
     env: compactEnv(form),
     volumes: compactVolumes(form),
-    network_ids: [...new Set(form.networkIds.map((id) => id.trim()).filter(Boolean))],
     memory_limit_mb: Number(form.memoryLimitMb),
     cpu_limit: Number(form.cpuLimit),
     restart_policy: form.restartPolicy.trim() || 'unless-stopped',

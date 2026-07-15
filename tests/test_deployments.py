@@ -656,6 +656,68 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             [(item.environment_name, item.name, item.docker_name) for item in networks],
         )
 
+    def test_service_logical_network_applies_to_every_environment(self) -> None:
+        project = self.project_service.create_project("Billing")
+        self.environment_service.create_environment(project.id, "dev")
+        networks = self.network_service.create_network(project.id, "backend")
+        logical_network = next(item for item in networks if item.environment_name == "production")
+
+        service = self.service_service.create_service(
+            project_id=project.id,
+            name="api",
+            default_agent_id="agent-1",
+            container_name="api",
+            image_repository_id=self.image_repository.id,
+            network_ids=[logical_network.id],
+            environment_configs=[
+                {"environment_name": "production", "enabled": True, "agent_id": "agent-1"},
+                {"environment_name": "dev", "enabled": True, "agent_id": "agent-1"},
+            ],
+        )
+
+        self.assertEqual(
+            {
+                environment.environment_name: [network.docker_name for network in environment.networks]
+                for environment in service.environments
+            },
+            {
+                "dev": ["billing_dev_backend"],
+                "production": ["billing_production_backend"],
+            },
+        )
+
+        updated = self.service_service.update_service(project.id, service.id, network_ids=[])
+        self.assertTrue(all(not environment.networks for environment in updated.environments))
+
+    def test_new_service_environment_inherits_service_logical_networks(self) -> None:
+        project = self.project_service.create_project("Billing")
+        networks = self.network_service.create_network(project.id, "backend")
+        logical_network = next(item for item in networks if item.environment_name == "production")
+        service = self.service_service.create_service(
+            project_id=project.id,
+            name="api",
+            default_agent_id="agent-1",
+            container_name="api",
+            image_repository_id=self.image_repository.id,
+            network_ids=[logical_network.id],
+            environment_configs=[
+                {"environment_name": "production", "enabled": True, "agent_id": "agent-1"},
+            ],
+        )
+        self.environment_service.create_environment(project.id, "dev")
+
+        environment = self.service_service.enable_environment(
+            project.id,
+            service.id,
+            "dev",
+            agent_id="agent-1",
+        )
+
+        self.assertEqual(
+            [network.docker_name for network in environment.networks],
+            ["billing_dev_backend"],
+        )
+
     def test_deployment_requires_enabled_environment(self) -> None:
         project, service = self.create_service()
         self.environment_service.create_environment(project.id, "prod")

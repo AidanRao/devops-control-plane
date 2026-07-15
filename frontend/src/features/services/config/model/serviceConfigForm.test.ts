@@ -33,6 +33,7 @@ describe('structured service environment variables', () => {
       created_at: null,
       updated_at: null,
     }])
+    expect(serviceConfigFormToEnvironmentPayload(form)).not.toHaveProperty('network_ids')
   })
 
   it('defaults new variables to non-sensitive and rejects duplicate keys', () => {

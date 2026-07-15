@@ -383,31 +383,21 @@ function removeCurrentEnvironment() {
           <div>
             <span class="network-module-eyebrow"><Network :size="14" /> Project Network</span>
             <h3>网络</h3>
-            <p>为每个环境独立选择逻辑网络，让同一环境内的服务通过 Docker bridge 网络通信。</p>
+            <p>选择服务需要加入的逻辑网络。配置一次后，会自动应用到当前及未来的所有环境。</p>
           </div>
-          <span class="network-module-count">{{ environmentService.networks.length }} 条连接</span>
+          <span class="network-module-count">{{ service.networks.length }} 条连接</span>
         </div>
 
-        <div class="network-environment-switcher" role="tablist" aria-label="网络环境">
-          <button
-            v-for="environment in sortedEnabledEnvironments"
-            :key="environment.environment_name"
-            type="button"
-            role="tab"
-            class="network-environment-tab"
-            :class="{ 'is-active': environment.environment_name === environmentName }"
-            :aria-selected="environment.environment_name === environmentName"
-            @click="selectEnvironment(environment.environment_name)"
-          >
-            <span class="network-environment-dot" />
-            {{ environment.environment_name }}
-            <small>{{ environment.networks.length }}</small>
-          </button>
+        <div class="network-global-scope">
+          <span class="network-global-scope-icon"><Layers3 :size="17" /></span>
+          <div>
+            <strong>所有环境</strong>
+            <span>production、dev 以及之后创建的环境都会自动加入对应的网络实例。</span>
+          </div>
         </div>
 
         <NetworkSection
-          :service="environmentService"
-          :environment-name="environmentName"
+          :service="service"
           :networks="networks"
           :editing="editingSection === 'network'"
           :saving="saving"
@@ -684,66 +674,50 @@ function removeCurrentEnvironment() {
   border-radius: 999px;
 }
 
-.network-environment-switcher {
+.network-global-scope {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 5px;
-  background: #f4f4f5;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 15px;
+  color: #1e3a8a;
+  background: linear-gradient(135deg, #eff6ff, #f8fbff);
+  border: 1px solid #dbeafe;
   border-radius: 10px;
 }
 
-.network-environment-tab {
-  display: inline-flex;
-  min-height: 34px;
-  align-items: center;
-  gap: 7px;
-  padding: 0 11px;
-  color: #52525b;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  background: transparent;
-  border: 0;
-  border-radius: 7px;
-}
-
-.network-environment-tab:hover {
-  color: #18181b;
-}
-
-.network-environment-tab.is-active {
-  color: #18181b;
-  background: #fff;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 9%);
-}
-
-.network-environment-dot {
-  width: 7px;
-  height: 7px;
-  background: #a1a1aa;
-  border-radius: 50%;
-}
-
-.network-environment-tab.is-active .network-environment-dot {
-  background: #22c55e;
-  box-shadow: 0 0 0 3px #dcfce7;
-}
-
-.network-environment-tab small {
-  min-width: 19px;
-  padding: 1px 5px;
-  color: #71717a;
-  font-size: 10px;
-  text-align: center;
-  background: #e4e4e7;
-  border-radius: 999px;
-}
-
-.network-environment-tab.is-active small {
+.network-global-scope-icon {
+  display: grid;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
   color: #2563eb;
-  background: #eff6ff;
+  background: #fff;
+  border: 1px solid #bfdbfe;
+  border-radius: 9px;
+  box-shadow: 0 4px 10px rgb(37 99 235 / 8%);
+  place-items: center;
+}
+
+.network-global-scope > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.network-global-scope strong {
+  color: #1e3a8a;
+  font-size: 13px;
+}
+
+.network-global-scope span {
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.network-global-scope-icon svg {
+  flex: 0 0 auto;
 }
 
 .settings-config-content :deep(.el-button) {

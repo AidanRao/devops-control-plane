@@ -82,7 +82,6 @@ class ServiceEnvironmentPayload(BaseModel):
     ports: List[PortMappingPayload] = Field(default_factory=list)
     env: List[EnvironmentVariablePayload] = Field(default_factory=list)
     volumes: List[str] = Field(default_factory=list)
-    network_ids: List[str] = Field(default_factory=list)
     memory_limit_mb: int = Field(default=1024, ge=1)
     cpu_limit: float = Field(default=2, ge=0.1)
     restart_policy: str = Field(default="unless-stopped", max_length=80)
@@ -95,6 +94,7 @@ class ServiceEnvironmentView(ServiceEnvironmentPayload):
     environment_name: str
     container_name: str
     enabled: bool = True
+    network_ids: List[str] = Field(default_factory=list)
     networks: List[ProjectNetworkView] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime

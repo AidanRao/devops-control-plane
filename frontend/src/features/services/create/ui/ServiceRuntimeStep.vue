@@ -133,11 +133,11 @@ const emit = defineEmits<{
             <ElOption
               v-for="network in networks"
               :key="network.id"
-              :label="`${network.name} / ${network.docker_name}`"
+              :label="`${network.name}（所有环境）`"
               :value="network.id"
             />
           </ElSelect>
-          <small>仅支持同一 Agent 内的 Docker bridge 网络互通</small>
+          <small>保存一次后自动应用到所有环境；仅支持同一 Agent 内的 Docker bridge 网络互通</small>
         </label>
       </div>
     </div>

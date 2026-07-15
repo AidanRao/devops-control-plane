@@ -67,7 +67,6 @@ export interface ServiceEnvironmentPayload {
   ports: ServicePortMapping[]
   env: ServiceEnvironmentVariable[]
   volumes: string[]
-  network_ids: string[]
   memory_limit_mb: number
   cpu_limit: number
   restart_policy: string
@@ -85,6 +84,7 @@ export interface ServiceEnvironment extends ServiceEnvironmentPayload {
   environment_name: string
   container_name: string
   enabled: boolean
+  network_ids: string[]
   networks: ProjectNetwork[]
   created_at: string
   updated_at: string

@@ -32,7 +32,11 @@ import {
   type Project,
   type ProjectEnvironment,
 } from '@/entities/project'
-import { fetchProjectNetworks, type ProjectNetwork } from '@/entities/project-network'
+import {
+  fetchProjectNetworks,
+  getLogicalProjectNetworks,
+  type ProjectNetwork,
+} from '@/entities/project-network'
 import { fetchAgents, type AgentInfo } from '@/entities/agent'
 import ServiceHeader from '@/widgets/service-detail/ui/ServiceHeader.vue'
 import BuildsTab from '@/widgets/service-detail/ui/tabs/BuildsTab.vue'
@@ -99,7 +103,7 @@ const buildTagMode = ref<'Auto' | 'Manual'>('Auto')
 const editingSection = ref('') // 当前正在编辑的区块名称，空字符串表示未编辑
 
 const configForm = reactive(createServiceConfigForm())
-const environmentScopedSections = new Set(['environment-basic', 'network', 'runtime', 'ports', 'env', 'volumes'])
+const environmentScopedSections = new Set(['environment-basic', 'ports', 'env', 'volumes'])
 
 const enabledServiceEnvironments = computed(() => service.value?.environments.filter((item) => item.enabled) ?? [])
 
@@ -120,9 +124,7 @@ const selectedServiceEnvironment = computed<ServiceEnvironment | null>(() => {
   return enabledServiceEnvironments.value.find((item) => item.environment_name === selectedEnvironmentName.value) ?? null
 })
 
-const environmentNetworks = computed(() => {
-  return networks.value.filter((network) => network.environment_name === selectedEnvironmentName.value)
-})
+const logicalNetworks = computed(() => getLogicalProjectNetworks(networks.value))
 
 const runtimeServiceView = computed<DockerService | null>(() => {
   if (!service.value) return null
@@ -211,23 +213,7 @@ async function submitConfigUpdate() {
         selectedEnvironmentName.value,
         environmentPayload,
       )
-      if (editingSection.value === 'runtime' && service.value) {
-        const commonPayload = serviceConfigFormToPayload(configForm)
-        service.value = await updateService(props.projectId, props.serviceId, {
-          ...commonPayload,
-          default_agent_id: service.value.default_agent_id,
-          container_name: service.value.container_name,
-          ports: service.value.ports,
-          env: service.value.env,
-          volumes: service.value.volumes,
-          network_ids: service.value.network_ids,
-          memory_limit_mb: service.value.memory_limit_mb,
-          cpu_limit: service.value.cpu_limit,
-          restart_policy: service.value.restart_policy,
-        })
-      } else {
-        service.value = await fetchService(props.projectId, props.serviceId)
-      }
+      service.value = await fetchService(props.projectId, props.serviceId)
     } else {
       const payload = serviceConfigFormToPayload(configForm)
       service.value = await updateService(props.projectId, props.serviceId, payload)
@@ -683,7 +669,7 @@ watch(() => route.query.env, () => {
               :enabled-environments="enabledServiceEnvironments"
               :project-environments="projectEnvironments"
               :agents="agents"
-              :networks="environmentNetworks"
+              :networks="logicalNetworks"
               :editing-section="editingSection"
               :saving="savingService"
               :config-form="configForm"

@@ -87,6 +87,7 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(configTabSource).toContain('config-module-sidebar')
     expect(configTabSource).toContain('General')
     expect(configTabSource).toContain('Environment')
+    expect(configTabSource).toContain("label: '网络'")
     expect(configTabSource).toContain('Build and Deployment')
     expect(configTabSource).toContain('Create Environment')
     expect(configTabSource).toContain('All Environments')
@@ -111,14 +112,17 @@ describe('ServiceDetailPage tab information architecture', () => {
     )
     const generalStart = configTemplateSource.indexOf('data-settings-module="general"')
     const environmentStart = configTemplateSource.indexOf('data-settings-module="environment"')
+    const networkStart = configTemplateSource.indexOf('data-settings-module="network"')
     const buildStart = configTemplateSource.indexOf('data-settings-module="build-and-deployment"')
 
     expect(generalStart).toBeGreaterThan(-1)
     expect(environmentStart).toBeGreaterThan(generalStart)
-    expect(buildStart).toBeGreaterThan(environmentStart)
+    expect(networkStart).toBeGreaterThan(environmentStart)
+    expect(buildStart).toBeGreaterThan(networkStart)
 
     const generalModule = configTemplateSource.slice(generalStart, environmentStart)
-    const environmentModule = configTemplateSource.slice(environmentStart, buildStart)
+    const environmentModule = configTemplateSource.slice(environmentStart, networkStart)
+    const networkModule = configTemplateSource.slice(networkStart, buildStart)
     const buildModule = configTemplateSource.slice(buildStart)
 
     expect(generalModule).toContain('BasicInfoSection')
@@ -128,11 +132,16 @@ describe('ServiceDetailPage tab information architecture', () => {
 
     expect(environmentModule).toContain('environment-management')
     expect(environmentModule).toContain('EnvironmentBasicSection')
-    expect(environmentModule).toContain('NetworkSection')
-    expect(environmentModule).toContain('RuntimeSection')
+    expect(environmentModule).not.toContain('NetworkSection')
+    expect(environmentModule).not.toContain('RuntimeSection')
     expect(environmentModule).toContain('PortsSection')
     expect(environmentModule).toContain('EnvSection')
     expect(environmentModule).toContain('VolumesSection')
+
+    expect(networkModule).toContain('NetworkSection')
+    expect(networkModule).toContain('network-global-scope')
+    expect(networkModule).not.toContain('network-environment-switcher')
+    expect(networkModule).not.toContain('RuntimeSection')
 
     expect(buildModule).toContain('BuildSection')
     expect(buildModule).not.toContain('environment-management')

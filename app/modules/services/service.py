@@ -490,7 +490,9 @@ class ServiceService:
         service.restart_policy = service.restart_policy.strip() or "unless-stopped"
         service.health_check_path = self._normalize_health_check_path(service.health_check_path)
         self._validate_service(service)
-        return self._attach_service_details(self.repository.save_service(service))
+        saved = self.repository.save_service(service)
+        self._sync_service_environment_networks(saved)
+        return self._attach_service_details(saved)
 
     def delete_service(self, project_id: str, service_id: str) -> bool:
         service = self.get_service(project_id, service_id)
@@ -538,6 +540,7 @@ class ServiceService:
             existing.agent_id = clean_agent_id
             if imported_variables is not None:
                 existing.env = normalize_environment_variables(imported_variables, existing.env)
+            self._apply_service_networks_to_environment(service, existing)
             self._validate_service_environment(existing)
             return self.service_environment_repository.save_environment(existing)
         source = self.service_environment_repository.get_environment(service_id, default_environment.name)
@@ -558,12 +561,12 @@ class ServiceService:
                 else copy_environment_variables(source.env)
             ),
             volumes=list(source.volumes),
-            network_ids=[],
             memory_limit_mb=source.memory_limit_mb,
             cpu_limit=source.cpu_limit,
             restart_policy=source.restart_policy,
             enabled=True,
         )
+        self._apply_service_networks_to_environment(service, copy)
         self._validate_service_environment(copy)
         return self.service_environment_repository.save_environment(copy)
 
@@ -593,7 +596,7 @@ class ServiceService:
                 environment.container_base_name = str(value or "").strip()
             elif key == "ports":
                 environment.ports = normalize_port_mappings(value, environment.ports)
-            elif key in {"volumes", "network_ids"}:
+            elif key == "volumes":
                 setattr(environment, key, list(value or []))
             elif key == "env":
                 environment.env = normalize_environment_variables(value, environment.env)
@@ -610,6 +613,7 @@ class ServiceService:
             environment.environment_name,
             environment.container_base_name,
         )
+        self._apply_service_networks_to_environment(service, environment)
         self._validate_service_environment(environment)
         return self.service_environment_repository.save_environment(environment)
 
@@ -653,12 +657,12 @@ class ServiceService:
             ports=normalize_port_mappings(values.get("ports")),
             env=normalize_environment_variables(values.get("env")),
             volumes=list(values.get("volumes") or []),
-            network_ids=[str(item).strip() for item in list(values.get("network_ids") or [])],
             memory_limit_mb=int(values.get("memory_limit_mb") or 1024),
             cpu_limit=float(values.get("cpu_limit") or 2),
             restart_policy=str(values.get("restart_policy") or "unless-stopped").strip(),
             enabled=True,
         )
+        self._apply_service_networks_to_environment(service, environment)
         self._validate_service_environment(environment)
         return environment
 
@@ -698,19 +702,8 @@ class ServiceService:
             raise ValueError("memory limit must be at least 1 MB")
         if environment.cpu_limit <= 0:
             raise ValueError("cpu limit must be greater than 0")
-        cleaned_network_ids = [network_id for network_id in environment.network_ids if network_id]
-        if len(cleaned_network_ids) != len(set(cleaned_network_ids)):
-            raise ValueError("duplicate project network")
-        networks: List[ProjectNetwork] = []
-        for network_id in cleaned_network_ids:
-            network = self.network_repository.get_network(network_id)
-            if network is None:
-                raise KeyError("project network not found")
-            if network.project_id != environment.project_id:
-                raise ValueError("project network does not belong to project")
-            networks.append(network)
-        environment.network_ids = cleaned_network_ids
-        environment.networks = networks
+        if any(network.environment_name != environment.environment_name for network in environment.networks):
+            raise ValueError("service environment network does not match environment")
 
     def _validate_service(self, service: DockerService) -> None:
         if not service.name:
@@ -779,8 +772,35 @@ class ServiceService:
             if network.project_id != service.project_id:
                 raise ValueError("project network does not belong to project")
             networks.append(network)
+        logical_names = [network.name for network in networks]
+        if len(logical_names) != len(set(logical_names)):
+            raise ValueError("duplicate logical project network")
         service.network_ids = cleaned_network_ids
         service.networks = networks
+
+    def _apply_service_networks_to_environment(
+        self,
+        service: DockerService,
+        environment: ServiceEnvironment,
+    ) -> None:
+        resolved: List[ProjectNetwork] = []
+        for logical_network in service.networks:
+            network = self.network_repository.find_by_logical_name(
+                service.project_id,
+                environment.environment_name,
+                logical_network.name,
+            )
+            if network is None:
+                raise KeyError("project environment network not found")
+            resolved.append(network)
+        environment.networks = resolved
+        environment.network_ids = [network.id for network in resolved]
+
+    def _sync_service_environment_networks(self, service: DockerService) -> None:
+        for environment in self.service_environment_repository.list_environments(service.id):
+            self._apply_service_networks_to_environment(service, environment)
+            self._validate_service_environment(environment)
+            self.service_environment_repository.save_environment(environment)
 
     def _normalize_health_check_path(self, path: str) -> str:
         cleaned = str(path or "/").strip() or "/"

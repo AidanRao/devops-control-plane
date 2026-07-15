@@ -28,6 +28,7 @@ import {
   type ProjectEnvironment,
 } from '@/entities/project'
 import { fetchServices, type DockerService } from '@/entities/service'
+import ProjectNetworkTopology from '@/widgets/project-network/ui/ProjectNetworkTopology.vue'
 
 const props = defineProps<{ projectId: string }>()
 const router = useRouter()
@@ -232,17 +233,34 @@ watch(() => props.projectId, load)
     <section v-loading="loading" class="panel networks-panel">
       <div class="panel-head">
         <div>
-          <h2>项目网络</h2>
-          <p>填写逻辑网络名后，系统会为每个环境生成隔离的 Docker 网络</p>
+          <h2>网络</h2>
+          <p>管理项目内服务通信；每个逻辑网络都会为各环境生成一套隔离的 Docker 网络</p>
         </div>
         <el-button type="primary" plain :icon="Plus" @click="openCreateNetwork">新建网络</el-button>
+      </div>
+
+      <ProjectNetworkTopology
+        :services="services"
+        :networks="networks"
+      />
+
+      <div class="logical-network-head">
+        <div>
+          <h3>逻辑网络</h3>
+          <p>服务选择逻辑名称，部署时自动映射到所在环境的实际 Docker 网络。</p>
+        </div>
+        <span>{{ networkGroups.length }} 个网络</span>
       </div>
       <div v-if="networkGroups.length" class="network-list">
         <div v-for="group in networkGroups" :key="group.name" class="network-row">
           <div class="network-main">
-            <strong>{{ group.name }}</strong>
-            <span>{{ group.items.map(network => `${network.environment_name}: ${network.docker_name}`).join(' / ') }}</span>
+            <span class="logical-network-icon"><Layers3 :size="16" /></span>
+            <div>
+              <strong>{{ group.name }}</strong>
+              <span>所有环境自动生效 · bridge</span>
+            </div>
           </div>
+          <span class="network-global-badge"><CircleArrowUp :size="13" /> 全环境</span>
           <div class="network-actions">
             <el-button
               :icon="Delete"
@@ -467,12 +485,18 @@ h1 {
 }
 .network-main {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   min-width: 0;
+  gap: 10px;
+}
+.network-main > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
   gap: 4px;
 }
 .network-main strong,
-.network-main span {
+.network-main > div > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -481,9 +505,59 @@ h1 {
   font-size: 14px;
   color: #0f172a;
 }
-.network-main span {
+.network-main > div > span {
   font-size: 12px;
   color: #64748b;
+}
+.logical-network-icon {
+  display: grid;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  color: #2563eb;
+  background: #eff6ff;
+  border: 1px solid #dbeafe;
+  border-radius: 9px;
+  place-items: center;
+}
+.logical-network-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 22px 0 10px;
+}
+.logical-network-head h3 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 14px;
+}
+.logical-network-head p {
+  margin: 4px 0 0;
+  color: #64748b;
+  font-size: 11px;
+}
+.logical-network-head > span {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  color: #475569;
+  font-size: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+}
+.network-global-badge {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  color: #166534;
+  font-size: 10px;
+  font-weight: 700;
+  background: #f0fdf4;
+  border: 1px solid #dcfce7;
+  border-radius: 999px;
 }
 .network-actions {
   display: flex;
@@ -589,6 +663,10 @@ h2 {
   }
   .panel-head {
     flex-direction: column;
+  }
+  .network-row {
+    align-items: flex-start;
+    flex-wrap: wrap;
   }
 }
 @media (max-width: 520px) {
