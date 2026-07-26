@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import AgentDetailPage from '@/pages/agent-detail'
 import AgentsPage from '@/pages/agents'
 import DeploymentDetailPage from '@/pages/deployment-detail'
+import DeliveryDetailPage from '@/pages/delivery-detail'
 import ErrorPage from '@/pages/error'
 import ImageBuildDetailPage from '@/pages/image-build-detail'
 import ImageRegistriesPage from '@/pages/image-registries'
@@ -58,6 +59,12 @@ export const router = createRouter({
       path: '/deployments/:deploymentId',
       name: 'deployment-detail',
       component: DeploymentDetailPage,
+      props: true,
+    },
+    {
+      path: '/delivery-runs/:deliveryRunId',
+      name: 'delivery-detail',
+      component: DeliveryDetailPage,
       props: true,
     },
     {

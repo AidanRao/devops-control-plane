@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
+import json
 import unittest
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import patch
 
 
 class HealthyRegistryClient:
@@ -12,6 +17,111 @@ class HealthyRegistryClient:
     def check_repository(self, registry, namespace, repository) -> None:
         return None
 
+    def list_tag_metadata(self, registry, namespace, repository):
+        return []
+
+
+class GitHubWebhookDeliveryTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.service = SimpleNamespace(
+            id="service-1",
+            project_id="project-1",
+            build_enabled=True,
+            github_installation_id=101,
+            github_repository_id=202,
+        )
+        from app.modules.services.domain import BranchTracking
+        self.environment = SimpleNamespace(
+            environment_name="production",
+            branch_tracking=BranchTracking(enabled=True, operator="is", branches=["main"]),
+        )
+        self.created_deliveries = []
+        self.submitted_tasks = []
+
+    def delivery(
+        self,
+        *,
+        ref: str = "refs/heads/main",
+        delivery_id: str = "delivery-1",
+        after: str = "a1b2c3d4e5f6",
+    ):
+        payload = {
+            "ref": ref,
+            "after": after,
+            "installation": {"id": 101},
+            "repository": {"id": 202, "full_name": "billing/api"},
+            "sender": {"login": "octocat"},
+        }
+        body = json.dumps(payload).encode()
+        signature = "sha256=" + hmac.new(b"secret", body, hashlib.sha256).hexdigest()
+        return body, {
+            "x-github-event": "push",
+            "x-github-delivery": delivery_id,
+            "x-hub-signature-256": signature,
+        }
+
+    async def handle(self, *, ref: str = "refs/heads/main", after: str = "a1b2c3d4e5f6", environments=None):
+        from app.modules.image_builds.webhook import handle_github_webhook_delivery
+
+        delivery_service = SimpleNamespace(
+            service_environment_repository=SimpleNamespace(
+                list_environments=lambda _service_id: environments or [self.environment]
+            ),
+            enqueue_github_delivery=lambda **kwargs: self.created_deliveries.append(kwargs)
+            or SimpleNamespace(id="delivery-run-1"),
+        )
+        service_repository = SimpleNamespace(list_services=lambda: [self.service])
+        task_service = SimpleNamespace(
+            submit=lambda **kwargs: self.submitted_tasks.append(kwargs)
+            or SimpleNamespace(id="task-1")
+        )
+        body, headers = self.delivery(ref=ref, after=after)
+        with patch("app.modules.image_builds.webhook.settings.GITHUB_APP_WEBHOOK_SECRET", "secret"):
+            return await handle_github_webhook_delivery(
+                body=body,
+                headers=headers,
+                delivery_service=delivery_service,
+                service_repository=service_repository,
+                task_service=task_service,
+            )
+
+    async def test_matching_installation_repository_and_branch_queues_delivery(self) -> None:
+        response = await self.handle()
+
+        self.assertEqual(response["status"], "queued")
+        self.assertEqual(response["queued"][0]["delivery_run_id"], "delivery-run-1")
+        self.assertEqual(len(self.created_deliveries), 1)
+        self.assertEqual(self.created_deliveries[0]["git_branch"], "main")
+        self.assertEqual(self.created_deliveries[0]["environment_names"], ["production"])
+        self.assertEqual(self.submitted_tasks[0]["idempotency_key"], "github:delivery-1:service-1")
+        self.assertEqual(self.submitted_tasks[0]["celery_task_name"], "devops.run_delivery")
+
+    async def test_non_matching_branch_is_skipped(self) -> None:
+        branch_response = await self.handle(ref="refs/heads/feature")
+
+        self.assertEqual(branch_response["status"], "skipped")
+        self.assertEqual(branch_response["skipped"][0]["reason"], "no matching environment")
+
+    async def test_tag_and_deleted_branch_pushes_are_skipped(self) -> None:
+        tag_response = await self.handle(ref="refs/tags/v1.0.0")
+        deleted_response = await self.handle(after="0000000000000000000000000000000000000000")
+
+        self.assertEqual(tag_response["skipped"][0]["reason"], "non-branch ref")
+        self.assertEqual(deleted_response["skipped"][0]["reason"], "deleted branch")
+
+    async def test_multiple_matching_environments_create_one_delivery(self) -> None:
+        staging = SimpleNamespace(
+            environment_name="staging",
+            branch_tracking=self.environment.branch_tracking,
+        )
+        response = await self.handle(environments=[self.environment, staging])
+
+        self.assertEqual(response["status"], "queued")
+        self.assertEqual(len(self.created_deliveries), 1)
+        self.assertEqual(
+            self.created_deliveries[0]["environment_names"],
+            ["production", "staging"],
+        )
 
 class ContainerResourceHistoryStoreTests(unittest.IsolatedAsyncioTestCase):
     async def test_store_prunes_samples_older_than_six_hours(self) -> None:
@@ -282,14 +392,6 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(verify_github_signature(body, signature, "secret"))
 
-    def test_repository_identity_normalization_matches_github_forms(self) -> None:
-        from app.modules.image_builds.github_webhooks import repository_matches
-
-        self.assertTrue(repository_matches("git@github.com:org/api.git", ["org/api"]))
-        self.assertTrue(repository_matches("https://github.com/org/api.git", ["org/api"]))
-        self.assertTrue(repository_matches("https://github.com/org/api", ["git@github.com:org/api.git"]))
-        self.assertFalse(repository_matches("https://github.com/other/api.git", ["org/api"]))
-
     def test_parse_push_payload_extracts_build_relevant_fields(self) -> None:
         from app.modules.image_builds.github_webhooks import parse_github_push
 
@@ -298,11 +400,13 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 "ref": "refs/heads/main",
                 "after": "a1b2c3d4e5f6",
                 "repository": {
+                    "id": 202,
                     "full_name": "org/api",
                     "clone_url": "https://github.com/org/api.git",
                     "ssh_url": "git@github.com:org/api.git",
                     "html_url": "https://github.com/org/api",
                 },
+                "installation": {"id": 101},
                 "sender": {"login": "octocat"},
             },
             delivery_id="delivery-1",
@@ -311,66 +415,100 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(event.ref, "refs/heads/main")
         self.assertEqual(event.commit_sha, "a1b2c3d4e5f6")
-        self.assertIn("org/api", event.repository_identities)
+        self.assertEqual(event.installation_id, 101)
+        self.assertEqual(event.repository_id, 202)
         self.assertEqual(event.audit_payload["sender_login"], "octocat")
 
 
 
     def create_service(self):
         project = self.project_service.create_project("Billing", "core billing")
-        service = self.service_service.create_service(
-            project_id=project.id,
-            name="api",
-            default_agent_id="agent-1",
-            container_name="billing-api",
-            image_repository_id=self.image_repository.id,
+        service = self.create_service_record(
+            project.id, "api", "billing-api",
             ports=[{"host_port": 8080, "container_port": 80}],
             env=[{"key": "APP_ENV", "value": "prod", "sensitive": False, "note": None}],
             volumes=["/data/billing:/app/data"],
-            network="backend",
             restart_policy="always",
-            environment_configs=[
-                {"environment_name": "production", "enabled": True, "agent_id": "agent-1"},
-            ],
         )
         return project, service
+
+    def create_service_record(
+        self, project_id, name, container_name, *, agent_id="agent-1", network_ids=None,
+        ports=None, env=None, volumes=None, restart_policy="unless-stopped", build=False,
+    ):
+        return self.service_service.create_service(
+            project_id=project_id,
+            service={
+                "name": name,
+                "image_repository_id": self.image_repository.id,
+                "network_ids": list(network_ids or []),
+                "build": {
+                    "enabled": build,
+                    "agent_id": "agent-1" if build else "",
+                    "github_installation_id": 101 if build else 0,
+                    "github_repository_id": 202 if build else 0,
+                    "github_repository_full_name": "billing/api" if build else "",
+                    "default_git_branch": "release/2026.06" if build else "main",
+                    "dockerfile_path": "docker/api.Dockerfile" if build else "Dockerfile",
+                    "context_dir": "services/api" if build else ".",
+                    "timeout_minutes": 10,
+                },
+                "health_check": {},
+            },
+            production={
+                "agent_id": agent_id,
+                "container_base_name": container_name,
+                "ports": list(ports or []),
+                "env": list(env or []),
+                "volumes": list(volumes or []),
+                "memory_limit_mb": 1024,
+                "cpu_limit": 2,
+                "restart_policy": restart_policy,
+            },
+        )
+
+    def _service_definition(self, service):
+        return {
+            "name": service.name,
+            "image_repository_id": service.image_repository_id,
+            "network_ids": list(service.network_ids),
+            "build": {
+                "enabled": service.build_enabled,
+                "agent_id": service.build_agent_id,
+                "github_installation_id": service.github_installation_id,
+                "github_repository_id": service.github_repository_id,
+                "github_repository_full_name": service.github_repository_full_name,
+                "default_git_branch": service.default_git_branch,
+                "dockerfile_path": service.dockerfile_path,
+                "context_dir": service.build_context_dir,
+                "multi_platform_enabled": service.multi_platform_build_enabled,
+                "platforms": list(service.build_platforms),
+                "timeout_minutes": service.build_timeout_minutes,
+            },
+            "health_check": {
+                "enabled": service.health_check_port > 0,
+                "port": service.health_check_port,
+                "path": service.health_check_path,
+                "timeout_seconds": service.health_check_timeout_seconds,
+                "interval_seconds": service.health_check_interval_seconds,
+                "retries": service.health_check_retries,
+            },
+        }
 
     def create_networked_service(self):
         project = self.project_service.create_project("Joinup", "joinup services")
         network = self.network_service.create_network(project.id, "Joinup", "joinup")
-        service = self.service_service.create_service(
-            project_id=project.id,
-            name="gateway",
-            default_agent_id="agent-1",
-            container_name="gateway",
-            image_repository_id=self.image_repository.id,
+        service = self.create_service_record(
+            project.id, "gateway", "gateway",
             ports=[{"host_port": 8080, "container_port": 8088}],
             network_ids=[network.id],
             restart_policy="always",
-            environment_configs=[
-                {"environment_name": "production", "enabled": True, "agent_id": "agent-1"},
-            ],
         )
         return project, service
 
     def create_buildable_service(self):
         project = self.project_service.create_project("Billing Build", "core billing")
-        service = self.service_service.create_service(
-            project_id=project.id,
-            name="api",
-            default_agent_id="agent-1",
-            container_name="billing-api",
-            image_repository_id=self.image_repository.id,
-            build_enabled=True,
-            build_agent_id="agent-1",
-            git_repository="git@example.com:billing/api.git",
-            default_git_branch="release/2026.06",
-            dockerfile_path="docker/api.Dockerfile",
-            build_context_dir="services/api",
-            environment_configs=[
-                {"environment_name": "production", "enabled": True, "agent_id": "agent-1"},
-            ],
-        )
+        service = self.create_service_record(project.id, "api", "billing-api", build=True)
         return project, service
 
     def make_container_runtime_service(self):
@@ -409,11 +547,8 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
 
     def test_create_service_creates_default_environment_config(self) -> None:
         project = self.project_service.create_project("Billing")
-        service = self.service_service.create_service(
-            project_id=project.id,
-            name="api",
-            container_name="api",
-            image_repository_id=self.image_repository.id,
+        service = self.create_service_record(
+            project.id, "api", "api",
             ports=[{"host_port": 8080, "container_port": 80}],
             env=[{
                 "key": "APP_ENV",
@@ -422,12 +557,8 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 "note": "应用运行环境",
             }],
             restart_policy="always",
-            environment_configs=[
-                {"environment_name": "production", "enabled": True, "agent_id": "agent-1"},
-            ],
         )
 
-        self.assertEqual(service.default_environment_name, "production")
         self.assertEqual(len(service.environments), 1)
         environment = service.environments[0]
         self.assertEqual(environment.environment_name, "production")
@@ -501,6 +632,35 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(changed["created_at"], original["created_at"])
         self.assertNotEqual(changed["updated_at"], original["updated_at"])
 
+    def test_branch_tracking_is_persisted_per_environment(self) -> None:
+        project, service = self.create_service()
+        definition = self._service_definition(service)
+        definition["build"].update({
+            "enabled": True,
+            "agent_id": "agent-1",
+            "github_installation_id": 101,
+            "github_repository_id": 202,
+            "github_repository_full_name": "billing/api",
+        })
+        self.service_service.update_service(project.id, service.id, **definition)
+
+        updated = self.service_service.update_environment(
+            project.id,
+            service.id,
+            "production",
+            branch_tracking={
+                "enabled": True,
+                "operator": "in",
+                "branches": ["main", "release"],
+            },
+        )
+        reloaded = self.service_environment_repo.get_environment(service.id, "production")
+
+        self.assertTrue(updated.branch_tracking.enabled)
+        self.assertEqual(updated.branch_tracking.operator, "in")
+        self.assertEqual(updated.branch_tracking.branches, ["main", "release"])
+        self.assertEqual(reloaded.branch_tracking, updated.branch_tracking)
+
     def test_port_mapping_tracks_its_own_update_time(self) -> None:
         project, service = self.create_service()
         original = dict(service.environments[0].ports[0])
@@ -529,7 +689,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         project, service = self.create_service()
         self.environment_service.create_environment(project.id, "prod")
 
-        prod = self.service_service.enable_environment(
+        prod = self.service_service.create_environment(
             project.id,
             service.id,
             "prod",
@@ -545,26 +705,20 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             {"host_port": 8080, "container_port": 80},
         )
 
-    def test_enable_environment_uses_selected_agent_and_imports_variables_from_another_environment(self) -> None:
+    def test_create_environment_uses_selected_agent_and_imports_variables_from_another_environment(self) -> None:
         project = self.project_service.create_project("Billing")
         self.environment_service.create_environment(project.id, "staging")
-        target = self.service_service.create_service(
-            project_id=project.id,
-            name="target",
-            container_name="target",
-            image_repository_id=self.image_repository.id,
+        target = self.create_service_record(
+            project.id, "target", "target",
             env=[{
                 "key": "SHARED_TOKEN",
                 "value": "production-value",
                 "sensitive": True,
                 "note": "共享令牌",
             }],
-            environment_configs=[
-                {"environment_name": "production", "enabled": True, "agent_id": "agent-1"},
-            ],
         )
 
-        staging = self.service_service.enable_environment(
+        staging = self.service_service.create_environment(
             project.id,
             target.id,
             "staging",
@@ -589,46 +743,136 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "production service environment cannot be deleted"):
             self.service_service.delete_environment(project.id, service.id, "production")
 
-    def test_create_service_uses_per_environment_agent_configs(self) -> None:
+    def test_create_service_only_creates_production_environment(self) -> None:
         project = self.project_service.create_project("Billing")
         self.environment_service.create_environment(project.id, "prod")
         self.environment_service.create_environment(project.id, "stage")
 
-        service = self.service_service.create_service(
-            project_id=project.id,
-            name="api",
-            default_agent_id="agent-1",
-            container_name="billing-api",
-            image_repository_id=self.image_repository.id,
-            environment_configs=[
-                {"environment_name": "production", "enabled": True, "agent_id": "agent-1"},
-                {"environment_name": "prod", "enabled": True, "agent_id": "agent-2"},
-                {"environment_name": "stage", "enabled": False, "agent_id": ""},
-            ],
-        )
+        service = self.create_service_record(project.id, "api", "billing-api")
 
         environments = {
             environment.environment_name: environment
             for environment in service.environments
         }
-        self.assertEqual(sorted(environments), ["prod", "production"])
+        self.assertEqual(sorted(environments), ["production"])
         self.assertEqual(environments["production"].agent_id, "agent-1")
-        self.assertEqual(environments["prod"].agent_id, "agent-2")
-        self.assertEqual(environments["prod"].container_name, "billing_prod_billing_api")
 
-    def test_create_service_requires_enabled_environment_config(self) -> None:
+    def test_service_payloads_reject_cross_layer_and_environment_list_fields(self) -> None:
+        from pydantic import ValidationError
+
+        from app.modules.services.schemas import (
+            ServiceCreatePayload,
+            ServiceDefinitionPayload,
+            ServiceEnvironmentPayload,
+        )
+
+        with self.assertRaises(ValidationError):
+            ServiceCreatePayload.model_validate({
+                "service": {
+                    "name": "api",
+                    "image_repository_id": self.image_repository.id,
+                },
+                "production": {
+                    "agent_id": "agent-1",
+                    "container_base_name": "api",
+                },
+                "environments": [],
+            })
+        with self.assertRaises(ValidationError):
+            ServiceDefinitionPayload.model_validate({
+                "name": "api",
+                "image_repository_id": self.image_repository.id,
+                "agent_id": "agent-1",
+            })
+        with self.assertRaises(ValidationError):
+            ServiceEnvironmentPayload.model_validate({
+                "agent_id": "agent-1",
+                "container_base_name": "api",
+                "name": "renamed-service",
+            })
+
+    def test_create_service_requires_production_agent(self) -> None:
         project = self.project_service.create_project("Billing")
 
-        with self.assertRaisesRegex(ValueError, "at least one service environment is required"):
+        with self.assertRaisesRegex(ValueError, "agent is required"):
             self.service_service.create_service(
                 project_id=project.id,
-                name="api",
-                container_name="billing-api",
-                image_repository_id=self.image_repository.id,
-                environment_configs=[
-                    {"environment_name": "production", "enabled": False, "agent_id": ""},
-                ],
+                service={"name": "api", "image_repository_id": self.image_repository.id},
+                production={"agent_id": "", "container_base_name": "billing-api"},
             )
+
+        self.assertEqual(self.service_repo.list_services(project.id), [])
+
+    def test_create_service_rolls_back_service_when_production_persistence_fails(self) -> None:
+        project = self.project_service.create_project("Billing")
+
+        with patch.object(
+            self.service_repo,
+            "_upsert_environment",
+            side_effect=RuntimeError("environment persistence failed"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "environment persistence failed"):
+                self.create_service_record(project.id, "api", "billing-api")
+
+        self.assertEqual(self.service_repo.list_services(project.id), [])
+
+    def test_service_name_and_runtime_target_are_project_unique(self) -> None:
+        project = self.project_service.create_project("Billing")
+        self.create_service_record(project.id, "api", "billing-api")
+
+        with self.assertRaisesRegex(ValueError, "service name already exists in project"):
+            self.create_service_record(project.id, "api", "other-container")
+        with self.assertRaisesRegex(ValueError, "container name already exists on agent"):
+            self.create_service_record(project.id, "worker", "billing-api")
+
+    def test_zero_resource_limits_mean_unlimited(self) -> None:
+        project, service = self.create_service()
+
+        environment = self.service_service.update_environment(
+            project.id,
+            service.id,
+            "production",
+            memory_limit_mb=0,
+            cpu_limit=0,
+        )
+
+        self.assertEqual(environment.memory_limit_mb, 0)
+        self.assertEqual(environment.cpu_limit, 0)
+
+    def test_creation_persists_production_branch_tracking_and_build_cannot_be_disabled(self) -> None:
+        project = self.project_service.create_project("Billing")
+        service = self.service_service.create_service(
+            project_id=project.id,
+            service={
+                "name": "api",
+                "image_repository_id": self.image_repository.id,
+                "build": {
+                    "enabled": True,
+                    "agent_id": "agent-1",
+                    "github_installation_id": 101,
+                    "github_repository_id": 202,
+                    "github_repository_full_name": "billing/api",
+                },
+            },
+            production={
+                "agent_id": "agent-1",
+                "container_base_name": "billing-api",
+                "branch_tracking": {
+                    "enabled": True,
+                    "operator": "is",
+                    "branches": ["main"],
+                },
+            },
+        )
+
+        self.assertTrue(service.environments[0].branch_tracking.enabled)
+        definition = self._service_definition(service)
+        definition["build"]["enabled"] = False
+        with self.assertRaisesRegex(
+            ValueError,
+            "disable branch tracking before disabling image build",
+        ):
+            self.service_service.update_service(project.id, service.id, **definition)
 
     def test_logical_network_creates_environment_networks(self) -> None:
         project = self.project_service.create_project("Billing")
@@ -662,18 +906,12 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         networks = self.network_service.create_network(project.id, "backend")
         logical_network = next(item for item in networks if item.environment_name == "production")
 
-        service = self.service_service.create_service(
-            project_id=project.id,
-            name="api",
-            default_agent_id="agent-1",
-            container_name="api",
-            image_repository_id=self.image_repository.id,
+        service = self.create_service_record(
+            project.id, "api", "api",
             network_ids=[logical_network.id],
-            environment_configs=[
-                {"environment_name": "production", "enabled": True, "agent_id": "agent-1"},
-                {"environment_name": "dev", "enabled": True, "agent_id": "agent-1"},
-            ],
         )
+        self.service_service.create_environment(project.id, service.id, "dev", agent_id="agent-1")
+        service = self.service_service.get_service(project.id, service.id)
 
         self.assertEqual(
             {
@@ -686,27 +924,49 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             },
         )
 
-        updated = self.service_service.update_service(project.id, service.id, network_ids=[])
+        definition = self._service_definition(service)
+        definition["network_ids"] = []
+        updated = self.service_service.update_service(project.id, service.id, **definition)
         self.assertTrue(all(not environment.networks for environment in updated.environments))
+
+    def test_service_network_update_rolls_back_as_one_aggregate(self) -> None:
+        project = self.project_service.create_project("Billing")
+        networks = self.network_service.create_network(project.id, "backend")
+        logical_network = next(item for item in networks if item.environment_name == "production")
+        self.environment_service.create_environment(project.id, "dev")
+        service = self.create_service_record(
+            project.id,
+            "api",
+            "api",
+            network_ids=[logical_network.id],
+        )
+        self.service_service.create_environment(project.id, service.id, "dev", agent_id="agent-1")
+        definition = self._service_definition(service)
+        definition["network_ids"] = []
+
+        with patch.object(
+            self.service_repo,
+            "_upsert_environment",
+            side_effect=RuntimeError("network sync failed"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "network sync failed"):
+                self.service_service.update_service(project.id, service.id, **definition)
+
+        reloaded = self.service_service.get_service(project.id, service.id)
+        self.assertEqual(reloaded.network_ids, [logical_network.id])
+        self.assertTrue(all(environment.networks for environment in reloaded.environments))
 
     def test_new_service_environment_inherits_service_logical_networks(self) -> None:
         project = self.project_service.create_project("Billing")
         networks = self.network_service.create_network(project.id, "backend")
         logical_network = next(item for item in networks if item.environment_name == "production")
-        service = self.service_service.create_service(
-            project_id=project.id,
-            name="api",
-            default_agent_id="agent-1",
-            container_name="api",
-            image_repository_id=self.image_repository.id,
+        service = self.create_service_record(
+            project.id, "api", "api",
             network_ids=[logical_network.id],
-            environment_configs=[
-                {"environment_name": "production", "enabled": True, "agent_id": "agent-1"},
-            ],
         )
         self.environment_service.create_environment(project.id, "dev")
 
-        environment = self.service_service.enable_environment(
+        environment = self.service_service.create_environment(
             project.id,
             service.id,
             "dev",
@@ -718,11 +978,11 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             ["billing_dev_backend"],
         )
 
-    def test_deployment_requires_enabled_environment(self) -> None:
+    def test_deployment_requires_existing_service_environment(self) -> None:
         project, service = self.create_service()
         self.environment_service.create_environment(project.id, "prod")
 
-        with self.assertRaisesRegex(ValueError, "service environment is not enabled"):
+        with self.assertRaisesRegex(ValueError, "service environment does not exist"):
             self.deployment_service.start_deployment(project.id, service.id, "prod", "v1")
 
     def test_deployment_uses_service_environment_snapshot(self) -> None:
@@ -744,12 +1004,12 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(environment.environment_name, "production")
         self.assertEqual(environment.container_name, "billing_production_billing_api")
 
-    def test_runtime_service_rejects_disabled_environment(self) -> None:
+    def test_runtime_service_rejects_missing_service_environment(self) -> None:
         project, service = self.create_service()
         self.environment_service.create_environment(project.id, "prod")
         runtime = self.make_container_runtime_service()
 
-        with self.assertRaisesRegex(ValueError, "service environment is not enabled"):
+        with self.assertRaisesRegex(ValueError, "service environment does not exist"):
             runtime._require_service_environment(project.id, service.id, "prod")
 
     def test_create_deployment_request_requires_environment_name(self) -> None:
@@ -789,18 +1049,14 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
 
 
 
-    def test_service_requires_known_default_agent(self) -> None:
+    def test_service_requires_known_production_agent(self) -> None:
         project = self.project_service.create_project("Billing")
 
-        with self.assertRaisesRegex(ValueError, "unknown default agent"):
+        with self.assertRaisesRegex(ValueError, "unknown agent"):
             self.service_service.create_service(
                 project_id=project.id,
-                name="api",
-                container_name="billing-api",
-                image_repository_id=self.image_repository.id,
-                environment_configs=[
-                {"environment_name": "production", "enabled": True, "agent_id": "missing-agent"},
-                ],
+                service={"name": "api", "image_repository_id": self.image_repository.id},
+                production={"agent_id": "missing-agent", "container_base_name": "billing-api"},
             )
 
 
@@ -824,11 +1080,9 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         project, service = self.create_service()
         replacement = self.register_image_repository("worker")
 
-        updated = self.service_service.update_service(
-            project.id,
-            service.id,
-            image_repository_id=replacement.id,
-        )
+        definition = self._service_definition(service)
+        definition["image_repository_id"] = replacement.id
+        updated = self.service_service.update_service(project.id, service.id, **definition)
         fetched = self.service_service.get_service(project.id, service.id)
         listed = self.service_service.list_services(project.id)
 
@@ -837,15 +1091,36 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(listed[0].image_repository, "registry.example.com/billing/worker")
         self.assertEqual(self.service_repo.get_service(service.id).image_repository, "")
 
+    def test_service_and_environment_updates_do_not_cross_storage_boundaries(self) -> None:
+        project, service = self.create_service()
+        original_environment = service.environments[0]
+        definition = self._service_definition(service)
+        definition["name"] = "renamed-api"
+
+        self.service_service.update_service(project.id, service.id, **definition)
+        after_definition = self.service_service.get_service(project.id, service.id)
+        self.assertEqual(after_definition.environments[0].agent_id, original_environment.agent_id)
+        self.assertEqual(after_definition.environments[0].ports, original_environment.ports)
+
+        self.service_service.update_environment(
+            project.id,
+            service.id,
+            "production",
+            agent_id="agent-2",
+            container_base_name="renamed-container",
+        )
+        after_environment = self.service_service.get_service(project.id, service.id)
+        self.assertEqual(after_environment.name, "renamed-api")
+        self.assertEqual(after_environment.image_repository_id, service.image_repository_id)
+        self.assertEqual(after_environment.environments[0].agent_id, "agent-2")
+
     def test_service_update_rejects_missing_image_repository_id(self) -> None:
         project, service = self.create_service()
 
         with self.assertRaisesRegex(KeyError, "image repository not found"):
-            self.service_service.update_service(
-                project.id,
-                service.id,
-                image_repository_id="missing",
-            )
+            definition = self._service_definition(service)
+            definition["image_repository_id"] = "missing"
+            self.service_service.update_service(project.id, service.id, **definition)
 
 
 
@@ -904,12 +1179,12 @@ volumes:
             self.image_registry_service,
         )
 
-        self.assertEqual(payload["name"], "test-case-generate")
-        self.assertEqual(payload["container_name"], "test-case-generate")
-        self.assertEqual(payload["image_repository_id"], self.image_repository.id)
-        self.assertEqual(payload["ports"], [{"host_port": 8010, "container_port": 80}])
+        self.assertEqual(payload["service"]["name"], "test-case-generate")
+        self.assertEqual(payload["production"]["container_base_name"], "test-case-generate")
+        self.assertEqual(payload["service"]["image_repository_id"], self.image_repository.id)
+        self.assertEqual(payload["production"]["ports"], [{"host_port": 8010, "container_port": 80}])
         self.assertEqual(
-            payload["volumes"],
+            payload["production"]["volumes"],
             [
                 "uniportal_storage:/data/uniportal",
                 "./backend/data:/app/data",
@@ -917,7 +1192,7 @@ volumes:
             ],
         )
         self.assertEqual(
-            payload["env"],
+            payload["production"]["env"],
             [
                 {
                     "key": "UNIPORTAL_STORAGE_PATH",
@@ -939,7 +1214,7 @@ volumes:
                 },
             ],
         )
-        self.assertEqual(payload["restart_policy"], "unless-stopped")
+        self.assertEqual(payload["production"]["restart_policy"], "unless-stopped")
 
     def test_parse_compose_file_rejects_multiple_services(self) -> None:
         from app.modules.services.service import parse_compose_service_config
@@ -1151,16 +1426,7 @@ services:
         )
 
         project, api_service = self.create_service()
-        worker_service = self.service_service.create_service(
-            project_id=project.id,
-            name="worker",
-            default_agent_id="agent-1",
-            container_name="billing-worker",
-            image_repository_id=self.image_repository.id,
-            environment_configs=[
-                {"environment_name": "production", "enabled": True, "agent_id": "agent-1"},
-            ],
-        )
+        worker_service = self.create_service_record(project.id, "worker", "billing-worker")
         api_environment = self.service_environment_repo.get_environment(
             api_service.id,
             "production",

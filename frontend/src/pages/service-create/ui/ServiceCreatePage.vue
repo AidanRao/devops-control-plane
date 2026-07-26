@@ -9,7 +9,7 @@ import {
   parseComposeServiceConfig,
   type BuildPlatform,
 } from '@/entities/service'
-import { fetchProject, fetchProjectEnvironments, type Project, type ProjectEnvironment } from '@/entities/project'
+import { fetchProject, type Project } from '@/entities/project'
 import {
   fetchProjectNetworks,
   getLogicalProjectNetworks,
@@ -29,9 +29,9 @@ import {
 import {
   createEnvRow,
   createPortRow,
-  createServiceConfigForm,
+  createServiceCreateForm,
   createVolumeRow,
-  serviceConfigFormToPayload,
+  serviceConfigFormToCreatePayload,
   serviceConfigToForm,
 } from '@/features/services/config/model/serviceConfigForm'
 import ServiceBasicStep from '@/features/services/create/ui/ServiceBasicStep.vue'
@@ -62,7 +62,6 @@ const router = useRouter()
 
 const activeStep = ref(0)
 const project = ref<Project | null>(null)
-const projectEnvironments = ref<ProjectEnvironment[]>([])
 const agents = ref<AgentInfo[]>([])
 const registries = ref<ImageRegistry[]>([])
 const repositories = ref<ImageRepository[]>([])
@@ -78,7 +77,7 @@ const composeCandidateFileName = ref('')
 const composeCandidateRepositories = ref<ImageRepository[]>([])
 const selectedComposeRepositoryId = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
-const form = reactive(createServiceConfigForm())
+const form = reactive(createServiceCreateForm())
 const precheck = ref<BuildPrecheck | null>(null)
 const checkedSnapshot = ref<BuildPrecheckSnapshot | null>(null)
 let precheckTimer: number | undefined
@@ -87,8 +86,8 @@ let precheckGeneration = 0
 const composePreview = computed(() => buildComposePreview(form))
 const lastStepIndex = computed(() => SERVICE_CREATE_STEPS.length - 1)
 const defaultAgentName = computed(
-  () => agents.value.find((agent) => agent.device_id === form.defaultAgentId)?.remark
-    || form.defaultAgentId,
+  () => agents.value.find((agent) => agent.device_id === form.agentId)?.remark
+    || form.agentId,
 )
 const buildAgentName = computed(
   () => agents.value.find((agent) => agent.device_id === form.buildAgentId)?.remark
@@ -102,48 +101,24 @@ const precheckState = computed<'idle' | 'running' | 'passed' | 'failed' | 'stale
   return 'running'
 })
 
-function syncEnvironmentConfigs() {
-  const existing = new Map(form.environmentConfigs.map((environment) => [
-    environment.environmentName,
-    environment,
-  ]))
-  form.environmentConfigs = projectEnvironments.value.map((environment) => {
-    const current = existing.get(environment.name)
-    return {
-      environmentName: environment.name,
-      enabled: current?.enabled ?? environment.is_default,
-      agentId: current?.agentId ?? '',
-    }
-  })
-  syncDefaultAgentId()
-}
-
-function syncDefaultAgentId() {
-  form.defaultAgentId =
-    form.environmentConfigs.find((environment) => environment.enabled && environment.agentId.trim())?.agentId.trim()
-    ?? ''
-}
-
 async function load() {
   loading.value = true
   try {
-    const [projectData, environmentData, agentData, registryData, repositoryData, networkData] = await Promise.all([
+    const [projectData, agentData, registryData, repositoryData, networkData] = await Promise.all([
       fetchProject(props.projectId),
-      fetchProjectEnvironments(props.projectId),
       fetchAgents(),
       fetchImageRegistries(),
       fetchImageRepositories(),
       fetchProjectNetworks(props.projectId),
     ])
     project.value = projectData
-    projectEnvironments.value = environmentData
     agents.value = agentData
     registries.value = registryData
     repositories.value = repositoryData
     networks.value = getLogicalProjectNetworks(networkData)
     const firstAgentId = agentData[0]?.device_id ?? ''
+    if (!form.agentId) form.agentId = firstAgentId
     if (!form.buildAgentId) form.buildAgentId = firstAgentId
-    syncEnvironmentConfigs()
   } catch (error: any) {
     ElMessage.error(error?.response?.data?.detail || '加载新建服务页面失败')
   } finally {
@@ -205,12 +180,20 @@ function openComposePicker() {
   fileInput.value?.click()
 }
 
-function applyParsedComposeConfig(parsed: Parameters<typeof serviceConfigToForm>[0], fileName: string) {
-  const nextForm = serviceConfigToForm(parsed, form.defaultAgentId || agents.value[0]?.device_id)
-  nextForm.imageRepositoryName =
-    repositories.value.find((repository) => repository.id === nextForm.imageRepositoryId)?.full_name ?? ''
-  Object.assign(form, nextForm)
-  syncEnvironmentConfigs()
+function applyParsedComposeConfig(parsed: Awaited<ReturnType<typeof parseComposeServiceConfig>>, fileName: string) {
+  const runtime = serviceConfigToForm({
+    ...parsed.production,
+    agent_id: form.agentId || agents.value[0]?.device_id || '',
+  }, form.agentId || agents.value[0]?.device_id)
+  form.name = parsed.service.name
+  form.imageRepositoryId = parsed.service.image_repository_id
+  form.imageRepositoryName =
+    repositories.value.find((repository) => repository.id === form.imageRepositoryId)?.full_name ?? ''
+  form.containerBaseName = runtime.containerBaseName
+  form.ports = runtime.ports
+  form.env = runtime.env
+  form.volumes = runtime.volumes
+  form.restartPolicy = runtime.restartPolicy
   resetPrecheck()
   composeFileName.value = fileName
   activeStep.value = 0
@@ -394,7 +377,7 @@ async function submit() {
 
   saving.value = true
   try {
-    const service = await createService(props.projectId, serviceConfigFormToPayload(form))
+    const service = await createService(props.projectId, serviceConfigFormToCreatePayload(form))
     await router.push({
       name: 'service-detail',
       params: { projectId: props.projectId, serviceId: service.id },
@@ -414,7 +397,6 @@ watch(() => form.buildEnabled, (enabled) => {
   if (!enabled) resetPrecheck()
 })
 watch(() => form.networkIds, syncSelectedNetworks, { deep: true })
-watch(() => form.environmentConfigs, syncDefaultAgentId, { deep: true })
 
 onMounted(load)
 onBeforeUnmount(stopPrecheckPolling)
@@ -460,7 +442,6 @@ onBeforeUnmount(stopPrecheckPolling)
           v-if="activeStep === 0"
           :form="form"
           :agents="agents"
-          :project-environments="projectEnvironments"
           :repositories="repositories"
           :disabled="saving"
         />

@@ -35,6 +35,7 @@ class Deployment:
     image_tag: str
     resolved_image: str
     environment_name: str = "production"
+    delivery_run_id: Optional[str] = None
     status: str = "Pending"
     steps: List[DeploymentStep] = field(default_factory=list)
     created_at: datetime = field(default_factory=utcnow)

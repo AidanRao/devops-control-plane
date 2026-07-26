@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
+import type { ServiceCreateForm } from '@/features/services/config/model/serviceConfigForm'
 
 defineProps<{
-  form: ServiceConfigForm
+  form: ServiceCreateForm
   agentName: string
   buildAgentName: string
 }>()
@@ -22,7 +22,7 @@ defineProps<{
       <h3>基础信息</h3>
       <dl class="service-review-grid">
         <div><dt>服务名称</dt><dd>{{ form.name || '-' }}</dd></div>
-        <div><dt>容器名称</dt><dd>{{ form.containerName || '-' }}</dd></div>
+        <div><dt>容器名称</dt><dd>{{ form.containerBaseName || '-' }}</dd></div>
         <div><dt>默认 Agent</dt><dd>{{ agentName || '-' }}</dd></div>
         <div><dt>镜像仓库</dt><dd>{{ form.imageRepositoryName || '-' }}</dd></div>
       </dl>

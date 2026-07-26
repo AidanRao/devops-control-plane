@@ -9,9 +9,8 @@ from .github_webhooks import parse_github_push, verify_github_signature
 
 
 def create_github_webhook_router(
-    image_build_service,
+    delivery_service,
     service_repository,
-    build_number_store,
     task_service,
 ) -> APIRouter:
     router = APIRouter()
@@ -22,9 +21,8 @@ def create_github_webhook_router(
         return await handle_github_webhook_delivery(
             body=body,
             headers=dict(request.headers),
-            image_build_service=image_build_service,
+            delivery_service=delivery_service,
             service_repository=service_repository,
-            build_number_store=build_number_store,
             task_service=task_service,
         )
 
@@ -35,9 +33,8 @@ async def handle_github_webhook_delivery(
     *,
     body: bytes,
     headers: dict,
-    image_build_service,
+    delivery_service,
     service_repository,
-    build_number_store,
     task_service,
 ) -> dict:
     normalized_headers = {str(key).lower(): value for key, value in headers.items()}
@@ -64,6 +61,12 @@ async def handle_github_webhook_delivery(
         raise HTTPException(status_code=400, detail="invalid json payload") from exc
 
     event = parse_github_push(payload, delivery_id=delivery_id, event_name=event_name)
+    if not event.ref.startswith("refs/heads/"):
+        return {
+            "status": "skipped",
+            "queued": [],
+            "skipped": [{"reason": "non-branch ref"}],
+        }
     if not event.commit_sha or set(event.commit_sha) == {"0"}:
         return {
             "status": "skipped",
@@ -72,20 +75,7 @@ async def handle_github_webhook_delivery(
         }
 
     candidates = [service for service in service_repository.list_services() if service.build_enabled]
-    try:
-        delivery_claimed = build_number_store.claim_delivery(
-            delivery_id,
-            settings.GITHUB_WEBHOOK_DELIVERY_TTL_SECONDS,
-        )
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    if not delivery_claimed:
-        return {
-            "status": "duplicate",
-            "queued": [],
-            "skipped": [{"reason": "duplicate delivery"}],
-        }
-
+    branch = event.ref.removeprefix("refs/heads/")
     queued = []
     skipped = []
     for service in candidates:
@@ -95,44 +85,44 @@ async def handle_github_webhook_delivery(
         ):
             skipped.append({"service_id": service.id, "reason": "repository mismatch"})
             continue
-        expected_ref = f"refs/heads/{service.default_git_branch}"
-        if event.ref != expected_ref:
-            skipped.append({"service_id": service.id, "reason": "non-default branch"})
+        environments = delivery_service.service_environment_repository.list_environments(service.id)
+        matched = [
+            environment.environment_name
+            for environment in environments
+            if environment.branch_tracking.matches(branch)
+        ]
+        if not matched:
+            skipped.append({"service_id": service.id, "reason": "no matching environment"})
             continue
         try:
-            build = image_build_service.start_auto_build_from_commit(
-                service.project_id,
-                service.id,
-                event.ref,
-                event.commit_sha,
-                event.audit_payload,
+            run = delivery_service.enqueue_github_delivery(
+                project_id=service.project_id,
+                service_id=service.id,
+                github_delivery_id=delivery_id,
+                git_branch=branch,
+                commit_sha=event.commit_sha,
+                trigger_payload=event.audit_payload,
+                environment_names=matched,
             )
-        except RuntimeError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
         except ValueError as exc:
             skipped.append({"service_id": service.id, "reason": str(exc)})
             continue
-        try:
-            task = task_service.submit(
-                celery_task_name="devops.run_image_build",
-                task_type="image-build",
-                resource_type="image-build",
-                resource_id=build.id,
-                payload={
-                    "project_id": service.project_id,
-                    "service_id": service.id,
-                    "trigger": "github-webhook",
-                    "delivery_id": delivery_id,
-                },
-                idempotency_key=f"github:{delivery_id}:{service.id}",
-            )
-        except Exception:
-            build_number_store.release_delivery(delivery_id)
-            raise
-        queued.append({"service_id": service.id, "build_id": build.id, "task_id": task.id})
+        task = task_service.submit(
+            celery_task_name="devops.run_delivery",
+            task_type="delivery",
+            resource_type="delivery-run",
+            resource_id=run.id,
+            payload={
+                "project_id": service.project_id,
+                "service_id": service.id,
+                "trigger": "github-webhook",
+                "delivery_id": delivery_id,
+            },
+            idempotency_key=f"github:{delivery_id}:{service.id}",
+        )
+        queued.append({"service_id": service.id, "delivery_run_id": run.id, "task_id": task.id})
     return {
         "status": "queued" if queued else "skipped",
         "queued": queued,
         "skipped": skipped,
     }
-

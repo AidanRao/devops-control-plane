@@ -1,12 +1,28 @@
 import type {
   BuildPlatform,
+  BranchMatchOperator,
+  BranchTracking,
   DockerService,
-  ServiceEnvironmentConfigPayload,
+  ServiceCreatePayload,
+  ServiceDefinitionPayload,
+  ServiceEnvironment,
   ServiceEnvironmentPayload,
   ServiceEnvironmentVariable,
   ServicePortMapping,
-  ServicePayload,
 } from '@/entities/service'
+
+export type ServiceConfigSectionKey =
+  | 'basic'
+  | 'health'
+  | 'environment-basic'
+  | 'branch-tracking'
+  | 'ports'
+  | 'env'
+  | 'volumes'
+  | 'network'
+  | 'build-machine'
+  | 'git-repository'
+  | 'build-settings'
 
 export interface PortRow {
   id: number
@@ -38,16 +54,8 @@ export interface VolumeRow {
   mode: string
 }
 
-export interface EnvironmentConfigRow {
-  environmentName: string
-  enabled: boolean
-  agentId: string
-}
-
-export interface ServiceConfigForm {
+export interface ServiceDefinitionForm {
   name: string
-  defaultAgentId: string
-  containerName: string
   imageRepositoryId: string
   imageRepositoryName: string
   buildEnabled: boolean
@@ -64,22 +72,34 @@ export interface ServiceConfigForm {
   networkIds: string[]
   networkNames: string[]
   networkDockerNames: string[]
-  memoryLimitMb: number
-  cpuLimit: number
-  restartPolicy: string
   healthCheckEnabled: boolean
   healthCheckPort: number
   healthCheckPath: string
   healthCheckTimeoutSeconds: number
   healthCheckIntervalSeconds: number
   healthCheckRetries: number
-  environmentConfigs: EnvironmentConfigRow[]
+}
+
+export interface ServiceEnvironmentForm {
+  agentId: string
+  containerBaseName: string
+  remark: string
+  memoryLimitMb: number
+  cpuLimit: number
+  restartPolicy: string
+  branchTrackingEnabled: boolean
+  branchMatchOperator: BranchMatchOperator
+  branchMatchValues: string[]
   ports: PortRow[]
   env: EnvRow[]
   volumes: VolumeRow[]
 }
 
-export type ServiceConfigSource = Partial<ServicePayload | DockerService> | null | undefined
+export type ServiceCreateForm = ServiceDefinitionForm & ServiceEnvironmentForm
+
+export type ServiceConfigSource = (
+  Partial<DockerService | ServiceEnvironment> & { branch_tracking?: BranchTracking }
+) | null | undefined
 
 let nextRowId = 1
 
@@ -133,11 +153,9 @@ export function parseVolume(value: string): VolumeRow {
   return { id: newId(), source, target, mode: modeParts.join(':') }
 }
 
-export function createServiceConfigForm(): ServiceConfigForm {
+export function createServiceDefinitionForm(): ServiceDefinitionForm {
   return {
     name: '',
-    defaultAgentId: '',
-    containerName: '',
     imageRepositoryId: '',
     imageRepositoryName: '',
     buildEnabled: false,
@@ -154,44 +172,79 @@ export function createServiceConfigForm(): ServiceConfigForm {
     networkIds: [],
     networkNames: [],
     networkDockerNames: [],
-    memoryLimitMb: 1024,
-    cpuLimit: 2,
-    restartPolicy: 'unless-stopped',
     healthCheckEnabled: false,
     healthCheckPort: 0,
     healthCheckPath: '/',
     healthCheckTimeoutSeconds: 5,
     healthCheckIntervalSeconds: 2,
     healthCheckRetries: 5,
-    environmentConfigs: [],
+  }
+}
+
+export function createServiceEnvironmentForm(): ServiceEnvironmentForm {
+  return {
+    agentId: '',
+    containerBaseName: '',
+    remark: '',
+    memoryLimitMb: 1024,
+    cpuLimit: 2,
+    restartPolicy: 'unless-stopped',
+    branchTrackingEnabled: false,
+    branchMatchOperator: 'is',
+    branchMatchValues: [],
     ports: [],
     env: [],
     volumes: [],
   }
 }
 
+export function createServiceCreateForm(): ServiceCreateForm {
+  return {
+    ...createServiceDefinitionForm(),
+    ...createServiceEnvironmentForm(),
+  }
+}
+
 export function serviceConfigToForm(
   config: ServiceConfigSource,
   fallbackAgentId = '',
-): ServiceConfigForm {
+): ServiceCreateForm {
+  const service = config && (
+    'build' in config
+    || 'health_check' in config
+    || 'image_repository_id' in config
+    || 'name' in config
+  ) ? config as Partial<DockerService> : null
+  const environment = config && (
+    'agent_id' in config
+    || 'container_base_name' in config
+    || 'ports' in config
+    || 'env' in config
+    || 'volumes' in config
+    || 'memory_limit_mb' in config
+    || 'cpu_limit' in config
+    || 'restart_policy' in config
+    || 'branch_tracking' in config
+  ) ? config as Partial<ServiceEnvironment> : null
   return {
-    name: config?.name ?? '',
-    defaultAgentId: config?.default_agent_id || fallbackAgentId,
-    containerName: config?.container_name ?? '',
-    imageRepositoryId: config?.image_repository_id ?? '',
+    name: service?.name ?? '',
+    agentId: environment?.agent_id || fallbackAgentId,
+    containerBaseName: environment?.container_base_name ?? '',
+    remark: environment?.remark ?? '',
+    imageRepositoryId: service?.image_repository_id ?? '',
     imageRepositoryName:
       config && 'image_repository' in config ? config.image_repository ?? '' : '',
-    buildEnabled: config?.build_enabled ?? false,
-    buildAgentId: config?.build_agent_id || fallbackAgentId,
-    githubInstallationId: config?.github_installation_id ?? 0,
-    githubRepositoryId: config?.github_repository_id ?? 0,
-    githubRepositoryFullName: config?.github_repository_full_name ?? '',
-    defaultGitBranch: config?.default_git_branch ?? 'main',
-    dockerfilePath: config?.dockerfile_path ?? 'Dockerfile',
-    buildContextDir: config?.build_context_dir ?? '.',
-    multiPlatformBuildEnabled: config?.multi_platform_build_enabled ?? false,
-    buildPlatforms: [...(config?.build_platforms ?? [])],
-    buildTimeoutMinutes: config?.build_timeout_minutes ?? 10,
+    buildEnabled: service?.build?.enabled ?? false,
+    buildAgentId: service?.build?.agent_id || fallbackAgentId,
+    githubInstallationId: service?.build?.github_installation_id ?? 0,
+    githubRepositoryId: service?.build?.github_repository_id ?? 0,
+    githubRepositoryFullName: service?.build?.github_repository_full_name ?? '',
+    defaultGitBranch: service?.build?.default_git_branch ?? 'main',
+    dockerfilePath: service?.build?.dockerfile_path ?? 'Dockerfile',
+    buildContextDir: service?.build?.context_dir ?? '.',
+    multiPlatformBuildEnabled: service?.build?.multi_platform_enabled ?? false,
+    buildPlatforms: [...(service?.build?.platforms ?? [])],
+    buildTimeoutMinutes: service?.build?.timeout_minutes ?? 10,
     networkIds: [...(config?.network_ids ?? [])],
     networkNames:
       config && 'networks' in config
@@ -201,25 +254,23 @@ export function serviceConfigToForm(
       config && 'networks' in config
         ? (config.networks ?? []).map((network) => network.docker_name)
         : [],
-    memoryLimitMb: config?.memory_limit_mb ?? 1024,
-    cpuLimit: config?.cpu_limit ?? 2,
-    restartPolicy: config?.restart_policy ?? 'unless-stopped',
-    healthCheckEnabled: Boolean(config?.health_check_port),
-    healthCheckPort: config?.health_check_port ?? 0,
-    healthCheckPath: config?.health_check_path ?? '/',
-    healthCheckTimeoutSeconds: config?.health_check_timeout_seconds ?? 5,
-    healthCheckIntervalSeconds: config?.health_check_interval_seconds ?? 2,
-    healthCheckRetries: config?.health_check_retries ?? 5,
-    environmentConfigs:
-      config && 'environments' in config
-        ? config.environments?.map((item) => ({
-            environmentName: item.environment_name,
-            enabled: item.enabled,
-            agentId: item.agent_id,
-          })) ?? []
-        : [],
-    ports: (config?.ports ?? []).map(parsePort),
-    env: (config?.env ?? []).map((variable) => ({
+    memoryLimitMb: environment?.memory_limit_mb ?? 1024,
+    cpuLimit: environment?.cpu_limit ?? 2,
+    restartPolicy: environment?.restart_policy ?? 'unless-stopped',
+    branchTrackingEnabled:
+      config && 'branch_tracking' in config ? config.branch_tracking?.enabled ?? false : false,
+    branchMatchOperator:
+      config && 'branch_tracking' in config ? config.branch_tracking?.operator ?? 'is' : 'is',
+    branchMatchValues:
+      config && 'branch_tracking' in config ? [...(config.branch_tracking?.branches ?? [])] : [],
+    healthCheckEnabled: service?.health_check?.enabled ?? false,
+    healthCheckPort: service?.health_check?.port ?? 0,
+    healthCheckPath: service?.health_check?.path ?? '/',
+    healthCheckTimeoutSeconds: service?.health_check?.timeout_seconds ?? 5,
+    healthCheckIntervalSeconds: service?.health_check?.interval_seconds ?? 2,
+    healthCheckRetries: service?.health_check?.retries ?? 5,
+    ports: (environment?.ports ?? []).map(parsePort),
+    env: (environment?.env ?? []).map((variable) => ({
       id: newId(),
       variableId: variable.id ?? null,
       key: variable.key,
@@ -229,19 +280,19 @@ export function serviceConfigToForm(
       createdAt: variable.created_at ?? null,
       updatedAt: variable.updated_at ?? null,
     })),
-    volumes: (config?.volumes ?? []).map(parseVolume),
+    volumes: (environment?.volumes ?? []).map(parseVolume),
   }
 }
 
-export function applyServiceConfigForm(
-  target: ServiceConfigForm,
+export function applyServiceCreateForm(
+  target: ServiceCreateForm,
   config: ServiceConfigSource,
   fallbackAgentId = '',
 ) {
   Object.assign(target, serviceConfigToForm(config, fallbackAgentId))
 }
 
-function compactPorts(form: ServiceConfigForm) {
+function compactPorts(form: ServiceEnvironmentForm) {
   const ports: ServicePortMapping[] = []
   const endpoints = new Set<string>()
   for (const row of form.ports) {
@@ -271,7 +322,7 @@ function compactPorts(form: ServiceConfigForm) {
   return ports
 }
 
-function compactEnv(form: ServiceConfigForm): ServiceEnvironmentVariable[] {
+function compactEnv(form: ServiceEnvironmentForm): ServiceEnvironmentVariable[] {
   const env: ServiceEnvironmentVariable[] = []
   const keys = new Set<string>()
   for (const row of form.env) {
@@ -293,7 +344,7 @@ function compactEnv(form: ServiceConfigForm): ServiceEnvironmentVariable[] {
   return env
 }
 
-function compactVolumes(form: ServiceConfigForm) {
+function compactVolumes(form: ServiceEnvironmentForm) {
   const volumes: string[] = []
   for (const row of form.volumes) {
     const source = row.source.trim()
@@ -306,124 +357,112 @@ function compactVolumes(form: ServiceConfigForm) {
   return volumes
 }
 
-function compactEnvironmentConfigs(form: ServiceConfigForm): ServiceEnvironmentConfigPayload[] {
-  return form.environmentConfigs.map((row) => ({
-    environment_name: row.environmentName.trim(),
-    enabled: row.enabled,
-    agent_id: row.enabled ? row.agentId.trim() : '',
-  })).filter((row) => row.environment_name)
-}
-
-function resolveDefaultAgentId(form: ServiceConfigForm, environmentConfigs: ServiceEnvironmentConfigPayload[]) {
-  const configuredDefault = form.defaultAgentId.trim()
-  if (configuredDefault) return configuredDefault
-  return environmentConfigs.find((row) => row.enabled && row.agent_id)?.agent_id ?? ''
-}
-
-export function serviceConfigFormToPayload(form: ServiceConfigForm): ServicePayload {
-  const environmentConfigs = compactEnvironmentConfigs(form)
-  const payload: ServicePayload = {
+export function serviceConfigFormToDefinitionPayload(form: ServiceDefinitionForm): ServiceDefinitionPayload {
+  const payload: ServiceDefinitionPayload = {
     name: form.name.trim(),
-    default_agent_id: resolveDefaultAgentId(form, environmentConfigs),
-    container_name: form.containerName.trim(),
     image_repository_id: form.imageRepositoryId.trim(),
-    build_enabled: form.buildEnabled,
-    build_agent_id: form.buildEnabled ? form.buildAgentId.trim() : '',
-    github_installation_id: form.buildEnabled ? Number(form.githubInstallationId) || 0 : 0,
-    github_repository_id: form.buildEnabled ? Number(form.githubRepositoryId) || 0 : 0,
-    github_repository_full_name: form.buildEnabled ? form.githubRepositoryFullName.trim() : '',
-    default_git_branch: form.buildEnabled ? form.defaultGitBranch.trim() || 'main' : 'main',
-    dockerfile_path: form.buildEnabled ? form.dockerfilePath.trim() || 'Dockerfile' : 'Dockerfile',
-    build_context_dir: form.buildEnabled ? form.buildContextDir.trim() || '.' : '.',
-    multi_platform_build_enabled: form.buildEnabled && form.multiPlatformBuildEnabled,
-    build_platforms:
-      form.buildEnabled && form.multiPlatformBuildEnabled
-        ? [...new Set(form.buildPlatforms)]
-        : [],
-    build_timeout_minutes: Number(form.buildTimeoutMinutes) || 10,
-    ports: compactPorts(form),
-    env: compactEnv(form),
-    volumes: compactVolumes(form),
     network_ids: [...new Set(form.networkIds.map((id) => id.trim()).filter(Boolean))],
-    memory_limit_mb: Number(form.memoryLimitMb),
-    cpu_limit: Number(form.cpuLimit),
-    restart_policy: form.restartPolicy.trim() || 'unless-stopped',
-    health_check_port: form.healthCheckEnabled ? Number(form.healthCheckPort) || 0 : 0,
-    health_check_path: form.healthCheckEnabled ? form.healthCheckPath.trim() || '/' : '/',
-    health_check_timeout_seconds: Number(form.healthCheckTimeoutSeconds) || 5,
-    health_check_interval_seconds: Number(form.healthCheckIntervalSeconds) || 2,
-    health_check_retries: Number(form.healthCheckRetries) || 5,
-    environment_configs: environmentConfigs,
+    build: {
+      enabled: form.buildEnabled,
+      agent_id: form.buildAgentId.trim(),
+      github_installation_id: Number(form.githubInstallationId) || 0,
+      github_repository_id: Number(form.githubRepositoryId) || 0,
+      github_repository_full_name: form.githubRepositoryFullName.trim(),
+      default_git_branch: form.defaultGitBranch.trim() || 'main',
+      dockerfile_path: form.dockerfilePath.trim() || 'Dockerfile',
+      context_dir: form.buildContextDir.trim() || '.',
+      multi_platform_enabled: form.multiPlatformBuildEnabled,
+      platforms: form.multiPlatformBuildEnabled ? [...new Set(form.buildPlatforms)] : [],
+      timeout_minutes: Number(form.buildTimeoutMinutes) || 10,
+    },
+    health_check: {
+      enabled: form.healthCheckEnabled,
+      port: form.healthCheckEnabled ? Number(form.healthCheckPort) || 0 : 0,
+      path: form.healthCheckEnabled ? form.healthCheckPath.trim() || '/' : '/',
+      timeout_seconds: Number(form.healthCheckTimeoutSeconds) || 5,
+      interval_seconds: Number(form.healthCheckIntervalSeconds) || 0,
+      retries: Number(form.healthCheckRetries) || 5,
+    },
   }
-
-  validateServicePayload(payload)
+  validateServiceDefinitionPayload(payload)
   return payload
 }
 
-export function serviceConfigFormToEnvironmentPayload(form: ServiceConfigForm): ServiceEnvironmentPayload {
+export function serviceConfigFormToCreatePayload(form: ServiceCreateForm): ServiceCreatePayload {
+  return {
+    service: serviceConfigFormToDefinitionPayload(form),
+    production: serviceConfigFormToEnvironmentPayload(form),
+  }
+}
+
+export function serviceConfigFormToEnvironmentPayload(form: ServiceEnvironmentForm): ServiceEnvironmentPayload {
+  const branches = [...new Set(form.branchMatchValues.map((branch) => branch.trim()).filter(Boolean))]
+  if (form.branchTrackingEnabled) {
+    if (['is', 'is_not'].includes(form.branchMatchOperator) && branches.length !== 1) {
+      throw new Error('is 和 is not 必须且只能选择一个分支')
+    }
+    if (['in', 'not_in'].includes(form.branchMatchOperator) && !branches.length) {
+      throw new Error('in 和 not in 至少需要选择一个分支')
+    }
+  }
   const payload: ServiceEnvironmentPayload = {
-    agent_id: form.defaultAgentId.trim(),
-    container_base_name: form.containerName.trim(),
+    agent_id: form.agentId.trim(),
+    container_base_name: form.containerBaseName.trim(),
+    remark: form.remark.trim() || null,
     ports: compactPorts(form),
     env: compactEnv(form),
     volumes: compactVolumes(form),
     memory_limit_mb: Number(form.memoryLimitMb),
     cpu_limit: Number(form.cpuLimit),
     restart_policy: form.restartPolicy.trim() || 'unless-stopped',
+    branch_tracking: {
+      enabled: form.branchTrackingEnabled,
+      operator: form.branchMatchOperator,
+      branches,
+    },
   }
 
   if (!payload.agent_id || !payload.container_base_name) {
     throw new Error('Agent 和容器名不能为空')
   }
-  if (!Number.isInteger(Number(payload.memory_limit_mb)) || Number(payload.memory_limit_mb) < 1) {
-    throw new Error('最大内存必须为正整数')
+  if (!Number.isInteger(Number(payload.memory_limit_mb)) || Number(payload.memory_limit_mb) < 0) {
+    throw new Error('最大内存不能小于 0')
   }
-  if (Number(payload.cpu_limit) <= 0) {
-    throw new Error('最大 CPU 必须大于 0')
+  if (Number(payload.cpu_limit) < 0) {
+    throw new Error('最大 CPU 不能小于 0')
   }
   return payload
 }
 
-export function validateServicePayload(payload: ServicePayload) {
-  if (!payload.name || !payload.default_agent_id || !payload.container_name || !payload.image_repository_id) {
-    throw new Error('服务名称、Agent、容器名和镜像仓库不能为空')
-  }
-  if (!payload.environment_configs.some((environment) => environment.enabled)) {
-    throw new Error('请至少启用一个服务环境')
-  }
-  for (const environment of payload.environment_configs) {
-    if (environment.enabled && !environment.agent_id.trim()) {
-      throw new Error(`请为 ${environment.environment_name} 环境选择运行 Agent`)
-    }
-  }
-
+export function validateServiceDefinitionPayload(payload: ServiceDefinitionPayload) {
+  if (!payload.name || !payload.image_repository_id) throw new Error('服务名称和镜像仓库不能为空')
   if (
-    payload.build_enabled
+    payload.build.enabled
     && (
-      !payload.build_agent_id
-      || !payload.github_installation_id
-      || !payload.github_repository_id
-      || !payload.github_repository_full_name
-      || !payload.default_git_branch
-      || !payload.dockerfile_path
-      || !payload.build_context_dir
+      !payload.build.agent_id
+      || !payload.build.github_installation_id
+      || !payload.build.github_repository_id
+      || !payload.build.github_repository_full_name
+      || !payload.build.default_git_branch
+      || !payload.build.dockerfile_path
+      || !payload.build.context_dir
     )
   ) {
     throw new Error('启用镜像构建时需要绑定 GitHub App installation 和仓库，并填写构建参数')
   }
 
   if (
-    !Number.isInteger(Number(payload.build_timeout_minutes))
-    || Number(payload.build_timeout_minutes) < 1
-    || Number(payload.build_timeout_minutes) > 60
+    !Number.isInteger(Number(payload.build.timeout_minutes))
+    || Number(payload.build.timeout_minutes) < 1
+    || Number(payload.build.timeout_minutes) > 60
   ) {
     throw new Error('最长构建时间必须在 1 到 60 分钟之间')
   }
 
-  if (payload.multi_platform_build_enabled) {
-    if (!payload.build_platforms.length) throw new Error('请至少选择一个构建平台')
+  if (payload.build.multi_platform_enabled) {
+    if (!payload.build.platforms.length) throw new Error('请至少选择一个构建平台')
     if (
-      payload.build_platforms.some(
+      payload.build.platforms.some(
         (platform) => !['linux/amd64', 'linux/arm64'].includes(platform),
       )
     ) {
@@ -431,10 +470,4 @@ export function validateServicePayload(payload: ServicePayload) {
     }
   }
 
-  if (!Number.isInteger(Number(payload.memory_limit_mb)) || Number(payload.memory_limit_mb) < 1) {
-    throw new Error('最大内存必须为正整数')
-  }
-  if (Number(payload.cpu_limit) <= 0) {
-    throw new Error('最大 CPU 必须大于 0')
-  }
 }

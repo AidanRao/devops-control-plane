@@ -12,9 +12,9 @@ describe('buildNetworkTopology', () => {
     const services = [{
       id: 'api',
       name: 'api',
-      container_name: 'api',
+      environments: [{ environment_name: 'production', container_name: 'api' }],
       networks: [{ id: 'prod-backend', name: 'backend' }],
-    }] as DockerService[]
+    }] as unknown as DockerService[]
 
     const view = buildNetworkTopology(services, networks)
 
@@ -31,7 +31,7 @@ describe('buildNetworkTopology', () => {
     const services = [{
       id: 'worker',
       name: 'worker',
-      container_name: 'worker',
+      environments: [{ environment_name: 'production', container_name: 'worker' }],
       networks: [],
     }] as unknown as DockerService[]
 

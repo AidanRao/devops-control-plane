@@ -37,6 +37,7 @@ image_builds = Table(
     Column("trigger_type", String(40), nullable=False, default="Manual"),
     Column("trigger_ref", String(400), nullable=False, default=""),
     Column("trigger_payload", JSON, nullable=False, default=dict),
+    Column("delivery_run_id", String(64), ForeignKey("delivery_runs.id", ondelete="SET NULL"), nullable=True, index=True),
     Column("status", String(40), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
@@ -58,4 +59,3 @@ image_build_steps = Table(
     Column("finished_at", DateTime(timezone=True), nullable=True),
     Column("exit_code", Integer, nullable=True),
 )
-

@@ -8,6 +8,7 @@ export interface ImageTagRow {
   platform: string
   size_bytes: number
   created_at?: string | null
+  updated_at?: string | null
 }
 
 function latestBuildTime(tag: ImageTag) {
@@ -18,13 +19,26 @@ function latestBuildTime(tag: ImageTag) {
   }, Number.NEGATIVE_INFINITY)
 }
 
-export function buildImageTagRows(tags: ImageTag[]): ImageTagRow[] {
+export function sortImageTags(tags: ImageTag[]): ImageTag[] {
   return [...tags].sort((left, right) => (
     latestBuildTime(right) - latestBuildTime(left)
-  )).flatMap(tag => {
+  ))
+}
+
+export function paginateImageTags(
+  tags: ImageTag[],
+  page: number,
+  pageSize: number,
+): ImageTag[] {
+  const start = (Math.max(1, page) - 1) * pageSize
+  return sortImageTags(tags).slice(start, start + pageSize)
+}
+
+export function buildImageTagRows(tags: ImageTag[]): ImageTagRow[] {
+  return sortImageTags(tags).flatMap(tag => {
     const platforms = tag.platforms.length
       ? tag.platforms
-      : [{ digest: '', platform: '-', size_bytes: 0, created_at: null }]
+      : [{ digest: '', platform: '-', size_bytes: 0, created_at: null, updated_at: null }]
 
     return platforms.map((platform, index) => ({
       key: `${tag.id}:${platform.platform}:${platform.digest}:${index}`,

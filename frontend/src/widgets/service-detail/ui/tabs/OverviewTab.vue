@@ -46,7 +46,7 @@ const emit = defineEmits<{
 }>()
 
 const router = useRouter()
-const environments = computed(() => props.service?.environments.filter((item) => item.enabled) ?? [])
+const environments = computed(() => props.service?.environments ?? [])
 const latestBuild = computed(() => props.imageBuilds[0] ?? null)
 const latestDeployment = computed(() => props.deployments[0] ?? null)
 const recentBuilds = computed(() => props.imageBuilds.slice(0, 3))
@@ -159,7 +159,7 @@ function sourceCommitMessage(environment: ServiceEnvironment) {
 }
 
 function healthCheckLabel(environment: ServiceEnvironment) {
-  if (!props.service?.health_check_port) return '跳过'
+  if (!props.service?.health_check.enabled) return '跳过'
   const status = environmentStatus(environment)
   if (!status) return '未知'
   return status.running ? '通过' : '未通过'
@@ -416,11 +416,11 @@ function openBuild(build: ImageBuild) {
             </div>
             <div>
               <span>构建状态</span>
-              <strong>{{ service?.build_enabled ? '已启用' : '未启用' }}</strong>
+              <strong>{{ service?.build.enabled ? '已启用' : '未启用' }}</strong>
             </div>
             <div>
               <span>健康检查</span>
-              <strong>{{ service?.health_check_port ? `${service.health_check_path} :${service.health_check_port}` : '跳过' }}</strong>
+              <strong>{{ service?.health_check.enabled ? `${service.health_check.path} :${service.health_check.port}` : '跳过' }}</strong>
             </div>
           </div>
         </section>

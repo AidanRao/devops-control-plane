@@ -36,6 +36,7 @@ class DeploymentView(BaseModel):
     container_name: str
     image_tag: str
     resolved_image: str
+    delivery_run_id: Optional[str] = None
     status: str
     steps: List[DeploymentStepView] = Field(default_factory=list)
     created_at: datetime

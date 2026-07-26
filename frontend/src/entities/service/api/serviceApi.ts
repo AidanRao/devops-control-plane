@@ -5,11 +5,12 @@ import type {
   ContainerResourceHistory,
   ContainerStatus,
   DockerService,
-  EnableServiceEnvironmentPayload,
-  ParsedComposeServiceConfig,
+  CreateServiceEnvironmentPayload,
+  ComposeServiceDraft,
   ServiceEnvironment,
   ServiceEnvironmentPayload,
-  ServicePayload,
+  ServiceCreatePayload,
+  ServiceDefinitionPayload,
 } from '../model/types'
 
 function envOptions(environmentName?: string) {
@@ -25,7 +26,7 @@ export async function fetchServices(projectId: string): Promise<DockerService[]>
 
 export async function createService(
   projectId: string,
-  payload: ServicePayload,
+  payload: ServiceCreatePayload,
 ): Promise<DockerService> {
   const { data } = await http.post<DockerService>(
     `/api/projects/${encodeURIComponent(projectId)}/services`,
@@ -37,8 +38,8 @@ export async function createService(
 export async function parseComposeServiceConfig(
   projectId: string,
   content: string,
-): Promise<ParsedComposeServiceConfig> {
-  const { data } = await http.post<ParsedComposeServiceConfig>(
+): Promise<ComposeServiceDraft> {
+  const { data } = await http.post<ComposeServiceDraft>(
     `/api/projects/${encodeURIComponent(projectId)}/services/compose/parse`,
     { content },
   )
@@ -48,7 +49,7 @@ export async function parseComposeServiceConfig(
 export async function updateService(
   projectId: string,
   serviceId: string,
-  payload: ServicePayload,
+  payload: ServiceDefinitionPayload,
 ): Promise<DockerService> {
   const { data } = await http.put<DockerService>(
     `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}`,
@@ -152,14 +153,13 @@ export async function deleteServiceContainer(
   return data
 }
 
-export async function enableServiceEnvironment(
+export async function createServiceEnvironment(
   projectId: string,
   serviceId: string,
-  environmentName: string,
-  payload: EnableServiceEnvironmentPayload,
+  payload: CreateServiceEnvironmentPayload,
 ): Promise<ServiceEnvironment> {
   const { data } = await http.post<ServiceEnvironment>(
-    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/environments/${encodeURIComponent(environmentName)}/enable`,
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/environments`,
     payload,
   )
   return data

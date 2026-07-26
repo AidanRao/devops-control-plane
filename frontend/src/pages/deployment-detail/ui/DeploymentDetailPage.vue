@@ -114,6 +114,10 @@ onBeforeUnmount(stopPolling)
       </div>
       <el-descriptions :column="2" border size="small">
         <el-descriptions-item label="镜像">{{ deployment.resolved_image }}</el-descriptions-item>
+        <el-descriptions-item label="Delivery">
+          <ElButton v-if="deployment.delivery_run_id" link type="primary" @click="router.push({ name: 'delivery-detail', params: { deliveryRunId: deployment.delivery_run_id } })">查看流程</ElButton>
+          <span v-else>-</span>
+        </el-descriptions-item>
         <el-descriptions-item label="Tag">{{ deployment.image_tag }}</el-descriptions-item>
         <el-descriptions-item label="容器">{{ deployment.container_name }}</el-descriptions-item>
         <el-descriptions-item label="Agent">{{ deployment.target_agent_id }}</el-descriptions-item>

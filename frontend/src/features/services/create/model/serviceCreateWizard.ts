@@ -1,4 +1,4 @@
-import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
+import type { ServiceCreateForm } from '@/features/services/config/model/serviceConfigForm'
 import type { ImageBuildBranch } from '@/entities/image-build'
 import type { ImageRepository } from '@/entities/image-registry'
 
@@ -8,19 +8,12 @@ export const BUILD_PLATFORM_OPTIONS = [
   'linux/arm64',
 ] as const
 
-export function validateWizardStep(form: ServiceConfigForm, step: number): string {
+export function validateWizardStep(form: ServiceCreateForm, step: number): string {
   if (step === 0) {
     if (!form.name.trim()) return '请填写服务名称'
-    if (!form.containerName.trim()) return '请填写容器名称'
+    if (!form.containerBaseName.trim()) return '请填写容器基础名'
     if (!form.imageRepositoryId.trim()) return '请选择镜像仓库'
-    if (!form.environmentConfigs.some((environment) => environment.enabled)) {
-      return '请至少启用一个服务环境'
-    }
-    for (const environment of form.environmentConfigs) {
-      if (environment.enabled && !environment.agentId.trim()) {
-        return `请为 ${environment.environmentName} 环境选择运行 Agent`
-      }
-    }
+    if (!form.agentId.trim()) return '请选择 production 运行 Agent'
   }
 
   if (step === 1 && form.buildEnabled) {
@@ -42,6 +35,11 @@ export function validateWizardStep(form: ServiceConfigForm, step: number): strin
         )
       ) return '包含不支持的构建平台'
     }
+    if (form.branchTrackingEnabled) {
+      const branches = form.branchMatchValues.map((item) => item.trim()).filter(Boolean)
+      if (['is', 'is_not'].includes(form.branchMatchOperator) && branches.length !== 1) return 'is 和 is not 必须且只能选择一个分支'
+      if (['in', 'not_in'].includes(form.branchMatchOperator) && !branches.length) return 'in 和 not in 至少需要选择一个分支'
+    }
   }
 
   if (step === 2) {
@@ -58,8 +56,8 @@ export function validateWizardStep(form: ServiceConfigForm, step: number): strin
         return '卷挂载需要同时填写来源路径和容器路径'
       }
     }
-    if (!Number.isInteger(Number(form.memoryLimitMb)) || Number(form.memoryLimitMb) < 1) return '最大内存必须为正整数'
-    if (Number(form.cpuLimit) <= 0) return '最大 CPU 必须大于 0'
+    if (!Number.isInteger(Number(form.memoryLimitMb)) || Number(form.memoryLimitMb) < 0) return '最大内存不能小于 0'
+    if (Number(form.cpuLimit) < 0) return '最大 CPU 不能小于 0'
   }
 
   if (step === 3 && form.healthCheckEnabled) {
@@ -81,7 +79,7 @@ export function validateWizardStep(form: ServiceConfigForm, step: number): strin
   return ''
 }
 
-export function firstInvalidStep(form: ServiceConfigForm): number {
+export function firstInvalidStep(form: ServiceCreateForm): number {
   for (let step = 0; step < SERVICE_CREATE_STEPS.length - 1; step += 1) {
     if (validateWizardStep(form, step)) return step
   }
@@ -139,7 +137,7 @@ function appendList(lines: string[], key: string, values: string[]) {
   for (const value of values) lines.push(`      - ${yamlString(value)}`)
 }
 
-export function buildComposePreview(form: ServiceConfigForm): string {
+export function buildComposePreview(form: ServiceCreateForm): string {
   const serviceName = form.name.trim() || 'service'
   const image = form.imageRepositoryName.trim()
     ? `${form.imageRepositoryName.trim()}:latest`
@@ -151,8 +149,8 @@ export function buildComposePreview(form: ServiceConfigForm): string {
     `    image: ${yamlString(image)}`,
   ]
 
-  if (form.containerName.trim()) {
-    lines.push(`    container_name: ${yamlString(form.containerName.trim())}`)
+  if (form.containerBaseName.trim()) {
+    lines.push(`    container_name: ${yamlString(form.containerBaseName.trim())}`)
   }
   if (form.restartPolicy.trim()) {
     lines.push(`    restart: ${yamlString(form.restartPolicy.trim())}`)

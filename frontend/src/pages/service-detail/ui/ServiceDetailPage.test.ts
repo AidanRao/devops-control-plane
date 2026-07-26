@@ -29,14 +29,43 @@ const configTabSource = readFileSync(
   resolve(currentDir, '../../../widgets/service-detail/ui/tabs/ConfigTab.vue'),
   'utf8',
 )
+const buildMachineSource = readFileSync(
+  resolve(currentDir, '../../../features/services/config/ui/BuildMachineSection.vue'),
+  'utf8',
+)
+const gitRepositorySource = readFileSync(
+  resolve(currentDir, '../../../features/services/config/ui/GitRepositorySection.vue'),
+  'utf8',
+)
+const buildSettingsSource = readFileSync(
+  resolve(currentDir, '../../../features/services/config/ui/BuildSettingsSection.vue'),
+  'utf8',
+)
+const branchTrackingSource = readFileSync(
+  resolve(currentDir, '../../../features/services/config/ui/BranchTrackingSection.vue'),
+  'utf8',
+)
+const deliveryTabSource = readFileSync(
+  resolve(currentDir, '../../../widgets/service-detail/ui/tabs/DeliveryTab.vue'),
+  'utf8',
+)
+const deliveryDetailSource = readFileSync(
+  resolve(currentDir, '../../delivery-detail/ui/DeliveryDetailPage.vue'),
+  'utf8',
+)
+const githubRepositoryPickerSource = readFileSync(
+  resolve(currentDir, '../../../features/github-app/ui/GitHubRepositoryPicker.vue'),
+  'utf8',
+)
 
 describe('ServiceDetailPage tab information architecture', () => {
-  it('keeps the requested five tabs', () => {
+  it('keeps the existing tabs and adds delivery history', () => {
     expect(componentSource).toContain('<ElTabPane label="概览" name="overview">')
     expect(componentSource).toContain('<ElTabPane label="发布" name="deploy">')
     expect(componentSource).toContain('<ElTabPane label="构建" name="builds">')
     expect(componentSource).toContain('<ElTabPane label="运行情况" name="runtime"')
     expect(componentSource).toContain('<ElTabPane label="配置" name="config">')
+    expect(componentSource).toContain('<ElTabPane label="Delivery" name="delivery">')
     expect(componentSource).not.toContain('label="日志"')
     expect(componentSource).not.toContain('label="资源监控"')
   })
@@ -93,7 +122,7 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(configTabSource).toContain('All Environments')
     expect(configTabSource).toContain('environment-table-row')
     expect(configTabSource).toContain('environment-detail-select')
-    expect(configTabSource).toContain('v-for="environment in sortedEnabledEnvironments"')
+    expect(configTabSource).toContain('v-for="environment in sortedServiceEnvironments"')
     expect(configTabSource).not.toContain('v-for="environment in projectEnvironments"')
     expect(configTabSource).toContain('availableProjectEnvironments')
     expect(configTabSource).toContain('Create Pre-production Environment')
@@ -103,6 +132,18 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(configTabSource).toContain("environmentName !== 'production'")
     expect(configTabSource).toContain('CircleArrowUp')
     expect(configTabSource).toContain('删除当前环境')
+    expect(configTabSource).toContain('BranchTrackingSection')
+    expect(branchTrackingSource).toContain('Branch is not')
+    expect(branchTrackingSource).toContain('Branch not in')
+    expect(branchTrackingSource).toContain('multiple')
+  })
+
+  it('shows delivery status and links build and deployment details', () => {
+    expect(deliveryTabSource).toContain('Delivery Runs')
+    expect(deliveryTabSource).toContain('PartiallyFailed')
+    expect(deliveryDetailSource).toContain('image-build-detail')
+    expect(deliveryDetailSource).toContain('deployment-detail')
+    expect(deliveryDetailSource).toContain('目标环境')
   })
 
   it('splits service settings into Vercel-like modules', () => {
@@ -113,21 +154,24 @@ describe('ServiceDetailPage tab information architecture', () => {
     const generalStart = configTemplateSource.indexOf('data-settings-module="general"')
     const environmentStart = configTemplateSource.indexOf('data-settings-module="environment"')
     const networkStart = configTemplateSource.indexOf('data-settings-module="network"')
+    const healthStart = configTemplateSource.indexOf('data-settings-module="health-check"')
     const buildStart = configTemplateSource.indexOf('data-settings-module="build-and-deployment"')
 
     expect(generalStart).toBeGreaterThan(-1)
     expect(environmentStart).toBeGreaterThan(generalStart)
     expect(networkStart).toBeGreaterThan(environmentStart)
-    expect(buildStart).toBeGreaterThan(networkStart)
+    expect(healthStart).toBeGreaterThan(networkStart)
+    expect(buildStart).toBeGreaterThan(healthStart)
 
     const generalModule = configTemplateSource.slice(generalStart, environmentStart)
     const environmentModule = configTemplateSource.slice(environmentStart, networkStart)
-    const networkModule = configTemplateSource.slice(networkStart, buildStart)
+    const networkModule = configTemplateSource.slice(networkStart, healthStart)
+    const healthModule = configTemplateSource.slice(healthStart, buildStart)
     const buildModule = configTemplateSource.slice(buildStart)
 
     expect(generalModule).toContain('BasicInfoSection')
-    expect(generalModule).toContain('HealthCheckSection')
-    expect(generalModule).not.toContain('BuildSection')
+    expect(generalModule).not.toContain('HealthCheckSection')
+    expect(generalModule).not.toContain('BuildMachineSection')
     expect(generalModule).not.toContain('EnvironmentBasicSection')
 
     expect(environmentModule).toContain('environment-management')
@@ -137,14 +181,36 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(environmentModule).toContain('PortsSection')
     expect(environmentModule).toContain('EnvSection')
     expect(environmentModule).toContain('VolumesSection')
+    expect(healthModule).toContain('HealthCheckSection')
 
     expect(networkModule).toContain('NetworkSection')
     expect(networkModule).toContain('network-global-scope')
     expect(networkModule).not.toContain('network-environment-switcher')
     expect(networkModule).not.toContain('RuntimeSection')
 
-    expect(buildModule).toContain('BuildSection')
+    const machineStart = buildModule.indexOf('BuildMachineSection')
+    const repositoryStart = buildModule.indexOf('GitRepositorySection')
+    const settingsStart = buildModule.indexOf('BuildSettingsSection')
+    expect(machineStart).toBeGreaterThan(-1)
+    expect(repositoryStart).toBeGreaterThan(machineStart)
+    expect(settingsStart).toBeGreaterThan(repositoryStart)
     expect(buildModule).not.toContain('environment-management')
+  })
+
+  it('keeps GitHub App and advanced build details focused', () => {
+    expect(buildMachineSource).toContain('Build Machine')
+    expect(gitRepositorySource).toContain('Git Repository')
+    expect(gitRepositorySource).toContain('@repository-selected="form.defaultGitBranch = $event.default_branch"')
+    expect(gitRepositorySource).not.toContain('Webhook URL')
+    expect(gitRepositorySource).not.toContain('Webhook 自动配置')
+    expect(buildSettingsSource).toContain('Build Settings')
+    expect(buildSettingsSource).toContain('Root Directory')
+    expect(buildSettingsSource).toContain('Dockerfile Path')
+    expect(buildSettingsSource).toContain('Advanced Build Settings')
+    expect(buildSettingsSource).toContain('const expandedSections = ref<string[]>([])')
+    expect(buildSettingsSource).toContain('v-if="form.multiPlatformBuildEnabled"')
+    expect(githubRepositoryPickerSource).toContain("event.data?.type !== 'devops-control-plane:github-app-installed'")
+    expect(githubRepositoryPickerSource).toContain('await loadInstallations(installationId)')
   })
 
   it('keeps config-only styles inside the config tab component', () => {

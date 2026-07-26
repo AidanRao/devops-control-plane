@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from alembic import command
+from alembic.autogenerate import compare_metadata
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from sqlalchemy import create_engine, inspect
+
+from app.infrastructure.database import model_registry as _model_registry
+from app.infrastructure.database.base import metadata
+
+
+ROOT = Path(__file__).resolve().parents[1]
+APPLICATION_TABLES = set(metadata.tables)
+
+
+def _config(database_url: str) -> Config:
+    config = Config(str(ROOT / "alembic.ini"))
+    config.attributes["database_url"] = database_url
+    return config
+
+
+def test_revision_graph_has_one_base_and_one_head() -> None:
+    scripts = ScriptDirectory.from_config(_config("sqlite://"))
+
+    assert len(scripts.get_bases()) == 1
+    assert len(scripts.get_heads()) == 1
+    assert scripts.get_bases() == scripts.get_heads()
+
+
+def test_migrations_upgrade_downgrade_and_upgrade_again(tmp_path: Path) -> None:
+    database_path = tmp_path / "migrations.sqlite3"
+    database_url = f"sqlite:///{database_path}"
+    config = _config(database_url)
+    engine = create_engine(database_url)
+
+    command.upgrade(config, "head")
+    assert APPLICATION_TABLES <= set(inspect(engine).get_table_names())
+
+    command.downgrade(config, "base")
+    assert APPLICATION_TABLES.isdisjoint(inspect(engine).get_table_names())
+
+    command.upgrade(config, "head")
+    assert APPLICATION_TABLES <= set(inspect(engine).get_table_names())
+    engine.dispose()
+
+
+def test_head_schema_matches_sqlalchemy_metadata(tmp_path: Path) -> None:
+    database_path = tmp_path / "schema-match.sqlite3"
+    database_url = f"sqlite:///{database_path}"
+    config = _config(database_url)
+    engine = create_engine(database_url)
+
+    command.upgrade(config, "head")
+
+    with engine.connect() as connection:
+        migration_context = MigrationContext.configure(
+            connection,
+            opts={
+                "compare_type": True,
+                "compare_server_default": True,
+            },
+        )
+        assert compare_metadata(migration_context, metadata) == []
+    engine.dispose()
+
+
+def test_initial_revision_creates_delivery_constraints_and_indexes(
+    tmp_path: Path,
+) -> None:
+    database_path = tmp_path / "delivery-schema.sqlite3"
+    database_url = f"sqlite:///{database_path}"
+    config = _config(database_url)
+    engine = create_engine(database_url)
+
+    command.upgrade(config, "head")
+    inspector = inspect(engine)
+
+    assert len(APPLICATION_TABLES) == 26
+    assert {
+        "delivery_runs",
+        "delivery_targets",
+        "deployments",
+        "image_builds",
+    } <= set(inspector.get_table_names())
+
+    delivery_foreign_tables = {
+        foreign_key["referred_table"]
+        for foreign_key in inspector.get_foreign_keys("delivery_runs")
+    }
+    assert delivery_foreign_tables == {"projects", "services"}
+
+    target_unique_constraints = {
+        constraint["name"]
+        for constraint in inspector.get_unique_constraints("delivery_targets")
+    }
+    assert "uq_delivery_target_environment" in target_unique_constraints
+
+    delivery_indexes = {
+        index["name"] for index in inspector.get_indexes("delivery_runs")
+    }
+    assert "ix_delivery_service_branch_status" in delivery_indexes
+
+    environment_columns = {
+        column["name"]: column
+        for column in inspector.get_columns("service_environments")
+    }
+    for column_name in (
+        "branch_tracking_enabled",
+        "branch_match_operator",
+        "branch_match_values",
+    ):
+        assert environment_columns[column_name]["nullable"] is False
+
+    service_columns = {column["name"] for column in inspector.get_columns("services")}
+    assert {
+        "default_agent_id",
+        "container_name",
+        "ports",
+        "env",
+        "volumes",
+        "memory_limit_mb",
+        "cpu_limit",
+        "restart_policy",
+    }.isdisjoint(service_columns)
+    assert "enabled" not in environment_columns
+
+    service_unique_constraints = {
+        constraint["name"]
+        for constraint in inspector.get_unique_constraints("services")
+    }
+    environment_unique_constraints = {
+        constraint["name"]
+        for constraint in inspector.get_unique_constraints("service_environments")
+    }
+    assert "uq_service_project_name" in service_unique_constraints
+    assert "uq_service_environment_runtime_target" in environment_unique_constraints
+    engine.dispose()
+
+
+def test_revision_uses_explicit_alembic_operations() -> None:
+    revisions = list((ROOT / "migrations" / "versions").glob("*.py"))
+
+    assert len(revisions) == 1
+    source = revisions[0].read_text(encoding="utf-8")
+    assert "op.create_table(" in source
+    assert "create_all(" not in source

@@ -71,6 +71,7 @@ class ImagePlatformMetadata:
     platform: str = "-"
     size_bytes: int = 0
     created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
 
 
 @dataclass
@@ -141,4 +142,3 @@ def parse_image_reference(value: str) -> ImageReference:
     if len(parts) != 3 or any(not part for part in parts):
         raise ValueError("image reference must include registry, namespace, and repository")
     return ImageReference(registry_url=parts[0], namespace=parts[1], repository=parts[2])
-

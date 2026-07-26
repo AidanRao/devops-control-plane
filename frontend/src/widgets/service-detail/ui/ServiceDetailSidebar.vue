@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { DocumentCopy } from '@element-plus/icons-vue'
 import { ElTag, ElButton, ElTable, ElTableColumn, ElMessage } from 'element-plus'
 import type { ImageBuild } from '@/entities/image-build'
@@ -16,6 +17,8 @@ const emit = defineEmits<{
   (e: 'delete-service'): void
   (e: 'view-all-builds'): void
 }>()
+
+const production = computed(() => props.service?.environments.find((item) => item.environment_name === 'production') ?? null)
 
 function statusType(status: string): 'success' | 'warning' | 'danger' | 'info' {
   if (status === 'Succeeded') return 'success'
@@ -35,9 +38,9 @@ async function handleCopyImage() {
 }
 
 async function handleCopyGitRepo() {
-  if (!props.service?.github_repository_full_name) return
+  if (!props.service?.build.github_repository_full_name) return
   try {
-    await navigator.clipboard.writeText(props.service.github_repository_full_name)
+    await navigator.clipboard.writeText(props.service.build.github_repository_full_name)
     ElMessage.success('代码仓库地址已复制')
   } catch {
     ElMessage.error('复制失败')
@@ -45,15 +48,15 @@ async function handleCopyGitRepo() {
 }
 
 function envCount() {
-  return props.service?.env.length ?? 0
+  return production.value?.env.length ?? 0
 }
 
 function volumeCount() {
-  return props.service ? props.service.volumes.length : 0
+  return production.value?.volumes.length ?? 0
 }
 
 function hasHealthCheck() {
-  return props.service ? props.service.health_check_port > 0 : false
+  return props.service?.health_check.enabled ?? false
 }
 </script>
 
@@ -66,7 +69,7 @@ function hasHealthCheck() {
       <div class="info-grid">
         <div class="info-item">
           <span class="info-label">容器名称</span>
-          <span class="info-value mono">{{ service?.container_name || '-' }}</span>
+          <span class="info-value mono">{{ production?.container_name || '-' }}</span>
         </div>
         <div class="info-item">
           <span class="info-label">镜像仓库</span>
@@ -86,15 +89,15 @@ function hasHealthCheck() {
         <div class="info-item">
           <span class="info-label">镜像标签</span>
           <div class="tag-wrap">
-            <el-tag size="small" type="primary">{{ service?.build_enabled ? 'latest' : '-' }}</el-tag>
+            <el-tag size="small" type="primary">{{ service?.build.enabled ? 'latest' : '-' }}</el-tag>
           </div>
         </div>
         <div class="info-item">
           <span class="info-label">代码仓库</span>
           <div class="info-value-wrap">
-            <span class="info-value mono wrap-anywhere">{{ service?.github_repository_full_name || '-' }}</span>
+            <span class="info-value mono wrap-anywhere">{{ service?.build.github_repository_full_name || '-' }}</span>
             <el-button
-              v-if="service?.github_repository_full_name"
+              v-if="service?.build.github_repository_full_name"
               :icon="DocumentCopy"
               class="copy-button"
               size="small"
@@ -107,7 +110,7 @@ function hasHealthCheck() {
         <div class="info-item">
           <span class="info-label">分支</span>
           <div class="tag-wrap">
-            <el-tag size="small" type="primary">{{ service?.build_enabled ? 'main' : '-' }}</el-tag>
+            <el-tag size="small" type="primary">{{ service?.build.enabled ? service.build.default_git_branch : '-' }}</el-tag>
           </div>
         </div>
       </div>
@@ -138,13 +141,13 @@ function hasHealthCheck() {
         <div class="sidebar-config-row" @click="emit('edit-config')">
           <span class="sidebar-config-label">资源限制</span>
           <span class="sidebar-config-value">
-            {{ service && (service.memory_limit_mb || service.cpu_limit) ? `${service.memory_limit_mb || '不限'} MB / ${service.cpu_limit || '不限'} CPU` : '-' }}
+            {{ production && (production.memory_limit_mb || production.cpu_limit) ? `${production.memory_limit_mb || '不限'} MB / ${production.cpu_limit || '不限'} CPU` : '-' }}
           </span>
           <span class="sidebar-config-arrow">›</span>
         </div>
         <div class="sidebar-config-row" @click="emit('edit-config')">
           <span class="sidebar-config-label">重启策略</span>
-          <span class="sidebar-config-value">{{ service?.restart_policy || '-' }}</span>
+          <span class="sidebar-config-value">{{ production?.restart_policy || '-' }}</span>
           <span class="sidebar-config-arrow">›</span>
         </div>
         <div class="sidebar-config-row" @click="emit('edit-config')">

@@ -7,10 +7,9 @@ from sqlalchemy import text
 from dishka.integrations.fastapi import setup_dishka
 
 from ..core.config import settings
-from ..infrastructure.redis import BuildNumberStore
+from ..modules.deliveries import DeliveryService
 from ..modules.services.repository import PostgresServiceRepository
 from ..modules.auth.router import router as auth_router
-from ..modules.image_builds import ImageBuildService
 from ..modules.image_builds.webhook import create_github_webhook_router
 from ..modules.agents.websocket import router as websocket_router
 from ..modules.terminal_sessions.websocket import router as terminal_websocket_router
@@ -70,9 +69,8 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(
         create_github_webhook_router(
-            container.get(ImageBuildService),
+            container.get(DeliveryService),
             container.get(PostgresServiceRepository),
-            container.get(BuildNumberStore),
             container.get(TaskService),
         ),
         prefix="/api",

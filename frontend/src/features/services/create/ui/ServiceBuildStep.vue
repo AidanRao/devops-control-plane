@@ -3,13 +3,13 @@ import { watch } from 'vue'
 import { ElCheckbox, ElCheckboxGroup, ElInput, ElInputNumber, ElOption, ElSelect, ElSwitch } from 'element-plus'
 import type { AgentInfo } from '@/entities/agent'
 import type { BuildPrecheck } from '@/features/services/create/api/serviceBuildPrecheckApi'
-import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
+import type { ServiceCreateForm } from '@/features/services/config/model/serviceConfigForm'
 import { BUILD_PLATFORM_OPTIONS } from '../model/serviceCreateWizard'
 import ServiceBuildPrecheck from './ServiceBuildPrecheck.vue'
 import { GitHubRepositoryPicker } from '@/features/github-app'
 
 const props = defineProps<{
-  form: ServiceConfigForm
+  form: ServiceCreateForm
   agents: AgentInfo[]
   disabled: boolean
   precheck: BuildPrecheck | null
@@ -24,6 +24,7 @@ watch(
     if (enabled && props.form.buildPlatforms.length === 0) {
       props.form.buildPlatforms = [...BUILD_PLATFORM_OPTIONS]
     }
+    if (!enabled) props.form.branchTrackingEnabled = false
   },
 )
 </script>
@@ -125,6 +126,40 @@ watch(
       :disabled="disabled"
       @check="emit('check')"
     />
+
+    <div v-if="form.buildEnabled" class="service-build-settings">
+      <div class="service-runtime-group__head">
+        <div>
+          <strong>production 自动部署</strong>
+          <span>GitHub branch push 后自动构建并部署到 production。</span>
+        </div>
+        <ElSwitch v-model="form.branchTrackingEnabled" :disabled="disabled" />
+      </div>
+      <div v-if="form.branchTrackingEnabled" class="service-create-field-grid">
+        <label class="service-create-field">
+          <span>匹配方式</span>
+          <ElSelect v-model="form.branchMatchOperator" :disabled="disabled">
+            <ElOption label="is" value="is" />
+            <ElOption label="is not" value="is_not" />
+            <ElOption label="in" value="in" />
+            <ElOption label="not in" value="not_in" />
+          </ElSelect>
+        </label>
+        <label class="service-create-field">
+          <span>分支 <em>*</em></span>
+          <ElSelect
+            v-model="form.branchMatchValues"
+            multiple
+            filterable
+            allow-create
+            default-first-option
+            :multiple-limit="['is', 'is_not'].includes(form.branchMatchOperator) ? 1 : 0"
+            :disabled="disabled"
+            placeholder="输入分支名，例如 main"
+          />
+        </label>
+      </div>
+    </div>
 
     <div v-else class="service-build-disabled">
       <strong>直接使用仓库镜像</strong>

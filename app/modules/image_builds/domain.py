@@ -48,6 +48,7 @@ class ImageBuild:
     trigger_type: str = "Manual"
     trigger_ref: str = ""
     trigger_payload: Dict[str, object] = field(default_factory=dict)
+    delivery_run_id: Optional[str] = None
     status: str = "Pending"
     steps: List[ImageBuildStep] = field(default_factory=list)
     created_at: datetime = field(default_factory=utcnow)

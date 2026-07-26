@@ -118,6 +118,10 @@ onBeforeUnmount(stopPolling)
         <el-descriptions-item label="构建号">{{ build.build_number > 0 ? `#${build.build_number}` : '-' }}</el-descriptions-item>
         <el-descriptions-item label="Commit">{{ build.commit_sha ? build.commit_sha.slice(0, 7) : '-' }}</el-descriptions-item>
         <el-descriptions-item label="触发来源">{{ build.trigger_type || 'Manual' }}</el-descriptions-item>
+        <el-descriptions-item label="Delivery">
+          <ElButton v-if="build.delivery_run_id" link type="primary" @click="router.push({ name: 'delivery-detail', params: { deliveryRunId: build.delivery_run_id } })">查看流程</ElButton>
+          <span v-else>-</span>
+        </el-descriptions-item>
         <el-descriptions-item label="分支">{{ build.git_branch }}</el-descriptions-item>
         <el-descriptions-item label="Agent">{{ build.agent_id }}</el-descriptions-item>
         <el-descriptions-item label="Git 仓库">{{ build.git_repository }}</el-descriptions-item>

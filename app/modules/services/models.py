@@ -23,8 +23,6 @@ services = Table(
     Column("id", String(64), primary_key=True),
     Column("project_id", String(64), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True),
     Column("name", String(100), nullable=False),
-    Column("default_agent_id", String(200), nullable=False),
-    Column("container_name", String(200), nullable=False),
     Column(
         "image_repository_id",
         String(64),
@@ -43,12 +41,6 @@ services = Table(
     Column("multi_platform_build_enabled", Boolean, nullable=False, default=False),
     Column("build_platforms", JSON, nullable=False, default=list),
     Column("build_timeout_minutes", Integer, nullable=False, default=10),
-    Column("ports", JSON, nullable=False, default=list),
-    Column("env", JSON, nullable=False, default=list),
-    Column("volumes", JSON, nullable=False, default=list),
-    Column("memory_limit_mb", Integer, nullable=False, default=0),
-    Column("cpu_limit", Float, nullable=False, default=0),
-    Column("restart_policy", String(80), nullable=False, default="unless-stopped"),
     Column("health_check_port", Integer, nullable=False, default=0),
     Column("health_check_path", Text, nullable=False, default="/"),
     Column("health_check_timeout_seconds", Integer, nullable=False),
@@ -56,6 +48,7 @@ services = Table(
     Column("health_check_retries", Integer, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("project_id", "name", name="uq_service_project_name"),
 )
 
 service_networks = Table(
@@ -80,13 +73,16 @@ service_environments = Table(
     Column("ports", JSON, nullable=False, default=list),
     Column("env", JSON, nullable=False, default=list),
     Column("volumes", JSON, nullable=False, default=list),
-    Column("memory_limit_mb", Integer, nullable=False, default=0),
-    Column("cpu_limit", Float, nullable=False, default=0),
+    Column("memory_limit_mb", Integer, nullable=False, default=1024),
+    Column("cpu_limit", Float, nullable=False, default=2),
     Column("restart_policy", String(80), nullable=False, default="unless-stopped"),
-    Column("enabled", Boolean, nullable=False, default=True),
+    Column("branch_tracking_enabled", Boolean, nullable=False, default=False),
+    Column("branch_match_operator", String(20), nullable=False, default="is"),
+    Column("branch_match_values", JSON, nullable=False, default=list),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
-    UniqueConstraint("service_id", "environment_name"),
+    UniqueConstraint("service_id", "environment_name", name="uq_service_environment"),
+    UniqueConstraint("agent_id", "container_name", name="uq_service_environment_runtime_target"),
 )
 
 service_environment_networks = Table(

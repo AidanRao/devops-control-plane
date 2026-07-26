@@ -22,6 +22,7 @@ from ..infrastructure.github import GitHubAppClient
 from ..modules.image_builds.prechecks import BuildPrecheckService, InMemoryBuildPrecheckStore
 from ..infrastructure.redis import BuildNumberStore, RedisBuildNumberStore, UnavailableBuildNumberStore
 from ..modules.deployments.repository import PostgresDeploymentRepository
+from ..modules.deliveries.repository import DeliveryRepository
 from ..modules.image_builds.repository import PostgresImageBuildRepository
 from ..modules.projects.repository import (
     PostgresProjectEnvironmentRepository,
@@ -36,6 +37,7 @@ from ..infrastructure.agent_execution import DurableAgentCommandExecutor
 from ..modules.deployments.runner import DockerDeploymentRunner
 from ..modules.image_builds.runner import DockerImageBuildRunner
 from ..modules.deployments.service import DeploymentService
+from ..modules.deliveries.service import DeliveryService
 from ..modules.image_builds.service import ImageBuildService
 from ..modules.projects.service import ProjectEnvironmentService, ProjectNetworkService, ProjectService
 from ..modules.services.service import ServiceService
@@ -95,6 +97,10 @@ class ApplicationProvider(Provider):
     @provide
     def deployment_repository(self, factory: sessionmaker) -> PostgresDeploymentRepository:
         return PostgresDeploymentRepository(factory)
+
+    @provide
+    def delivery_repository(self, factory: sessionmaker) -> DeliveryRepository:
+        return DeliveryRepository(factory)
 
     @provide
     def image_build_repository(self, factory: sessionmaker) -> PostgresImageBuildRepository:
@@ -303,6 +309,21 @@ class ApplicationProvider(Provider):
             image_registry_service=image_registry_service,
             github_credentials=github_client,
             build_number_store=build_number_store,
+        )
+
+    @provide
+    def delivery_service(
+        self,
+        repository: DeliveryRepository,
+        image_build_service: ImageBuildService,
+        deployment_service: DeploymentService,
+        service_environment_repository: PostgresServiceEnvironmentRepository,
+    ) -> DeliveryService:
+        return DeliveryService(
+            repository,
+            image_build_service,
+            deployment_service,
+            service_environment_repository,
         )
 
     @provide

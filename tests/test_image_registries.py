@@ -3,7 +3,7 @@ import asyncio
 import json
 import time
 from base64 import b64encode
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlparse
 
@@ -37,6 +37,7 @@ from app.modules.image_registries.repository import PostgresImageRegistryReposit
 from app.modules.image_registries.service import ImageRegistryService
 from unittest.mock import patch
 from app.bootstrap import router as routes
+from app.bootstrap.presenters import _image_tag_view
 
 
 class RegistryClientErrorTests(unittest.TestCase):
@@ -45,6 +46,26 @@ class RegistryClientErrorTests(unittest.TestCase):
 
 
 class ImageRegistryApiTests(unittest.TestCase):
+
+    def test_image_tag_view_includes_platform_updated_at(self) -> None:
+        updated_at = datetime(2026, 7, 17, 9, 30, tzinfo=timezone.utc)
+        view = _image_tag_view(
+            ImageTag(
+                id="tag-1",
+                repository_id="repository-1",
+                tag="latest",
+                platforms=[
+                    ImagePlatformMetadata(
+                        digest="sha256:tag",
+                        platform="linux/amd64",
+                        size_bytes=1024,
+                        updated_at=updated_at,
+                    )
+                ],
+            )
+        )
+
+        self.assertEqual(view.platforms[0].updated_at, updated_at)
 
     def test_registry_delete_route_is_not_registered(self) -> None:
         registered = {
@@ -685,9 +706,14 @@ class TencentTcrPersonalRegistryClientTests(unittest.TestCase):
             requests.append(request)
             return FakeHttpResponse(
                 b'{"Response":{"RequestId":"req-1","Data":{"TagInfo":['
-                b'{"TagName":"v1","Digest":"sha256:abc","SizeByte":2048,'
+                b'{"Id":2089896,"TagName":"latest",'
+                b'"TagId":"sha256:ad207667c53d9739f1f6c2d0f9eedf",'
+                b'"ImageId":"sha256:db8493d07bbb3b91e989466825393fed",'
+                b'"Size":"128 MB","SizeByte":128152591,'
                 b'"OS":"linux","Architecture":"amd64",'
-                b'"CreationTime":"2026-07-02T10:00:00Z"}]}}}'
+                b'"CreationTime":"2019-10-17 15:59:30 +0800 CST",'
+                b'"UpdateTime":"2019-10-24 14:20:55 +0800 CST",'
+                b'"PushTime":"2019-10-24 14:20:51 +0800 CST"}]}}}'
             )
 
         tags = TencentTcrPersonalRegistryClient(
@@ -703,13 +729,36 @@ class TencentTcrPersonalRegistryClientTests(unittest.TestCase):
         self.assertNotIn("Namespace", body)
         self.assertEqual(body["Limit"], 100)
         self.assertEqual(body["Offset"], 0)
-        self.assertEqual([tag.tag for tag in tags], ["v1"])
-        self.assertEqual(tags[0].platforms[0].digest, "sha256:abc")
+        self.assertEqual([tag.tag for tag in tags], ["latest"])
+        self.assertEqual(
+            tags[0].platforms[0].digest,
+            "sha256:ad207667c53d9739f1f6c2d0f9eedf",
+        )
         self.assertEqual(tags[0].platforms[0].platform, "linux/amd64")
-        self.assertEqual(tags[0].platforms[0].size_bytes, 2048)
+        self.assertEqual(tags[0].platforms[0].size_bytes, 128152591)
         self.assertEqual(
             tags[0].platforms[0].created_at,
-            datetime(2026, 7, 2, 10, 0, tzinfo=timezone.utc),
+            datetime(
+                2019,
+                10,
+                17,
+                15,
+                59,
+                30,
+                tzinfo=timezone(timedelta(hours=8)),
+            ),
+        )
+        self.assertEqual(
+            tags[0].platforms[0].updated_at,
+            datetime(
+                2019,
+                10,
+                24,
+                14,
+                20,
+                51,
+                tzinfo=timezone(timedelta(hours=8)),
+            ),
         )
 
 
@@ -922,6 +971,7 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
                 platform="linux/amd64",
                 size_bytes=100,
                 created_at=datetime(2026, 6, 23, 10, 0, tzinfo=timezone.utc),
+                updated_at=datetime(2026, 6, 24, 10, 0, tzinfo=timezone.utc),
             ),
             ImagePlatformMetadata(
                 digest="sha256:armv7",
@@ -1260,11 +1310,35 @@ class ImageRegistryServiceTests(unittest.TestCase):
         self.assertEqual(client.created_remote_repositories, ["worker"])
         self.assertEqual(client.deleted_remote_repositories, ["api"])
 
+    def test_create_repository_immediately_syncs_tag_metadata(self) -> None:
+        registry = self.service.create_registry(
+            "Tencent",
+            "tencent_tcr_personal",
+            "ccr.ccs.tencentyun.com",
+        )
+        namespace = self.service.create_namespace(
+            registry.id,
+            "team",
+            "client-id",
+            "client-secret",
+        )
+
+        image_repository = self.service.create_repository(namespace.id, "api")
+
+        self.assertIsNotNone(image_repository.last_synced_at)
+        self.assertEqual(
+            [tag.tag for tag in self.service.list_tags(image_repository.id)],
+            ["latest"],
+        )
+
     def test_sync_namespace_repositories_imports_missing_remote_repositories(self) -> None:
         holder = {}
         self.service.client_factory = lambda registry: holder.setdefault(
             "client",
-            FakeRegistryClient([], remote_repositories=["api", "worker"]),
+            FakeRegistryClient(
+                [ImageTagMetadata(tag="latest")],
+                remote_repositories=["api", "worker"],
+            ),
         )
         registry = self.service.create_registry(
             "Tencent",
@@ -1284,6 +1358,11 @@ class ImageRegistryServiceTests(unittest.TestCase):
         self.assertEqual(result.created_count, 1)
         self.assertEqual(result.existing_count, 1)
         self.assertEqual([item.name for item in result.repositories], ["worker"])
+        self.assertIsNotNone(result.repositories[0].last_synced_at)
+        self.assertEqual(
+            [tag.tag for tag in self.service.list_tags(result.repositories[0].id)],
+            ["latest"],
+        )
         self.assertEqual(self.service.get_repository(existing.id).name, "api")
 
     def test_failed_namespace_check_does_not_create_or_update_namespace(self) -> None:

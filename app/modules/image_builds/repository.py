@@ -50,6 +50,7 @@ class ImageBuildRepository(Protocol):
         trigger_type: str = "Manual",
         trigger_ref: str = "",
         trigger_payload: Optional[dict] = None,
+        delivery_run_id: Optional[str] = None,
         status: str = "Pending",
     ) -> ImageBuild:
         ...
@@ -128,6 +129,7 @@ class PostgresImageBuildRepository:
                     trigger_type=build.trigger_type,
                     trigger_ref=build.trigger_ref,
                     trigger_payload=dict(build.trigger_payload or {}),
+                    delivery_run_id=build.delivery_run_id,
                     status=build.status,
                     created_at=build.created_at,
                     updated_at=build.updated_at,
@@ -170,6 +172,7 @@ class PostgresImageBuildRepository:
         trigger_type: str = "Manual",
         trigger_ref: str = "",
         trigger_payload: Optional[dict] = None,
+        delivery_run_id: Optional[str] = None,
         status: str = "Pending",
     ) -> ImageBuild:
         build = ImageBuild(
@@ -190,6 +193,7 @@ class PostgresImageBuildRepository:
             trigger_type=trigger_type,
             trigger_ref=trigger_ref,
             trigger_payload=dict(trigger_payload or {}),
+            delivery_run_id=delivery_run_id,
             status=status,
         )
         return self.save_build(build)
@@ -237,6 +241,7 @@ class PostgresImageBuildRepository:
             trigger_type=row.get("trigger_type") or "Manual",
             trigger_ref=row.get("trigger_ref") or "",
             trigger_payload=dict(row.get("trigger_payload") or {}),
+            delivery_run_id=row.get("delivery_run_id"),
             status=row["status"],
             steps=[self._build_step(step_row) for step_row in step_rows],
             created_at=row["created_at"],
@@ -258,5 +263,4 @@ class PostgresImageBuildRepository:
             finished_at=row["finished_at"],
             exit_code=row["exit_code"],
         )
-
 

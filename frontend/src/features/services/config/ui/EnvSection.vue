@@ -26,12 +26,12 @@ import {
   Trash2,
   UploadCloud,
 } from 'lucide-vue-next'
-import type { DockerService, ServiceEnvironmentVariable } from '@/entities/service'
+import type { ServiceEnvironment, ServiceEnvironmentVariable } from '@/entities/service'
 import type { EnvRow, EnvRowInput } from '@/features/services/config/model/serviceConfigForm'
 import { parseDotEnv } from '@/features/services/config/model/parseDotEnv'
 
 const props = defineProps<{
-  service: DockerService
+  service: ServiceEnvironment
   environmentName: string
   editing: boolean
   saving: boolean

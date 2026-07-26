@@ -1,10 +1,10 @@
 from .base import metadata
 
-__all__ = ["SessionLocal", "engine", "init_database", "metadata"]
+__all__ = ["SessionLocal", "engine", "metadata"]
 
 
 def __getattr__(name: str):
-    if name in {"SessionLocal", "engine", "init_database"}:
+    if name in {"SessionLocal", "engine"}:
         from . import session
 
         return getattr(session, name)

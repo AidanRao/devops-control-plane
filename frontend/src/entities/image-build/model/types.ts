@@ -37,6 +37,7 @@ export interface ImageBuild {
   trigger_type: string
   trigger_ref: string
   trigger_payload: Record<string, unknown>
+  delivery_run_id?: string | null
   status: string
   steps: ImageBuildStep[]
   created_at: string

@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
+import { ArrowLeft, CopyDocument, Refresh } from '@element-plus/icons-vue'
 import {
   fetchImageRepositoryDetail,
   fetchImageTags,
@@ -12,8 +12,11 @@ import {
 } from '@/entities/image-registry'
 import {
   buildImageTagRows,
+  paginateImageTags,
   type ImageTagRow,
 } from '@/features/image-registries/repository-detail/model/tagRows'
+import { useCopyText } from '@/shared/lib/clipboard'
+import { formatAbsoluteTime } from '@/shared/lib/time'
 
 const props = defineProps<{ repositoryId: string }>()
 const router = useRouter()
@@ -22,7 +25,13 @@ const tags = ref<ImageTag[]>([])
 const loading = ref(false)
 const syncing = ref(false)
 const notFound = ref(false)
-const tagRows = computed(() => buildImageTagRows(tags.value))
+const currentPage = ref(1)
+const pageSize = ref(10)
+const pageSizeOptions = [5, 10, 15]
+const tagRows = computed(() => buildImageTagRows(
+  paginateImageTags(tags.value, currentPage.value, pageSize.value),
+))
+const { copyText } = useCopyText()
 
 function errorMessage(error: any, fallback: string) {
   const detail = error?.response?.data?.detail
@@ -34,6 +43,7 @@ function errorMessage(error: any, fallback: string) {
 async function loadPage() {
   loading.value = true
   notFound.value = false
+  currentPage.value = 1
   try {
     ;[detail.value, tags.value] = await Promise.all([
       fetchImageRepositoryDetail(props.repositoryId),
@@ -51,6 +61,7 @@ async function syncTags() {
   syncing.value = true
   try {
     tags.value = await syncImageTags(props.repositoryId)
+    currentPage.value = 1
     ElMessage.success('Tag 已同步')
   } catch (error) {
     ElMessage.error(errorMessage(error, '同步 Tag 失败'))
@@ -59,8 +70,12 @@ async function syncTags() {
   }
 }
 
+function changePageSize() {
+  currentPage.value = 1
+}
+
 function tagSpanMethod({ row, columnIndex }: { row: ImageTagRow; columnIndex: number }) {
-  if (columnIndex !== 0) return [1, 1]
+  if (columnIndex !== 0 && columnIndex !== 5) return [1, 1]
   return row.tagRowspan ? [row.tagRowspan, 1] : [0, 0]
 }
 
@@ -70,8 +85,17 @@ function formatSize(bytes: number) {
   return `${megabytes >= 10 ? megabytes.toFixed(1) : megabytes.toFixed(2)} MB`
 }
 
-function formatTime(value?: string | null) {
-  return value ? new Date(value).toLocaleString() : '-'
+function imageAddress(tag: string) {
+  return `${detail.value?.repository.full_name}:${tag}`
+}
+
+async function copyImageAddress(tag: string) {
+  try {
+    await copyText(imageAddress(tag))
+    ElMessage.success(`已复制 ${tag} 的镜像地址`)
+  } catch {
+    ElMessage.error('复制失败，请手动复制镜像地址')
+  }
 }
 
 onMounted(loadPage)
@@ -86,21 +110,109 @@ watch(() => props.repositoryId, loadPage)
 
     <template v-else-if="detail">
       <header class="detail-header">
-        <div>
-          <button class="back-link" @click="router.push({ name: 'image-registries' })">
-            <el-icon><ArrowLeft /></el-icon> 镜像仓库
-          </button>
-          <div class="breadcrumb">{{ detail.registry.name }} / {{ detail.namespace.name }}</div>
+        <button class="back-link" @click="router.push({ name: 'image-registries' })">
+          <el-icon><ArrowLeft /></el-icon> 返回镜像仓库
+        </button>
+        <el-button class="sync-button" :icon="Refresh" :loading="syncing" @click="syncTags">
+          同步 Tag
+        </el-button>
+      </header>
+
+      <section class="repository-hero">
+        <div class="repository-title">
+          <div class="breadcrumb">
+            <span>{{ detail.registry.name }}</span><i>/</i><span>{{ detail.namespace.name }}</span>
+          </div>
           <h1>{{ detail.repository.name }}</h1>
           <code>{{ detail.repository.full_name }}</code>
         </div>
-        <el-button type="primary" :icon="Refresh" :loading="syncing" @click="syncTags">同步 Tag</el-button>
-      </header>
+        <div class="repository-stats">
+          <div><strong>{{ tags.length }}</strong><span>镜像 Tag</span></div>
+          <div><strong>{{ detail.services.length }}</strong><span>关联服务</span></div>
+          <div class="sync-time">
+            <strong>{{ formatAbsoluteTime(detail.repository.last_synced_at) }}</strong>
+            <span>最近同步</span>
+          </div>
+        </div>
+      </section>
 
-      <div class="detail-grid">
+      <div class="detail-content">
+        <section class="panel tags-panel">
+          <div class="panel-head tag-panel-head">
+            <div>
+              <h2>镜像版本</h2>
+              <p class="panel-description">浏览镜像构建信息，快捷复制可直接拉取的完整地址。</p>
+            </div>
+            <span class="count-badge">{{ tags.length }}</span>
+          </div>
+          <el-table
+            :data="tagRows"
+            row-key="key"
+            :span-method="tagSpanMethod"
+            class="tag-table"
+            empty-text="暂无 Tag，点击右上角同步"
+          >
+            <el-table-column
+              prop="tag"
+              label="Tag"
+              min-width="180"
+              class-name="tag-cell"
+            >
+              <template #default="{ row }">
+                <strong class="tag-name">{{ row.tag }}</strong>
+              </template>
+            </el-table-column>
+            <el-table-column label="平台" min-width="140">
+              <template #default="{ row }"><span class="platform-value">{{ row.platform }}</span></template>
+            </el-table-column>
+            <el-table-column label="大小" width="110">
+              <template #default="{ row }">{{ formatSize(row.size_bytes) }}</template>
+            </el-table-column>
+            <el-table-column label="创建时间" min-width="180">
+              <template #default="{ row }"><span class="time-value">{{ formatAbsoluteTime(row.created_at) }}</span></template>
+            </el-table-column>
+            <el-table-column label="修改时间" min-width="180">
+              <template #default="{ row }"><span class="time-value">{{ formatAbsoluteTime(row.updated_at) }}</span></template>
+            </el-table-column>
+            <el-table-column label="操作" width="136" align="right" fixed="right">
+              <template #default="{ row }">
+                <el-button class="copy-button" :icon="CopyDocument" @click="copyImageAddress(row.tag)">
+                  复制地址
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <footer v-if="tags.length" class="tag-pagination">
+            <span class="pagination-summary">共 {{ tags.length }} 个 Tag</span>
+            <div class="pagination-controls">
+              <el-select
+                v-model="pageSize"
+                class="page-size-select"
+                size="small"
+                aria-label="每页显示数量"
+                @change="changePageSize"
+              >
+                <el-option
+                  v-for="size in pageSizeOptions"
+                  :key="size"
+                  :label="`${size} 条 / 页`"
+                  :value="size"
+                />
+              </el-select>
+              <el-pagination
+                v-model:current-page="currentPage"
+                :page-size="pageSize"
+                :total="tags.length"
+                layout="prev, pager, next"
+                small
+              />
+            </div>
+          </footer>
+        </section>
+
         <section class="panel services-panel">
-          <div class="panel-head">
-            <div><p class="panel-kicker">USAGE</p><h2>关联服务</h2></div>
+          <div class="panel-head services-head">
+            <div><h2>关联服务</h2><p class="panel-description">正在使用此镜像仓库的服务。</p></div>
             <span class="count-badge">{{ detail.services.length }}</span>
           </div>
           <div v-if="detail.services.length" class="service-list">
@@ -115,36 +227,7 @@ watch(() => props.repositoryId, loadPage)
               <span class="service-arrow">→</span>
             </router-link>
           </div>
-          <el-empty v-else :image-size="72" description="暂无关联服务" />
-        </section>
-
-        <section class="panel tags-panel">
-          <div class="panel-head">
-            <div><p class="panel-kicker">ARTIFACTS</p><h2>镜像版本</h2></div>
-            <span class="count-badge">{{ tags.length }}</span>
-          </div>
-          <el-table
-            :data="tagRows"
-            row-key="key"
-            :span-method="tagSpanMethod"
-            stripe
-            border
-            class="tag-table"
-          >
-            <el-table-column
-              prop="tag"
-              label="Tag"
-              min-width="150"
-              class-name="tag-cell"
-            />
-            <el-table-column prop="platform" label="Platform" min-width="150" />
-            <el-table-column label="Size" width="120">
-              <template #default="{ row }">{{ formatSize(row.size_bytes) }}</template>
-            </el-table-column>
-            <el-table-column label="Build Time" min-width="190">
-              <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
-            </el-table-column>
-          </el-table>
+          <div v-else class="services-empty">暂无关联服务</div>
         </section>
       </div>
     </template>
@@ -152,33 +235,77 @@ watch(() => props.repositoryId, loadPage)
 </template>
 
 <style scoped>
-.detail-page { min-height: 100%; padding: 28px; background: #f4f7fb; color: #172033; }
-.detail-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 22px; }
-.back-link { display: inline-flex; align-items: center; gap: 5px; margin: 0 0 14px; padding: 0; border: 0; background: none; color: #64748b; cursor: pointer; }
-.back-link:hover { color: #2563eb; }
-.breadcrumb { margin-bottom: 5px; color: #8a97aa; font-size: 12px; }
-h1 { margin: 0 0 8px; font-size: 28px; letter-spacing: -.02em; }
-code { color: #475569; font-family: var(--app-font-mono); font-size: 13px; }
-.detail-grid { display: grid; grid-template-columns: minmax(260px, 30%) minmax(0, 1fr); gap: 18px; align-items: start; }
-.panel { overflow: hidden; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; box-shadow: 0 10px 28px rgba(15, 23, 42, .04); }
-.panel-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px; border-bottom: 1px solid #edf1f6; }
-.panel-kicker { margin: 0 0 4px; color: #2563eb; font-size: 10px; font-weight: 800; letter-spacing: .14em; }
-h2 { margin: 0; font-size: 16px; }
-.count-badge { min-width: 25px; height: 25px; display: grid; place-items: center; border-radius: 999px; color: #475569; background: #eef2f7; font-size: 12px; font-weight: 700; }
-.service-list { display: grid; gap: 8px; padding: 12px; }
-.service-item { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px; border: 1px solid #edf1f6; border-radius: 9px; color: inherit; text-decoration: none; transition: border-color .15s, transform .15s; }
-.service-item:hover { border-color: #bfdbfe; transform: translateY(-1px); }
-.service-avatar { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 9px; color: #1d4ed8; background: #dbeafe; font-weight: 800; }
+.detail-page { min-height: 100%; padding: 24px 30px 48px; background: #f5f7fa; color: #27272a; }
+.detail-header { display: flex; align-items: center; justify-content: space-between; width: min(1180px, 100%); margin: 0 auto 16px; }
+.back-link { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; color: #52525b; background: none; font-size: 13px; cursor: pointer; }
+.back-link:hover { color: #18181b; }
+.sync-button { min-height: 32px; padding: 0 12px; color: #18181b; background: #fff; border-color: #e4e4e7; border-radius: 8px; box-shadow: 0 1px 2px rgb(0 0 0 / 4%); }
+.sync-button:hover, .sync-button:focus { color: #18181b; background: #fafafa; border-color: #d4d4d8; }
+.repository-hero { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 28px; width: min(1180px, 100%); box-sizing: border-box; margin: 0 auto 20px; padding: 24px; border: 1px solid #eaeaea; border-radius: 10px; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 2%); }
+.repository-title { min-width: 0; }
+.breadcrumb { display: flex; align-items: center; gap: 7px; margin-bottom: 7px; color: #71717a; font-size: 12px; }
+.breadcrumb i { color: #a1a1aa; font-style: normal; }
+h1 { margin: 0 0 9px; color: #18181b; font-size: 24px; font-weight: 600; line-height: 1.2; letter-spacing: -.025em; }
+code { display: block; overflow: hidden; color: #52525b; font-family: var(--app-font-mono); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.repository-stats { display: flex; align-items: stretch; }
+.repository-stats > div { min-width: 86px; display: flex; flex-direction: column; justify-content: center; gap: 5px; padding: 3px 18px; }
+.repository-stats > div + div { border-left: 1px solid #e4e4e7; }
+.repository-stats strong { color: #18181b; font-size: 16px; font-weight: 600; line-height: 1; }
+.repository-stats span { color: #71717a; font-size: 11px; }
+.repository-stats .sync-time { min-width: 172px; }
+.repository-stats .sync-time strong { font-size: 12px; font-weight: 500; }
+.detail-content { width: min(1180px, 100%); display: grid; gap: 20px; margin: 0 auto; }
+.panel { overflow: hidden; background: #fff; border: 1px solid #eaeaea; border-radius: 10px; box-shadow: 0 1px 2px rgb(0 0 0 / 2%); }
+.panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 24px; border-bottom: 1px solid #eaeaea; }
+.tag-panel-head { min-height: auto; }
+h2 { margin: 0; color: #18181b; font-size: 17px; font-weight: 600; line-height: 1.35; letter-spacing: -.01em; }
+.panel-description { max-width: 720px; margin: 8px 0 0; color: #52525b; font-size: 13px; line-height: 1.6; }
+.count-badge { min-width: 26px; height: 26px; display: grid; place-items: center; box-sizing: border-box; padding: 0 7px; color: #52525b; background: #f4f4f5; border: 1px solid #e4e4e7; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.tag-table { border: 0; }
+:deep(.tag-table th.el-table__cell) { height: 42px; padding: 0; color: #71717a; background: #fafafa; font-size: 12px; font-weight: 500; }
+:deep(.tag-table td.el-table__cell) { height: 52px; padding: 6px 0; color: #3f3f46; border-bottom-color: #eaeaea; font-size: 12px; }
+:deep(.tag-table .cell) { padding: 0 16px; }
+:deep(.tag-table .el-table__row:hover > td.el-table__cell) { background: #fafafa; }
+.tag-name { display: block; overflow: hidden; color: #27272a; font-family: var(--app-font-mono); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.platform-value { color: #3f3f46; font-family: var(--app-font-mono); font-size: 12px; }
+.time-value { color: #52525b; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.copy-button { min-height: 32px; padding: 0 12px; color: #18181b; background: #fff; border-color: #e4e4e7; border-radius: 8px; box-shadow: 0 1px 2px rgb(0 0 0 / 4%); font-size: 12px; font-weight: 500; }
+.copy-button:hover, .copy-button:focus { color: #18181b; background: #fafafa; border-color: #d4d4d8; }
+.tag-pagination { min-height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 16px; box-sizing: border-box; padding: 10px 16px 10px 24px; background: #fafafa; border-top: 1px solid #eaeaea; }
+.pagination-summary { color: #71717a; font-size: 12px; }
+.pagination-controls { display: flex; align-items: center; gap: 12px; }
+.page-size-select { width: 104px; }
+:deep(.page-size-select .el-select__wrapper) { min-height: 32px; border-radius: 8px; box-shadow: 0 0 0 1px #e4e4e7 inset; }
+:deep(.tag-pagination .el-pager li),
+:deep(.tag-pagination .btn-prev),
+:deep(.tag-pagination .btn-next) { color: #52525b; background: transparent; border-radius: 6px; }
+:deep(.tag-pagination .el-pager li.is-active) { color: #fff; background: #18181b; }
+.services-head { padding-top: 20px; padding-bottom: 20px; }
+.service-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; padding: 16px 24px 24px; }
+.service-item { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 11px 12px; color: inherit; background: #fff; border: 1px solid #e4e4e7; border-radius: 8px; box-shadow: 0 1px 2px rgb(0 0 0 / 2%); text-decoration: none; transition: border-color .15s, background .15s; }
+.service-item:hover { border-color: #d4d4d8; background: #fafafa; }
+.service-avatar { width: 36px; height: 36px; display: grid; place-items: center; color: #3f3f46; background: #f4f4f5; border-radius: 8px; font-weight: 600; }
 .service-item > span:nth-child(2) { min-width: 0; display: grid; gap: 3px; }
 .service-item strong, .service-item small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.service-item strong { font-size: 13px; }
-.service-item small { color: #8491a5; font-size: 12px; }
-.service-arrow { color: #94a3b8; }
-.tag-table { border: 0; }
-:deep(.tag-table .tag-cell) { font-family: var(--app-font-mono); font-weight: 650; }
-@media (max-width: 900px) { .detail-grid { grid-template-columns: 1fr; } }
+.service-item strong { color: #27272a; font-size: 13px; }
+.service-item small { color: #71717a; font-size: 11px; }
+.service-arrow { color: #a1a1aa; }
+.services-empty { padding: 22px; color: #71717a; font-size: 12px; text-align: center; }
+@media (max-width: 1000px) {
+  .repository-hero { grid-template-columns: minmax(0, 1fr); }
+  .repository-stats { justify-self: stretch; }
+  .repository-stats > div { flex: 1; }
+}
 @media (max-width: 640px) {
   .detail-page { padding: 18px 12px; }
-  .detail-header { align-items: flex-start; flex-direction: column; }
+  .repository-hero { padding: 20px; }
+  .repository-stats { overflow-x: auto; }
+  .repository-stats > div { min-width: 85px; padding: 10px 12px; }
+  .repository-stats .sync-time { min-width: 170px; }
+  .panel-head { padding: 20px; }
+  .panel-description { max-width: 260px; }
+  .service-list { padding: 12px 20px 20px; }
+  .tag-pagination { align-items: flex-start; flex-direction: column; padding: 12px 20px; }
+  .pagination-controls { width: 100%; justify-content: space-between; }
 }
 </style>

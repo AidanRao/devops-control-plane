@@ -2,12 +2,12 @@
 import { computed } from 'vue'
 import { ElButton, ElInput } from 'element-plus'
 import { Delete, Plus } from '@element-plus/icons-vue'
-import type { DockerService } from '@/entities/service'
+import type { ServiceEnvironment } from '@/entities/service'
 import type { VolumeRow } from '@/features/services/config/model/serviceConfigForm'
 import SettingsCard from './SettingsCard.vue'
 
 const props = defineProps<{
-  service: DockerService
+  service: ServiceEnvironment
   editing: boolean
   saving: boolean
   form: { volumes: VolumeRow[] }

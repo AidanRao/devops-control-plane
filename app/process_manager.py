@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import signal
 import subprocess
 import sys
@@ -8,6 +9,19 @@ import time
 
 
 SHUTDOWN_TIMEOUT_SECONDS = 10
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _migration_command() -> list[str]:
+    return [
+        sys.executable,
+        "-m",
+        "alembic",
+        "-c",
+        str(PROJECT_ROOT / "alembic.ini"),
+        "upgrade",
+        "head",
+    ]
 
 
 def _commands() -> list[list[str]]:
@@ -18,15 +32,15 @@ def _commands() -> list[list[str]]:
     # low-memory hosts.  Operators can opt in to more workers explicitly.
     concurrency = os.getenv("CELERY_WORKER_CONCURRENCY", "1")
     api_command = [
-            sys.executable,
-            "-m",
-            "uvicorn",
-            "app.main:app",
-            "--host",
-            "0.0.0.0",
-            "--port",
-            port,
-        ]
+        sys.executable,
+        "-m",
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        port,
+    ]
     if os.getenv("UVICORN_RELOAD", "").lower() in {"1", "true", "yes", "on"}:
         api_command.append("--reload")
     return [
@@ -46,6 +60,16 @@ def _commands() -> list[list[str]]:
 
 
 def main() -> int:
+    migration = subprocess.run(_migration_command(), check=False)
+    if migration.returncode != 0:
+        print(
+            f"[process-manager] database migration failed with code "
+            f"{migration.returncode}; child processes were not started",
+            file=sys.stderr,
+            flush=True,
+        )
+        return migration.returncode if migration.returncode > 0 else 1
+
     processes: list[subprocess.Popen[bytes]] = []
     try:
         for command in _commands():

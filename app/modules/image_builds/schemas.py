@@ -41,6 +41,7 @@ class ImageBuildView(BaseModel):
     trigger_type: str = "Manual"
     trigger_ref: str = ""
     trigger_payload: dict = Field(default_factory=dict)
+    delivery_run_id: Optional[str] = None
     status: str
     steps: List[ImageBuildStepView] = Field(default_factory=list)
     created_at: datetime

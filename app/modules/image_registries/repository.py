@@ -489,19 +489,21 @@ class PostgresImageRegistryRepository:
             "platform": item.platform,
             "size_bytes": item.size_bytes,
             "created_at": item.created_at.isoformat() if item.created_at else None,
+            "updated_at": item.updated_at.isoformat() if item.updated_at else None,
         }
 
     @staticmethod
     def _platform(item: dict[str, object]) -> ImagePlatformMetadata:
         created_at = item.get("created_at")
+        updated_at = item.get("updated_at")
         return ImagePlatformMetadata(
             digest=str(item.get("digest") or ""),
             platform=str(item.get("platform") or "-"),
             size_bytes=int(item.get("size_bytes") or 0),
             created_at=datetime.fromisoformat(str(created_at)) if created_at else None,
+            updated_at=datetime.fromisoformat(str(updated_at)) if updated_at else None,
         )
 
     @staticmethod
     def _aware_datetime(value: datetime) -> datetime:
         return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-

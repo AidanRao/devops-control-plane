@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 from datetime import datetime, timezone
 from typing import Callable
 from urllib.error import HTTPError, URLError
@@ -160,16 +161,25 @@ class TencentTcrPersonalRegistryClient:
             item.get("SizeByte") or item.get("Size") or item.get("ImageSize") or 0
         )
         created_at = self._parse_datetime(
-            item.get("CreationTime") or item.get("CreatedAt") or item.get("UpdateTime")
+            item.get("CreationTime") or item.get("CreatedAt")
+        )
+        updated_at = self._parse_datetime(
+            item.get("PushTime") or item.get("UpdateTime") or item.get("UpdatedAt")
         )
         return ImageTagMetadata(
             tag=self._tag_name(item),
             platforms=[
                 ImagePlatformMetadata(
-                    digest=str(item.get("Digest") or ""),
+                    digest=str(
+                        item.get("TagId")
+                        or item.get("Digest")
+                        or item.get("ImageId")
+                        or ""
+                    ),
                     platform=self._platform(item),
                     size_bytes=size,
                     created_at=created_at,
+                    updated_at=updated_at,
                 )
             ],
         )
@@ -221,8 +231,13 @@ class TencentTcrPersonalRegistryClient:
     def _parse_datetime(value) -> datetime | None:
         if not value:
             return None
+        normalized = re.sub(
+            r"([+-]\d{2}:?\d{2})\s+[A-Za-z]{2,5}$",
+            r"\1",
+            str(value).strip(),
+        )
         try:
-            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(normalized.replace("Z", "+00:00"))
         except ValueError:
             return None
         return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)

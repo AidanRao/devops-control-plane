@@ -7,7 +7,7 @@ import {
   fetchContainerStatus,
   fetchService,
   deleteServiceEnvironment,
-  enableServiceEnvironment,
+  createServiceEnvironment,
   restartServiceContainer,
   stopServiceContainer,
   updateService,
@@ -15,7 +15,7 @@ import {
   type ContainerLogs,
   type ContainerStatus,
   type DockerService,
-  type EnableServiceEnvironmentPayload,
+  type CreateServiceEnvironmentPayload,
   type ServiceEnvironment,
 } from '@/entities/service'
 import { createDeployment, fetchDeployments, type Deployment } from '@/entities/deployment'
@@ -42,17 +42,19 @@ import ServiceHeader from '@/widgets/service-detail/ui/ServiceHeader.vue'
 import BuildsTab from '@/widgets/service-detail/ui/tabs/BuildsTab.vue'
 import ConfigTab from '@/widgets/service-detail/ui/tabs/ConfigTab.vue'
 import DeployTab from '@/widgets/service-detail/ui/tabs/DeployTab.vue'
+import DeliveryTab from '@/widgets/service-detail/ui/tabs/DeliveryTab.vue'
 import OverviewTab from '@/widgets/service-detail/ui/tabs/OverviewTab.vue'
 import RuntimeTab from '@/widgets/service-detail/ui/tabs/RuntimeTab.vue'
 import '@/widgets/service-detail/styles/serviceDetail.css'
 import {
-  applyServiceConfigForm,
+  applyServiceCreateForm,
   createEnvRow,
   createPortRow,
-  createServiceConfigForm,
+  createServiceCreateForm,
   createVolumeRow,
   serviceConfigFormToEnvironmentPayload,
-  serviceConfigFormToPayload,
+  serviceConfigFormToDefinitionPayload,
+  type ServiceConfigSectionKey,
 } from '@/features/services/config/model/serviceConfigForm'
 import type { EnvRowInput } from '@/features/services/config/model/serviceConfigForm'
 import { resolveBuildBranch } from '@/features/services/create/model/serviceCreateWizard'
@@ -100,20 +102,27 @@ const deployEnvironmentName = ref('')
 const buildBranch = ref('main')
 const buildTag = ref('')
 const buildTagMode = ref<'Auto' | 'Manual'>('Auto')
-const editingSection = ref('') // 当前正在编辑的区块名称，空字符串表示未编辑
+const editingSection = ref<ServiceConfigSectionKey | ''>('')
 
-const configForm = reactive(createServiceConfigForm())
-const environmentScopedSections = new Set(['environment-basic', 'ports', 'env', 'volumes'])
+const configForm = reactive(createServiceCreateForm())
+const environmentScopedSections = new Set<ServiceConfigSectionKey>([
+  'environment-basic',
+  'branch-tracking',
+  'ports',
+  'env',
+  'volumes',
+])
 
-const enabledServiceEnvironments = computed(() => service.value?.environments.filter((item) => item.enabled) ?? [])
+const serviceEnvironments = computed(() => service.value?.environments ?? [])
 
 const selectedEnvironmentName = computed({
   get: () => {
     const requested = typeof route.query.env === 'string' ? route.query.env : ''
-    if (requested && enabledServiceEnvironments.value.some((item) => item.environment_name === requested)) {
+    if (requested && serviceEnvironments.value.some((item) => item.environment_name === requested)) {
       return requested
     }
-    return service.value?.default_environment_name || enabledServiceEnvironments.value[0]?.environment_name || 'production'
+    return serviceEnvironments.value.find((item) => item.environment_name === 'production')?.environment_name
+      || serviceEnvironments.value[0]?.environment_name || 'production'
   },
   set: (value: string) => {
     router.replace({ query: { ...route.query, env: value || undefined } })
@@ -121,38 +130,23 @@ const selectedEnvironmentName = computed({
 })
 
 const selectedServiceEnvironment = computed<ServiceEnvironment | null>(() => {
-  return enabledServiceEnvironments.value.find((item) => item.environment_name === selectedEnvironmentName.value) ?? null
+  return serviceEnvironments.value.find((item) => item.environment_name === selectedEnvironmentName.value) ?? null
 })
 
 const logicalNetworks = computed(() => getLogicalProjectNetworks(networks.value))
-
-const runtimeServiceView = computed<DockerService | null>(() => {
-  if (!service.value) return null
-  const environment = selectedServiceEnvironment.value
-  if (!environment) return service.value
-  return {
-    ...service.value,
-    default_agent_id: environment.agent_id,
-    container_name: environment.container_base_name,
-    ports: environment.ports,
-    env: environment.env,
-    volumes: environment.volumes,
-    network_ids: environment.network_ids,
-    networks: environment.networks,
-    memory_limit_mb: environment.memory_limit_mb,
-    cpu_limit: environment.cpu_limit,
-    restart_policy: environment.restart_policy,
-    updated_at: environment.updated_at,
-  }
-})
 
 function firstAgentId() {
   return agents.value[0]?.device_id ?? ''
 }
 
-function startEditSection(section: string) {
-  const source = environmentScopedSections.has(section) ? runtimeServiceView.value : service.value
-  applyServiceConfigForm(configForm, source, firstAgentId())
+function startEditSection(section: ServiceConfigSectionKey) {
+  const source = environmentScopedSections.has(section) ? selectedServiceEnvironment.value : service.value
+  applyServiceCreateForm(configForm, source, firstAgentId())
+  if (environmentScopedSections.has(section) && selectedServiceEnvironment.value) {
+    configForm.branchTrackingEnabled = selectedServiceEnvironment.value.branch_tracking.enabled
+    configForm.branchMatchOperator = selectedServiceEnvironment.value.branch_tracking.operator
+    configForm.branchMatchValues = [...selectedServiceEnvironment.value.branch_tracking.branches]
+  }
   editingSection.value = section
 }
 
@@ -205,7 +199,7 @@ function removeVolume(id: number) {
 async function submitConfigUpdate() {
   try {
     savingService.value = true
-    if (environmentScopedSections.has(editingSection.value)) {
+    if (editingSection.value && environmentScopedSections.has(editingSection.value)) {
       const environmentPayload = serviceConfigFormToEnvironmentPayload(configForm)
       await updateServiceEnvironment(
         props.projectId,
@@ -215,7 +209,7 @@ async function submitConfigUpdate() {
       )
       service.value = await fetchService(props.projectId, props.serviceId)
     } else {
-      const payload = serviceConfigFormToPayload(configForm)
+      const payload = serviceConfigFormToDefinitionPayload(configForm)
       service.value = await updateService(props.projectId, props.serviceId, payload)
     }
     editingSection.value = ''
@@ -262,7 +256,7 @@ async function load() {
     projectEnvironments.value = environmentData
     service.value = serviceData
     deployEnvironmentName.value = selectedEnvironmentName.value
-    buildBranch.value = serviceData.default_git_branch || 'main'
+    buildBranch.value = serviceData.build.default_git_branch || 'main'
     deployments.value = await fetchDeployments(props.projectId, props.serviceId)
     imageBuilds.value = imageBuildData.items
     imageBuildPage.value = imageBuildData.page
@@ -271,7 +265,7 @@ async function load() {
     networks.value = networkData
 
     let branchesTask: Promise<void>
-    if (serviceData.build_enabled) {
+    if (serviceData.build.enabled) {
       branchesTask = loadImageBuildBranches(false)
     } else {
       imageBuildBranches.value = []
@@ -304,7 +298,7 @@ async function refreshEnvironmentData(showMessage = false) {
 async function refreshAllEnvironmentStatuses() {
   if (!service.value) return
   const entries = await Promise.all(
-    enabledServiceEnvironments.value.map(async (environment) => {
+    serviceEnvironments.value.map(async (environment) => {
       try {
         const status = await fetchContainerStatus(props.projectId, props.serviceId, environment.environment_name)
         return [environment.environment_name, status] as const
@@ -400,15 +394,12 @@ function openEnvironmentConfig(environmentName: string) {
   activeTab.value = 'config'
 }
 
-async function enableEnvironment(
-  environmentName: string,
-  payload: EnableServiceEnvironmentPayload,
-) {
+async function enableEnvironment(payload: CreateServiceEnvironmentPayload) {
   try {
-    await enableServiceEnvironment(props.projectId, props.serviceId, environmentName, payload)
+    await createServiceEnvironment(props.projectId, props.serviceId, payload)
     service.value = await fetchService(props.projectId, props.serviceId)
-    selectedEnvironmentName.value = environmentName
-    deployEnvironmentName.value = environmentName
+    selectedEnvironmentName.value = payload.environment_name
+    deployEnvironmentName.value = payload.environment_name
     ElMessage.success('服务环境已添加')
     await refreshAllEnvironmentStatuses()
   } catch (error: any) {
@@ -421,7 +412,8 @@ async function createEnvironment(payload: {
   agentId: string
   importVariablesFromEnvironmentName?: string
 }) {
-  await enableEnvironment(payload.environmentName, {
+  await enableEnvironment({
+    environment_name: payload.environmentName,
     agent_id: payload.agentId,
     import_variables_from_environment_name: payload.importVariablesFromEnvironmentName || null,
   })
@@ -432,7 +424,8 @@ async function deleteEnvironment() {
     const environmentName = selectedEnvironmentName.value
     await deleteServiceEnvironment(props.projectId, props.serviceId, environmentName)
     service.value = await fetchService(props.projectId, props.serviceId)
-    selectedEnvironmentName.value = service.value.default_environment_name || enabledServiceEnvironments.value[0]?.environment_name || 'production'
+    selectedEnvironmentName.value = serviceEnvironments.value.find((item) => item.environment_name === 'production')?.environment_name
+      || serviceEnvironments.value[0]?.environment_name || 'production'
     deployEnvironmentName.value = selectedEnvironmentName.value
     ElMessage.success('服务环境已删除')
     await refreshAllEnvironmentStatuses()
@@ -476,7 +469,7 @@ async function loadImageBuildBranches(showMessage = true) {
     imageBuildBranches.value = await fetchImageBuildBranches(props.projectId, props.serviceId)
     buildBranch.value = resolveBuildBranch(
       imageBuildBranches.value,
-      service.value?.default_git_branch || buildBranch.value,
+      service.value?.build.default_git_branch || buildBranch.value,
     )
     if (showMessage) ElMessage.success('分支列表已刷新')
   } catch (e: any) {
@@ -488,7 +481,7 @@ async function loadImageBuildBranches(showMessage = true) {
 }
 
 async function submitImageBuild() {
-  if (!service.value?.build_enabled) {
+  if (!service.value?.build.enabled) {
     ElMessage.warning('当前服务未启用镜像构建')
     return
   }
@@ -615,13 +608,16 @@ watch(() => route.query.env, () => {
             <DeployTab
               :service="service"
               :deployments="deployments"
-              :environments="enabledServiceEnvironments"
+              :environments="serviceEnvironments"
               v-model:environment-name="deployEnvironmentName"
               v-model:image-tag="imageTag"
               :deploying="deploying"
               @deploy="submitDeployment"
               @rollback="() => ElMessage.info('发布回滚功能开发中')"
             />
+          </ElTabPane>
+          <ElTabPane label="Delivery" name="delivery">
+            <DeliveryTab :project-id="projectId" :service-id="serviceId" />
           </ElTabPane>
           <ElTabPane label="构建" name="builds">
             <BuildsTab
@@ -645,7 +641,7 @@ watch(() => route.query.env, () => {
             <RuntimeTab
               :project-id="projectId"
               :service-id="serviceId"
-              :environments="enabledServiceEnvironments"
+              :environments="serviceEnvironments"
               v-model:environment-name="selectedEnvironmentName"
               :container-status="containerStatus"
               :container-error="containerError"
@@ -664,9 +660,9 @@ watch(() => route.query.env, () => {
           <ElTabPane label="配置" name="config">
             <ConfigTab
               :service="service"
-              :environment-service="runtimeServiceView"
+              :environment-service="selectedServiceEnvironment"
               :environment-name="selectedEnvironmentName"
-              :enabled-environments="enabledServiceEnvironments"
+              :service-environments="serviceEnvironments"
               :project-environments="projectEnvironments"
               :agents="agents"
               :networks="logicalNetworks"

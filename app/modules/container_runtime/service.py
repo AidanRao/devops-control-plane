@@ -358,7 +358,7 @@ class ContainerRuntimeService:
 
     async def sample_all_running_containers(self) -> None:
         containers_by_agent: dict[str, set[str]] = {}
-        for environment in self.service_environment_repository.list_enabled():
+        for environment in self.service_environment_repository.list_all():
             if not environment.agent_id or not environment.container_name:
                 continue
             containers_by_agent.setdefault(environment.agent_id, set()).add(
@@ -583,16 +583,13 @@ class ContainerRuntimeService:
         if environment_name:
             clean_environment_name = slugify_name(environment_name)
         else:
-            default_environment = self.project_environment_repository.get_default_environment(project_id)
-            if default_environment is None:
-                raise ValueError("project default environment is required")
-            clean_environment_name = default_environment.name
+            clean_environment_name = "production"
         environment = self.service_environment_repository.get_environment(
             service.id,
             clean_environment_name,
         )
-        if environment is None or not environment.enabled:
-            raise ValueError("service environment is not enabled")
+        if environment is None:
+            raise ValueError("service environment does not exist")
         return environment
 
     def _require_agent_online(self, agent_id: str) -> None:

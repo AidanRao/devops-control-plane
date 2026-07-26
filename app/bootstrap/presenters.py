@@ -88,7 +88,11 @@ def _service_environment_view(environment) -> ServiceEnvironmentView:
         memory_limit_mb=environment.memory_limit_mb,
         cpu_limit=environment.cpu_limit,
         restart_policy=environment.restart_policy,
-        enabled=environment.enabled,
+        branch_tracking={
+            "enabled": environment.branch_tracking.enabled,
+            "operator": environment.branch_tracking.operator,
+            "branches": environment.branch_tracking.branches,
+        },
         created_at=environment.created_at,
         updated_at=environment.updated_at,
     )
@@ -99,51 +103,35 @@ def _service_view(service) -> ServiceView:
         id=service.id,
         project_id=service.project_id,
         name=service.name,
-        default_agent_id=service.default_agent_id,
-        container_name=service.container_name,
         image_repository_id=service.image_repository_id,
         image_repository=service.image_repository,
-        build_enabled=service.build_enabled,
-        build_agent_id=service.build_agent_id,
-        github_installation_id=service.github_installation_id,
-        github_repository_id=service.github_repository_id,
-        github_repository_full_name=service.github_repository_full_name,
-        default_git_branch=service.default_git_branch,
-        dockerfile_path=service.dockerfile_path,
-        build_context_dir=service.build_context_dir,
-        multi_platform_build_enabled=service.multi_platform_build_enabled,
-        build_platforms=service.build_platforms,
-        build_timeout_minutes=service.build_timeout_minutes,
-        ports=service.ports,
-        env=service.env,
-        volumes=service.volumes,
         network_ids=service.network_ids,
         networks=[_project_network_view(network) for network in service.networks],
-        memory_limit_mb=service.memory_limit_mb,
-        cpu_limit=service.cpu_limit,
-        restart_policy=service.restart_policy,
-        default_environment_name=service.default_environment_name,
-        project_environments=[
-            _project_environment_view(environment)
-            for environment in service.project_environments
-        ],
+        build={
+            "enabled": service.build_enabled,
+            "agent_id": service.build_agent_id,
+            "github_installation_id": service.github_installation_id,
+            "github_repository_id": service.github_repository_id,
+            "github_repository_full_name": service.github_repository_full_name,
+            "default_git_branch": service.default_git_branch,
+            "dockerfile_path": service.dockerfile_path,
+            "context_dir": service.build_context_dir,
+            "multi_platform_enabled": service.multi_platform_build_enabled,
+            "platforms": service.build_platforms,
+            "timeout_minutes": service.build_timeout_minutes,
+        },
         environments=[
             _service_environment_view(environment)
             for environment in service.environments
         ],
-        health_check_port=service.health_check_port,
-        health_check_path=service.health_check_path,
-        health_check_timeout_seconds=service.health_check_timeout_seconds,
-        health_check_interval_seconds=service.health_check_interval_seconds,
-        health_check_retries=service.health_check_retries,
-        environment_configs=[
-            {
-                "environment_name": environment.environment_name,
-                "enabled": environment.enabled,
-                "agent_id": environment.agent_id if environment.enabled else "",
-            }
-            for environment in service.environments
-        ],
+        health_check={
+            "enabled": service.health_check_port > 0,
+            "port": service.health_check_port,
+            "path": service.health_check_path,
+            "timeout_seconds": service.health_check_timeout_seconds,
+            "interval_seconds": service.health_check_interval_seconds,
+            "retries": service.health_check_retries,
+        },
         created_at=service.created_at,
         updated_at=service.updated_at,
     )
@@ -281,6 +269,7 @@ def _image_tag_view(tag) -> ImageTagView:
                 platform=item.platform,
                 size_bytes=item.size_bytes,
                 created_at=item.created_at,
+                updated_at=item.updated_at,
             )
             for item in tag.platforms
         ],
@@ -310,6 +299,7 @@ def _deployment_view(deployment) -> DeploymentView:
         container_name=deployment.container_name,
         image_tag=deployment.image_tag,
         resolved_image=deployment.resolved_image,
+        delivery_run_id=deployment.delivery_run_id,
         status=deployment.status,
         steps=[
             {
@@ -358,6 +348,7 @@ def _image_build_view(build) -> ImageBuildView:
         trigger_type=build.trigger_type,
         trigger_ref=build.trigger_ref,
         trigger_payload=build.trigger_payload,
+        delivery_run_id=build.delivery_run_id,
         status=build.status,
         steps=[
             {
@@ -498,4 +489,3 @@ def _map_domain_error(exc: Exception) -> HTTPException:
     if "offline" in message:
         return HTTPException(status_code=503, detail=message)
     return HTTPException(status_code=422, detail=message)
-

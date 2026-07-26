@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ElInput, ElInputNumber, ElSwitch } from 'element-plus'
-import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
+import type { ServiceCreateForm } from '@/features/services/config/model/serviceConfigForm'
 
 defineProps<{
-  form: ServiceConfigForm
+  form: ServiceCreateForm
   disabled: boolean
 }>()
 </script>

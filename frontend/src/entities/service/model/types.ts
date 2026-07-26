@@ -1,7 +1,13 @@
 import type { ProjectNetwork } from '@/entities/project-network'
-import type { ProjectEnvironment } from '@/entities/project'
 
 export type BuildPlatform = 'linux/amd64' | 'linux/arm64'
+export type BranchMatchOperator = 'is' | 'is_not' | 'in' | 'not_in'
+
+export interface BranchTracking {
+  enabled: boolean
+  operator: BranchMatchOperator
+  branches: string[]
+}
 
 export interface ServiceEnvironmentVariable {
   id?: string | null
@@ -21,45 +27,6 @@ export interface ServicePortMapping {
   updated_at?: string | null
 }
 
-export interface DockerService {
-  id: string
-  project_id: string
-  name: string
-  default_agent_id: string
-  container_name: string
-  image_repository_id: string
-  image_repository: string
-  build_enabled: boolean
-  build_agent_id: string
-  github_installation_id: number
-  github_repository_id: number
-  github_repository_full_name: string
-  default_git_branch: string
-  dockerfile_path: string
-  build_context_dir: string
-  multi_platform_build_enabled: boolean
-  build_platforms: BuildPlatform[]
-  build_timeout_minutes: number
-  ports: ServicePortMapping[]
-  env: ServiceEnvironmentVariable[]
-  volumes: string[]
-  network_ids: string[]
-  networks: ProjectNetwork[]
-  default_environment_name: string
-  project_environments: ProjectEnvironment[]
-  environments: ServiceEnvironment[]
-  memory_limit_mb: number
-  cpu_limit: number
-  restart_policy: string
-  health_check_port: number
-  health_check_path: string
-  health_check_timeout_seconds: number
-  health_check_interval_seconds: number
-  health_check_retries: number
-  created_at: string
-  updated_at: string
-}
-
 export interface ServiceEnvironmentPayload {
   agent_id: string
   container_base_name: string
@@ -70,9 +37,11 @@ export interface ServiceEnvironmentPayload {
   memory_limit_mb: number
   cpu_limit: number
   restart_policy: string
+  branch_tracking: BranchTracking
 }
 
-export interface EnableServiceEnvironmentPayload {
+export interface CreateServiceEnvironmentPayload {
+  environment_name: string
   agent_id: string
   import_variables_from_environment_name?: string | null
 }
@@ -83,50 +52,66 @@ export interface ServiceEnvironment extends ServiceEnvironmentPayload {
   service_id: string
   environment_name: string
   container_name: string
-  enabled: boolean
   network_ids: string[]
   networks: ProjectNetwork[]
   created_at: string
   updated_at: string
 }
 
-export interface ServicePayload {
-  name: string
-  default_agent_id: string
-  container_name: string
-  image_repository_id: string
-  build_enabled: boolean
-  build_agent_id: string
+export interface BuildConfigPayload {
+  enabled: boolean
+  agent_id: string
   github_installation_id: number
   github_repository_id: number
   github_repository_full_name: string
   default_git_branch: string
   dockerfile_path: string
-  build_context_dir: string
-  multi_platform_build_enabled: boolean
-  build_platforms: BuildPlatform[]
-  build_timeout_minutes: number
-  ports: ServicePortMapping[]
-  env: ServiceEnvironmentVariable[]
-  volumes: string[]
-  network_ids: string[]
-  memory_limit_mb: number
-  cpu_limit: number
-  restart_policy: string
-  health_check_port: number
-  health_check_path: string
-  health_check_timeout_seconds: number
-  health_check_interval_seconds: number
-  health_check_retries: number
-  environment_configs: ServiceEnvironmentConfigPayload[]
+  context_dir: string
+  multi_platform_enabled: boolean
+  platforms: BuildPlatform[]
+  timeout_minutes: number
 }
 
-export type ParsedComposeServiceConfig = ServicePayload
-
-export interface ServiceEnvironmentConfigPayload {
-  environment_name: string
+export interface HealthCheckPayload {
   enabled: boolean
-  agent_id: string
+  port: number
+  path: string
+  timeout_seconds: number
+  interval_seconds: number
+  retries: number
+}
+
+export interface ServiceDefinitionPayload {
+  name: string
+  image_repository_id: string
+  network_ids: string[]
+  build: BuildConfigPayload
+  health_check: HealthCheckPayload
+}
+
+export interface ServiceCreatePayload {
+  service: ServiceDefinitionPayload
+  production: ServiceEnvironmentPayload
+}
+
+export interface ComposeServiceDraft {
+  service: Pick<ServiceDefinitionPayload, 'name' | 'image_repository_id'>
+  production: Pick<ServiceEnvironmentPayload, 'container_base_name' | 'ports' | 'env' | 'volumes' | 'restart_policy'>
+}
+
+export interface DockerService {
+  id: string
+  project_id: string
+  name: string
+  image_repository_id: string
+  image_repository: string
+  network_ids: string[]
+  networks: ProjectNetwork[]
+  build: BuildConfigPayload
+  health_check: HealthCheckPayload
+  environments: ServiceEnvironment[]
+  created_at: string
+  updated_at: string
 }
 
 export interface ContainerPort {

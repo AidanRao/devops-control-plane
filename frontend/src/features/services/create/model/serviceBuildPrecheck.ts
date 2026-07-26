@@ -1,4 +1,4 @@
-import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
+import type { ServiceCreateForm } from '@/features/services/config/model/serviceConfigForm'
 import type { BuildPrecheckGroup } from '@/features/services/create/api/serviceBuildPrecheckApi'
 
 export type PrecheckStatus = 'Pending' | 'Running' | 'Succeeded' | 'Failed'
@@ -16,7 +16,7 @@ export interface BuildPrecheckSnapshot {
   platforms: string[]
 }
 
-export function buildPrecheckSnapshot(form: ServiceConfigForm): BuildPrecheckSnapshot {
+export function buildPrecheckSnapshot(form: ServiceCreateForm): BuildPrecheckSnapshot {
   return {
     agentId: form.buildAgentId.trim(),
     githubInstallationId: form.githubInstallationId,
@@ -33,7 +33,7 @@ export function buildPrecheckSnapshot(form: ServiceConfigForm): BuildPrecheckSna
 }
 
 export function isPrecheckCurrent(
-  form: ServiceConfigForm,
+  form: ServiceCreateForm,
   snapshot: BuildPrecheckSnapshot | null,
 ): boolean {
   return snapshot !== null
@@ -41,7 +41,7 @@ export function isPrecheckCurrent(
 }
 
 export function canLeaveBuildStep(
-  form: ServiceConfigForm,
+  form: ServiceCreateForm,
   status: PrecheckStatus | null,
   snapshot: BuildPrecheckSnapshot | null,
 ): { allowed: boolean; message?: string } {

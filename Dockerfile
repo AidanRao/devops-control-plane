@@ -27,6 +27,8 @@ RUN pip install --upgrade pip && pip install -r /app/requirements.txt
 
 # 复制后端代码
 COPY app/ /app/app/
+COPY alembic.ini /app/alembic.ini
+COPY migrations/ /app/migrations/
 
 # 复制前端构建产物（由 vite 输出到 ../app/static）
 COPY --from=frontend-builder /build/app/static /app/app/static

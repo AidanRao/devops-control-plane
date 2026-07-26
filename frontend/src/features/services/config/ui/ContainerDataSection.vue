@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { ElButton, ElInput } from 'element-plus'
 import { Delete, Plus } from '@element-plus/icons-vue'
-import type { DockerService } from '@/entities/service'
+import type { ServiceEnvironment } from '@/entities/service'
 import type { EnvRow, PortRow, VolumeRow } from '@/features/services/config/model/serviceConfigForm'
 
 defineProps<{
-  service: DockerService
+  service: ServiceEnvironment
   editing: boolean
   saving: boolean
   form: {

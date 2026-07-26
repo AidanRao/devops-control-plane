@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { DocumentCopy } from '@element-plus/icons-vue'
 import { ElButton, ElMessage } from 'element-plus'
-import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
+import type { ServiceCreateForm } from '@/features/services/config/model/serviceConfigForm'
 
 const props = defineProps<{
-  form: ServiceConfigForm
+  form: ServiceCreateForm
   compose: string
   agentName: string
 }>()
@@ -27,7 +27,7 @@ async function copyCompose() {
       </div>
       <dl class="service-preview-summary">
         <div><dt>服务名称</dt><dd>{{ form.name || '-' }}</dd></div>
-        <div><dt>容器名称</dt><dd>{{ form.containerName || '-' }}</dd></div>
+        <div><dt>容器名称</dt><dd>{{ form.containerBaseName || '-' }}</dd></div>
         <div><dt>默认 Agent</dt><dd>{{ agentName || '-' }}</dd></div>
         <div><dt>镜像仓库</dt><dd>{{ form.imageRepositoryName || '-' }}</dd></div>
         <div><dt>构建方式</dt><dd>{{ form.buildEnabled ? '从 Git 构建' : '使用已有镜像' }}</dd></div>

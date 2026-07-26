@@ -7,30 +7,37 @@ import type { AgentInfo } from '@/entities/agent'
 import { ElButton, ElDialog, ElOption, ElPopconfirm, ElSelect, ElSwitch, ElTag } from 'element-plus'
 import { ArrowLeft, ChevronRight, CircleArrowUp, Copy, Layers3, Network, Plus, Server } from 'lucide-vue-next'
 import BasicInfoSection from '@/features/services/config/ui/BasicInfoSection.vue'
-import BuildSection from '@/features/services/config/ui/BuildSection.vue'
+import BuildMachineSection from '@/features/services/config/ui/BuildMachineSection.vue'
+import BuildSettingsSection from '@/features/services/config/ui/BuildSettingsSection.vue'
+import BranchTrackingSection from '@/features/services/config/ui/BranchTrackingSection.vue'
 import EnvironmentBasicSection from '@/features/services/config/ui/EnvironmentBasicSection.vue'
 import EnvSection from '@/features/services/config/ui/EnvSection.vue'
+import GitRepositorySection from '@/features/services/config/ui/GitRepositorySection.vue'
 import HealthCheckSection from '@/features/services/config/ui/HealthCheckSection.vue'
 import NetworkSection from '@/features/services/config/ui/NetworkSection.vue'
 import PortsSection from '@/features/services/config/ui/PortsSection.vue'
 import VolumesSection from '@/features/services/config/ui/VolumesSection.vue'
-import type { EnvRowInput, ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
+import type {
+  EnvRowInput,
+  ServiceCreateForm,
+  ServiceConfigSectionKey,
+} from '@/features/services/config/model/serviceConfigForm'
 
 const props = defineProps<{
   service: DockerService | null
-  environmentService: DockerService | null
+  environmentService: ServiceEnvironment | null
   environmentName: string
-  enabledEnvironments: ServiceEnvironment[]
+  serviceEnvironments: ServiceEnvironment[]
   projectEnvironments: ProjectEnvironment[]
   agents: AgentInfo[]
   networks: ProjectNetwork[]
-  editingSection: string
+  editingSection: ServiceConfigSectionKey | ''
   saving: boolean
-  configForm: ServiceConfigForm
+  configForm: ServiceCreateForm
 }>()
 
 const emit = defineEmits<{
-  startEdit: [section: string]
+  startEdit: [section: ServiceConfigSectionKey]
   cancelEdit: []
   save: []
   addPort: []
@@ -57,7 +64,7 @@ const selectedEnvironmentAgentId = ref('')
 const importVariablesEnabled = ref(false)
 const importVariablesFromEnvironmentName = ref('')
 const environmentView = ref<'list' | 'detail'>('list')
-const activeModule = ref<'general' | 'environment' | 'network' | 'build-and-deployment'>('general')
+const activeModule = ref<'general' | 'environment' | 'network' | 'health-check' | 'build-and-deployment'>('general')
 
 const settingModules = [
   {
@@ -76,6 +83,11 @@ const settingModules = [
     description: '服务间 Docker 通信',
   },
   {
+    key: 'health-check',
+    label: '健康检查',
+    description: '容器可用性检测',
+  },
+  {
     key: 'build-and-deployment',
     label: 'Build and Deployment',
     description: '构建、镜像与部署触发设置',
@@ -83,23 +95,23 @@ const settingModules = [
 ] as const
 
 const selectedEnvironment = computed(() => {
-  return props.enabledEnvironments.find((environment) => environment.environment_name === props.environmentName) ?? null
+  return props.serviceEnvironments.find((environment) => environment.environment_name === props.environmentName) ?? null
 })
 
-const enabledEnvironmentNameSet = computed(() => {
-  return new Set(props.enabledEnvironments.map((environment) => environment.environment_name))
+const existingEnvironmentNameSet = computed(() => {
+  return new Set(props.serviceEnvironments.map((environment) => environment.environment_name))
 })
 
 const availableProjectEnvironments = computed(() => {
   return props.projectEnvironments.filter(
-    (environment) => !enabledEnvironmentNameSet.value.has(environment.name),
+    (environment) => !existingEnvironmentNameSet.value.has(environment.name),
   )
 })
 
-const importSourceEnvironments = computed(() => props.enabledEnvironments)
+const importSourceEnvironments = computed(() => props.serviceEnvironments)
 
-const sortedEnabledEnvironments = computed(() => {
-  return [...props.enabledEnvironments].sort((a, b) => {
+const sortedServiceEnvironments = computed(() => {
+  return [...props.serviceEnvironments].sort((a, b) => {
     if (a.environment_name === 'production') return -1
     if (b.environment_name === 'production') return 1
     return a.environment_name.localeCompare(b.environment_name)
@@ -128,7 +140,7 @@ function createEnvironment() {
 
 function openCreateEnvironmentDialog() {
   selectedProjectEnvironmentName.value = availableProjectEnvironments.value[0]?.name ?? ''
-  selectedEnvironmentAgentId.value = props.service?.default_agent_id || props.agents[0]?.device_id || ''
+  selectedEnvironmentAgentId.value = selectedEnvironment.value?.agent_id || props.agents[0]?.device_id || ''
   importVariablesEnabled.value = false
   importVariablesFromEnvironmentName.value = importSourceEnvironments.value[0]?.environment_name ?? ''
   createEnvironmentVisible.value = true
@@ -188,24 +200,14 @@ function removeCurrentEnvironment() {
       >
         <div class="config-group-head">
           <h3>General</h3>
-          <span>无法归入构建或环境的服务设置</span>
+          <span>服务名称与镜像仓库</span>
         </div>
         <BasicInfoSection
           :service="service"
-          :agents="agents"
           :editing="editingSection === 'basic'"
           :saving="saving"
           :form="configForm"
           @edit="emit('startEdit', 'basic')"
-          @cancel="emit('cancelEdit')"
-          @save="emit('save')"
-        />
-        <HealthCheckSection
-          :service="service"
-          :editing="editingSection === 'health'"
-          :saving="saving"
-          :form="configForm"
-          @edit="emit('startEdit', 'health')"
           @cancel="emit('cancelEdit')"
           @save="emit('save')"
         />
@@ -239,9 +241,9 @@ function removeCurrentEnvironment() {
               <span>Container</span>
               <span />
             </div>
-            <div v-if="enabledEnvironments.length" class="environment-table-body">
+            <div v-if="serviceEnvironments.length" class="environment-table-body">
               <button
-                v-for="environment in sortedEnabledEnvironments"
+                v-for="environment in sortedServiceEnvironments"
                 :key="environment.environment_name"
                 type="button"
                 class="environment-table-row environment-table-grid"
@@ -259,7 +261,7 @@ function removeCurrentEnvironment() {
                     <span>
                       <strong>{{ environment.environment_name }}</strong>
                       <ElTag
-                        v-if="environment.environment_name === service.default_environment_name"
+                        v-if="environment.environment_name === 'production'"
                         size="small"
                         type="info"
                       >
@@ -298,7 +300,7 @@ function removeCurrentEnvironment() {
               @update:model-value="selectEnvironment"
             >
               <ElOption
-                v-for="environment in sortedEnabledEnvironments"
+                v-for="environment in sortedServiceEnvironments"
                 :key="environment.environment_name"
                 :label="environment.environment_name"
                 :value="environment.environment_name"
@@ -331,6 +333,17 @@ function removeCurrentEnvironment() {
             :saving="saving"
             :form="configForm"
             @edit="emit('startEdit', 'environment-basic')"
+            @cancel="emit('cancelEdit')"
+            @save="emit('save')"
+          />
+          <BranchTrackingSection
+            v-if="service && selectedEnvironment"
+            :service="service"
+            :environment="selectedEnvironment"
+            :editing="editingSection === 'branch-tracking'"
+            :saving="saving"
+            :form="configForm"
+            @edit="emit('startEdit', 'branch-tracking')"
             @cancel="emit('cancelEdit')"
             @save="emit('save')"
           />
@@ -409,6 +422,26 @@ function removeCurrentEnvironment() {
       </section>
 
       <section
+        v-show="activeModule === 'health-check'"
+        class="config-group"
+        data-settings-module="health-check"
+      >
+        <div class="config-group-head">
+          <h3>健康检查</h3>
+          <span>配置服务级容器可用性检测</span>
+        </div>
+        <HealthCheckSection
+          :service="service"
+          :editing="editingSection === 'health'"
+          :saving="saving"
+          :form="configForm"
+          @edit="emit('startEdit', 'health')"
+          @cancel="emit('cancelEdit')"
+          @save="emit('save')"
+        />
+      </section>
+
+      <section
         v-show="activeModule === 'build-and-deployment'"
         class="config-group"
         data-settings-module="build-and-deployment"
@@ -417,13 +450,31 @@ function removeCurrentEnvironment() {
           <h3>Build and Deployment</h3>
           <span>构建和部署相关设置</span>
         </div>
-        <BuildSection
+        <BuildMachineSection
           :service="service"
           :agents="agents"
-          :editing="editingSection === 'build'"
+          :editing="editingSection === 'build-machine'"
           :saving="saving"
           :form="configForm"
-          @edit="emit('startEdit', 'build')"
+          @edit="emit('startEdit', 'build-machine')"
+          @cancel="emit('cancelEdit')"
+          @save="emit('save')"
+        />
+        <GitRepositorySection
+          :service="service"
+          :editing="editingSection === 'git-repository'"
+          :saving="saving"
+          :form="configForm"
+          @edit="emit('startEdit', 'git-repository')"
+          @cancel="emit('cancelEdit')"
+          @save="emit('save')"
+        />
+        <BuildSettingsSection
+          :service="service"
+          :editing="editingSection === 'build-settings'"
+          :saving="saving"
+          :form="configForm"
+          @edit="emit('startEdit', 'build-settings')"
           @cancel="emit('cancelEdit')"
           @save="emit('save')"
         />

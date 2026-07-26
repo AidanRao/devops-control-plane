@@ -5,7 +5,7 @@ from typing import List, Optional, Protocol
 
 from sqlalchemy import delete, func, select
 
-from .domain import DockerService, ServiceEnvironment
+from .domain import BranchTracking, DockerService, ServiceEnvironment
 from .models import service_environment_networks, service_environments, service_networks, services
 from ..projects.domain import ProjectNetwork
 from ..projects.models import project_networks
@@ -18,7 +18,12 @@ class ServiceRepository(Protocol):
     def get_service(self, service_id: str) -> Optional[DockerService]:
         ...
 
-    def save_service(self, service: DockerService) -> DockerService:
+    def create_service(self, service: DockerService, production: ServiceEnvironment) -> DockerService:
+        ...
+
+    def save_service_with_environments(
+        self, service: DockerService, environments: List[ServiceEnvironment]
+    ) -> DockerService:
         ...
 
     def delete_service(self, service_id: str) -> bool:
@@ -29,7 +34,7 @@ class ServiceEnvironmentRepository(Protocol):
     def list_environments(self, service_id: str) -> List[ServiceEnvironment]:
         ...
 
-    def list_enabled(self) -> List[ServiceEnvironment]:
+    def list_all(self) -> List[ServiceEnvironment]:
         ...
 
     def get_environment(self, service_id: str, environment_name: str) -> Optional[ServiceEnvironment]:
@@ -63,67 +68,115 @@ class PostgresServiceRepository:
             ).mappings().first()
             return self._service(row, self._service_networks(session, service_id)) if row else None
 
-    def save_service(self, service: DockerService) -> DockerService:
+    def create_service(self, service: DockerService, production: ServiceEnvironment) -> DockerService:
+        """Persist the service aggregate without exposing a half-created service."""
+        service.updated_at = utcnow()
+        production.updated_at = service.updated_at
+        with self.session_factory.begin() as session:
+            self._insert_service(session, service)
+            self._replace_service_networks(session, service)
+            self._upsert_environment(session, production)
+        return service
+
+    def save_service_with_environments(
+        self, service: DockerService, environments: List[ServiceEnvironment]
+    ) -> DockerService:
+        """Atomically update service-level data and every resolved environment network."""
         service.updated_at = utcnow()
         with self.session_factory.begin() as session:
+            values = self._service_values(service)
             existing_created_at = session.execute(
                 select(services.c.created_at).where(services.c.id == service.id)
             ).scalar_one_or_none()
-            values = {
-                "project_id": service.project_id,
-                "name": service.name,
-                "default_agent_id": service.default_agent_id,
-                "container_name": service.container_name,
-                "image_repository_id": service.image_repository_id,
-                "build_enabled": service.build_enabled,
-                "build_agent_id": service.build_agent_id,
-                "github_installation_id": service.github_installation_id,
-                "github_repository_id": service.github_repository_id,
-                "github_repository_full_name": service.github_repository_full_name,
-                "default_git_branch": service.default_git_branch,
-                "dockerfile_path": service.dockerfile_path,
-                "build_context_dir": service.build_context_dir,
-                "multi_platform_build_enabled": service.multi_platform_build_enabled,
-                "build_platforms": service.build_platforms,
-                "build_timeout_minutes": service.build_timeout_minutes,
-                "ports": service.ports,
-                "env": service.env,
-                "volumes": service.volumes,
-                "memory_limit_mb": int(service.memory_limit_mb or 1024),
-                "cpu_limit": float(service.cpu_limit or 2),
-                "restart_policy": service.restart_policy,
-                "health_check_port": service.health_check_port,
-                "health_check_path": service.health_check_path,
-                "health_check_timeout_seconds": service.health_check_timeout_seconds,
-                "health_check_interval_seconds": service.health_check_interval_seconds,
-                "health_check_retries": service.health_check_retries,
-                "updated_at": service.updated_at,
-            }
             if existing_created_at is None:
-                session.execute(
-                    services.insert().values(
-                        id=service.id,
-                        created_at=service.created_at,
-                        **values,
-                    )
-                )
-            else:
-                service.created_at = existing_created_at
-                session.execute(
-                    services.update()
-                    .where(services.c.id == service.id)
-                    .values(**values)
-                )
-            session.execute(delete(service_networks).where(service_networks.c.service_id == service.id))
-            for position, network_id in enumerate(service.network_ids):
-                session.execute(
-                    service_networks.insert().values(
-                        service_id=service.id,
-                        network_id=network_id,
-                        position=position,
-                    )
-                )
+                raise KeyError("service not found")
+            service.created_at = existing_created_at
+            session.execute(services.update().where(services.c.id == service.id).values(**values))
+            self._replace_service_networks(session, service)
+            for environment in environments:
+                self._upsert_environment(session, environment)
         return service
+
+    def _service_values(self, service: DockerService) -> dict:
+        return {
+            "project_id": service.project_id,
+            "name": service.name,
+            "image_repository_id": service.image_repository_id,
+            "build_enabled": service.build_enabled,
+            "build_agent_id": service.build_agent_id,
+            "github_installation_id": service.github_installation_id,
+            "github_repository_id": service.github_repository_id,
+            "github_repository_full_name": service.github_repository_full_name,
+            "default_git_branch": service.default_git_branch,
+            "dockerfile_path": service.dockerfile_path,
+            "build_context_dir": service.build_context_dir,
+            "multi_platform_build_enabled": service.multi_platform_build_enabled,
+            "build_platforms": service.build_platforms,
+            "build_timeout_minutes": service.build_timeout_minutes,
+            "health_check_port": service.health_check_port,
+            "health_check_path": service.health_check_path,
+            "health_check_timeout_seconds": service.health_check_timeout_seconds,
+            "health_check_interval_seconds": service.health_check_interval_seconds,
+            "health_check_retries": service.health_check_retries,
+            "updated_at": service.updated_at,
+        }
+
+    def _insert_service(self, session, service: DockerService) -> None:
+        session.execute(
+            services.insert().values(
+                id=service.id,
+                created_at=service.created_at,
+                **self._service_values(service),
+            )
+        )
+
+    def _replace_service_networks(self, session, service: DockerService) -> None:
+        session.execute(delete(service_networks).where(service_networks.c.service_id == service.id))
+        for position, network_id in enumerate(service.network_ids):
+            session.execute(service_networks.insert().values(
+                service_id=service.id, network_id=network_id, position=position
+            ))
+
+    def _upsert_environment(self, session, environment: ServiceEnvironment) -> None:
+        environment.updated_at = utcnow()
+        values = {
+            "project_id": environment.project_id,
+            "service_id": environment.service_id,
+            "environment_name": environment.environment_name,
+            "agent_id": environment.agent_id,
+            "container_base_name": environment.container_base_name,
+            "container_name": environment.container_name,
+            "remark": environment.remark,
+            "ports": environment.ports,
+            "env": environment.env,
+            "volumes": environment.volumes,
+            "memory_limit_mb": int(environment.memory_limit_mb),
+            "cpu_limit": float(environment.cpu_limit),
+            "restart_policy": environment.restart_policy,
+            "branch_tracking_enabled": environment.branch_tracking.enabled,
+            "branch_match_operator": environment.branch_tracking.operator,
+            "branch_match_values": environment.branch_tracking.branches,
+            "updated_at": environment.updated_at,
+        }
+        existing = session.execute(
+            select(service_environments.c.created_at).where(service_environments.c.id == environment.id)
+        ).scalar_one_or_none()
+        if existing is None:
+            session.execute(service_environments.insert().values(
+                id=environment.id, created_at=environment.created_at, **values
+            ))
+        else:
+            environment.created_at = existing
+            session.execute(service_environments.update().where(
+                service_environments.c.id == environment.id
+            ).values(**values))
+        session.execute(delete(service_environment_networks).where(
+            service_environment_networks.c.service_environment_id == environment.id
+        ))
+        for position, network_id in enumerate(environment.network_ids):
+            session.execute(service_environment_networks.insert().values(
+                service_environment_id=environment.id, network_id=network_id, position=position
+            ))
 
     def delete_service(self, service_id: str) -> bool:
         with self.session_factory.begin() as session:
@@ -167,8 +220,6 @@ class PostgresServiceRepository:
             id=row["id"],
             project_id=row["project_id"],
             name=row["name"],
-            default_agent_id=row["default_agent_id"],
-            container_name=row["container_name"],
             image_repository_id=row["image_repository_id"],
             build_enabled=bool(row["build_enabled"]),
             build_agent_id=row["build_agent_id"] or "",
@@ -181,14 +232,8 @@ class PostgresServiceRepository:
             multi_platform_build_enabled=bool(row.get("multi_platform_build_enabled") or False),
             build_platforms=list(row.get("build_platforms") or []),
             build_timeout_minutes=int(row.get("build_timeout_minutes") or 10),
-            ports=list(row["ports"] or []),
-            env=[dict(variable) for variable in (row["env"] or [])],
-            volumes=list(row["volumes"] or []),
             network_ids=[network.id for network in networks],
             networks=networks,
-            memory_limit_mb=int(row.get("memory_limit_mb") or 0),
-            cpu_limit=float(row.get("cpu_limit") or 0),
-            restart_policy=row["restart_policy"] or "unless-stopped",
             health_check_port=row["health_check_port"] or 0,
             health_check_path=row["health_check_path"] or "/",
             health_check_timeout_seconds=row["health_check_timeout_seconds"],
@@ -213,10 +258,9 @@ class PostgresServiceEnvironmentRepository:
             rows = session.execute(stmt).mappings().all()
             return [self._environment(row, self._environment_networks(session, row["id"])) for row in rows]
 
-    def list_enabled(self) -> List[ServiceEnvironment]:
+    def list_all(self) -> List[ServiceEnvironment]:
         stmt = (
             select(service_environments)
-            .where(service_environments.c.enabled.is_(True))
             .order_by(service_environments.c.project_id, service_environments.c.created_at)
         )
         with self.session_factory() as session:
@@ -254,7 +298,9 @@ class PostgresServiceEnvironmentRepository:
                 "memory_limit_mb": int(environment.memory_limit_mb or 0),
                 "cpu_limit": float(environment.cpu_limit or 0),
                 "restart_policy": environment.restart_policy,
-                "enabled": bool(environment.enabled),
+                "branch_tracking_enabled": environment.branch_tracking.enabled,
+                "branch_match_operator": environment.branch_tracking.operator,
+                "branch_match_values": environment.branch_tracking.branches,
                 "updated_at": environment.updated_at,
             }
             if existing_created_at is None:
@@ -359,7 +405,11 @@ class PostgresServiceEnvironmentRepository:
             memory_limit_mb=int(row["memory_limit_mb"] or 0),
             cpu_limit=float(row["cpu_limit"] or 0),
             restart_policy=row["restart_policy"] or "unless-stopped",
-            enabled=bool(row["enabled"]),
+            branch_tracking=BranchTracking(
+                enabled=bool(row.get("branch_tracking_enabled") or False),
+                operator=row.get("branch_match_operator") or "is",
+                branches=list(row.get("branch_match_values") or []),
+            ),
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )

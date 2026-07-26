@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
+import { createServiceCreateForm } from '@/features/services/config/model/serviceConfigForm'
 import {
   buildPrecheckSnapshot,
   canLeaveBuildStep,
@@ -8,7 +8,7 @@ import {
 } from './serviceBuildPrecheck'
 
 function validForm() {
-  const form = createServiceConfigForm()
+  const form = createServiceCreateForm()
   Object.assign(form, {
     buildEnabled: true,
     buildAgentId: 'agent-1',

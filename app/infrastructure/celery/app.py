@@ -28,6 +28,7 @@ celery_app.conf.update(
     task_annotations={
         "devops.run_image_build": {"soft_time_limit": 7200, "time_limit": 7500},
         "devops.run_deployment": {"soft_time_limit": 2700, "time_limit": 3000},
+        "devops.run_delivery": {"soft_time_limit": 10800, "time_limit": 11100},
         "devops.run_build_precheck": {"soft_time_limit": 1200, "time_limit": 1500},
         "devops.sample_container_resources": {
             "soft_time_limit": 20,

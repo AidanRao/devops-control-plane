@@ -50,8 +50,6 @@ class GitHubAppBuildAuthTests(unittest.IsolatedAsyncioTestCase):
             id="service-1",
             project_id="project-1",
             name="api",
-            default_agent_id="agent-1",
-            container_name="api",
             image_repository_id="image-repo-1",
         )
 

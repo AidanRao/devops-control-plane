@@ -10,11 +10,11 @@ import {
   ElMessageBox,
 } from 'element-plus'
 import { ArrowRight, Cable, Ellipsis, Plus } from 'lucide-vue-next'
-import type { DockerService, ServicePortMapping } from '@/entities/service'
+import type { ServiceEnvironment, ServicePortMapping } from '@/entities/service'
 import type { PortRow } from '@/features/services/config/model/serviceConfigForm'
 
 const props = defineProps<{
-  service: DockerService
+  service: ServiceEnvironment
   environmentName: string
   editing: boolean
   saving: boolean

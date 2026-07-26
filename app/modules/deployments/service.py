@@ -56,6 +56,7 @@ class DeploymentService:
         service_id: str,
         environment_name: str,
         image_tag: Optional[str] = None,
+        delivery_run_id: Optional[str] = None,
     ) -> Deployment:
         if image_tag is None:
             raise ValueError("environment and image tag are required")
@@ -76,8 +77,8 @@ class DeploymentService:
             service_id,
             clean_environment_name,
         )
-        if service_environment is None or not service_environment.enabled:
-            raise ValueError("service environment is not enabled")
+        if service_environment is None:
+            raise ValueError("service environment does not exist")
 
         if self.repository.find_active(service_environment.agent_id, service_environment.container_name):
             raise ValueError("deployment already running for this agent and container")
@@ -96,6 +97,7 @@ class DeploymentService:
             container_name=service_environment.container_name,
             image_tag=clean_tag,
             resolved_image=resolved_image,
+            delivery_run_id=delivery_run_id,
             status="Pending",
         )
         self.repository.save_deployment(deployment)
@@ -138,7 +140,4 @@ class DeploymentService:
             deployment.updated_at = deployment.finished_at
             self.repository.save_deployment(deployment)
         return deployment
-
-
-
 

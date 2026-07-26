@@ -9,7 +9,7 @@ import yaml
 from ..image_builds.domain import SUPPORTED_BUILD_PLATFORMS
 from ..projects.domain import Project
 from ..projects.repository import ProjectEnvironmentRepository, ProjectNetworkRepository, ProjectRepository
-from .domain import DockerService, ServiceEnvironment
+from .domain import BranchTracking, DockerService, ServiceEnvironment
 from .repository import ServiceEnvironmentRepository, ServiceRepository
 from ...shared.utils import utcnow
 
@@ -33,6 +33,9 @@ def make_container_name(project_slug: str, environment_name: str, container_base
             slugify_name(container_base_name).replace("-", "_"),
         ]
     )
+
+
+CONTAINER_NAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9_.-]*")
 
 
 def make_network_docker_name(project_slug: str, environment_name: str, network_name: str) -> str:
@@ -70,22 +73,17 @@ def parse_compose_service_config(
         raise ValueError("docker compose service image is required")
 
     return {
-        "name": str(service_name).strip(),
-        "default_agent_id": "",
-        "container_name": container_name,
-        "image_repository_id": image_registry_service.find_repository_for_image(image).id,
-        "ports": _parse_compose_ports(service_config.get("ports")),
-        "env": _parse_compose_environment(service_config.get("environment")),
-        "volumes": _parse_compose_volumes(service_config.get("volumes")),
-        "network_ids": [],
-        "restart_policy": str(service_config.get("restart") or "unless-stopped").strip(),
-        "memory_limit_mb": 1024,
-        "cpu_limit": 2,
-        "health_check_port": 0,
-        "health_check_path": "/",
-        "health_check_timeout_seconds": 5,
-        "health_check_interval_seconds": 2,
-        "health_check_retries": 5,
+        "service": {
+            "name": str(service_name).strip(),
+            "image_repository_id": image_registry_service.find_repository_for_image(image).id,
+        },
+        "production": {
+            "container_base_name": container_name,
+            "ports": _parse_compose_ports(service_config.get("ports")),
+            "env": _parse_compose_environment(service_config.get("environment")),
+            "volumes": _parse_compose_volumes(service_config.get("volumes")),
+            "restart_policy": str(service_config.get("restart") or "unless-stopped").strip(),
+        },
     }
 
 def _parse_compose_ports(value: object) -> List[Dict[str, int]]:
@@ -346,105 +344,31 @@ class ServiceService:
             return None
         return self._attach_service_details(service)
 
-    def create_service(self, project_id: str, **values: object) -> DockerService:
+    def create_service(
+        self,
+        project_id: str,
+        *,
+        service: Mapping[str, object],
+        production: Mapping[str, object],
+    ) -> DockerService:
         project = self._require_project(project_id)
-        default_environment = self.environment_repository.get_default_environment(project_id)
-        if default_environment is None:
-            raise ValueError("project default environment is required")
-        environment_configs = self._normalize_environment_configs(
-            values.get("environment_configs"),
-        )
-        if not environment_configs:
-            raise ValueError("at least one service environment is required")
-        agent_id = str(
-            values.get("agent_id")
-            or values.get("default_agent_id")
-            or environment_configs.get(default_environment.name, {}).get("agent_id")
-            or next(
-                (config["agent_id"] for config in environment_configs.values() if config.get("agent_id")),
-                "",
-            )
-        ).strip()
-        container_base_name = str(
-            values.get("container_base_name") or values.get("container_name") or values.get("name") or ""
-        ).strip()
-        service = DockerService(
+        if self.environment_repository.get_environment(project_id, "production") is None:
+            raise ValueError("production project environment is required")
+        entity = DockerService(
             id=str(uuid.uuid4()),
             project_id=project_id,
-            name=str(values.get("name") or "").strip(),
-            default_agent_id=agent_id,
-            container_name=container_base_name,
-            image_repository_id=str(values.get("image_repository_id") or "").strip(),
-            build_enabled=bool(values.get("build_enabled") or False),
-            build_agent_id=str(values.get("build_agent_id") or "").strip(),
-            github_installation_id=int(values.get("github_installation_id") or 0),
-            github_repository_id=int(values.get("github_repository_id") or 0),
-            github_repository_full_name=str(values.get("github_repository_full_name") or "").strip(),
-            default_git_branch=str(values.get("default_git_branch") or "main").strip() or "main",
-            dockerfile_path=str(values.get("dockerfile_path") or "Dockerfile").strip() or "Dockerfile",
-            build_context_dir=str(values.get("build_context_dir") or ".").strip() or ".",
-            multi_platform_build_enabled=bool(
-                values.get("multi_platform_build_enabled") or False
-            ),
-            build_platforms=list(values.get("build_platforms") or []),
-            build_timeout_minutes=int(values.get("build_timeout_minutes") or 10),
-            ports=normalize_port_mappings(values.get("ports")),
-            env=normalize_environment_variables(values.get("env")),
-            volumes=list(values.get("volumes") or []),
-            network_ids=[str(item).strip() for item in list(values.get("network_ids") or [])],
-            memory_limit_mb=int(values.get("memory_limit_mb") or 1024),
-            cpu_limit=float(values.get("cpu_limit") or 2),
-            restart_policy=str(values.get("restart_policy") or "unless-stopped").strip(),
-            health_check_port=int(values.get("health_check_port") or 0),
-            health_check_path=str(values.get("health_check_path") or "/").strip(),
-            health_check_timeout_seconds=int(values.get("health_check_timeout_seconds") or 5),
-            health_check_interval_seconds=int(values.get("health_check_interval_seconds") or 2),
-            health_check_retries=int(values.get("health_check_retries") or 5),
+            name="",
+            image_repository_id="",
         )
-        self._validate_service(service)
-        saved = self.repository.save_service(service)
-        self.service_environment_repository.save_environment(
-            self._build_service_environment(
-                project=project,
-                service=saved,
-                environment_name=default_environment.name,
-                values={
-                    **values,
-                    "agent_id": environment_configs.get(default_environment.name, {}).get("agent_id") or agent_id,
-                    "container_base_name": container_base_name,
-                    "enabled": True,
-                },
-            )
+        self._apply_service_definition(entity, service)
+        self._validate_service(entity)
+        production_environment = self._build_service_environment(
+            project, entity, "production", production
         )
-        configured_environment_names = list(environment_configs)
-        for environment_name in dict.fromkeys([default_environment.name, *configured_environment_names]):
-            if environment_name == default_environment.name:
-                continue
-            config = environment_configs.get(environment_name, {})
-            if config:
-                target_environment = self.environment_repository.get_environment(project_id, environment_name)
-                if target_environment is None:
-                    raise KeyError("project environment not found")
-                self.service_environment_repository.save_environment(
-                    self._build_service_environment(
-                        project=project,
-                        service=saved,
-                        environment_name=target_environment.name,
-                        values={
-                            **values,
-                            "agent_id": config.get("agent_id") or agent_id,
-                            "container_base_name": container_base_name,
-                            "network_ids": [],
-                        },
-                    )
-                )
-            else:
-                self.enable_environment(
-                    project_id,
-                    saved.id,
-                    environment_name,
-                    agent_id=agent_id,
-                )
+        if production_environment.branch_tracking.enabled and not entity.build_enabled:
+            raise ValueError("image build must be enabled before branch tracking")
+        self._validate_runtime_target(production_environment)
+        saved = self.repository.create_service(entity, production_environment)
         return self._attach_service_details(saved)
 
     def update_service(
@@ -456,42 +380,15 @@ class ServiceService:
         service = self.get_service(project_id, service_id)
         if service is None:
             raise KeyError("service not found")
-        for key, value in values.items():
-            if value is None:
-                continue
-            if key == "ports":
-                service.ports = normalize_port_mappings(value, service.ports)
-            elif key in {"volumes", "network_ids"}:
-                setattr(service, key, list(value or []))
-            elif key == "env":
-                service.env = normalize_environment_variables(value, service.env)
-            elif hasattr(service, key):
-                setattr(service, key, value)
-        service.name = service.name.strip()
-        service.default_agent_id = service.default_agent_id.strip()
-        service.container_name = service.container_name.strip()
-        service.image_repository_id = service.image_repository_id.strip()
-        service.build_enabled = bool(service.build_enabled)
-        service.build_agent_id = service.build_agent_id.strip()
-        service.github_installation_id = int(service.github_installation_id or 0)
-        service.github_repository_id = int(service.github_repository_id or 0)
-        service.github_repository_full_name = service.github_repository_full_name.strip().strip("/")
-        service.default_git_branch = service.default_git_branch.strip() or "main"
-        service.dockerfile_path = service.dockerfile_path.strip() or "Dockerfile"
-        service.build_context_dir = service.build_context_dir.strip() or "."
-        service.multi_platform_build_enabled = bool(service.multi_platform_build_enabled)
-        service.build_platforms = list(dict.fromkeys(service.build_platforms or []))
-        service.build_timeout_minutes = int(service.build_timeout_minutes or 10)
-        if not service.multi_platform_build_enabled:
-            service.build_platforms = []
-        service.network_ids = [str(item).strip() for item in list(service.network_ids or [])]
-        service.memory_limit_mb = int(service.memory_limit_mb or 0)
-        service.cpu_limit = float(service.cpu_limit or 0)
-        service.restart_policy = service.restart_policy.strip() or "unless-stopped"
-        service.health_check_path = self._normalize_health_check_path(service.health_check_path)
+        self._apply_service_definition(service, values)
+        environments = self.service_environment_repository.list_environments(service.id)
+        if not service.build_enabled and any(item.branch_tracking.enabled for item in environments):
+            raise ValueError("disable branch tracking before disabling image build")
         self._validate_service(service)
-        saved = self.repository.save_service(service)
-        self._sync_service_environment_networks(saved)
+        for environment in environments:
+            self._apply_service_networks_to_environment(service, environment)
+            self._validate_service_environment(environment)
+        saved = self.repository.save_service_with_environments(service, environments)
         return self._attach_service_details(saved)
 
     def delete_service(self, project_id: str, service_id: str) -> bool:
@@ -500,7 +397,7 @@ class ServiceService:
             return False
         return self.repository.delete_service(service_id)
 
-    def enable_environment(
+    def create_environment(
         self,
         project_id: str,
         service_id: str,
@@ -518,17 +415,13 @@ class ServiceService:
         target_environment = self.environment_repository.get_environment(project_id, slugify_name(environment_name))
         if target_environment is None:
             raise KeyError("project environment not found")
-        default_environment = self.environment_repository.get_default_environment(project_id)
-        if default_environment is None:
-            raise ValueError("project default environment is required")
-
         imported_variables: List[Dict[str, object]] | None = None
         if import_variables_from_environment_name:
             source_environment = self.service_environment_repository.get_environment(
                 service_id,
                 slugify_name(import_variables_from_environment_name),
             )
-            if source_environment is None or not source_environment.enabled:
+            if source_environment is None:
                 raise ValueError("source environment is required")
             if source_environment.environment_name == target_environment.name:
                 raise ValueError("source environment must be different from target environment")
@@ -536,14 +429,8 @@ class ServiceService:
 
         existing = self.service_environment_repository.get_environment(service_id, target_environment.name)
         if existing is not None:
-            existing.enabled = True
-            existing.agent_id = clean_agent_id
-            if imported_variables is not None:
-                existing.env = normalize_environment_variables(imported_variables, existing.env)
-            self._apply_service_networks_to_environment(service, existing)
-            self._validate_service_environment(existing)
-            return self.service_environment_repository.save_environment(existing)
-        source = self.service_environment_repository.get_environment(service_id, default_environment.name)
+            raise ValueError("service environment already exists")
+        source = self.service_environment_repository.get_environment(service_id, "production")
         if source is None:
             raise ValueError("service default environment is required")
         copy = ServiceEnvironment(
@@ -554,9 +441,10 @@ class ServiceService:
             agent_id=clean_agent_id,
             container_base_name=source.container_base_name,
             container_name=make_container_name(project.slug, target_environment.name, source.container_base_name),
+            remark=source.remark,
             ports=normalize_port_mappings(copy_port_mappings(source.ports)),
-            env=(
-                copy_environment_variables(imported_variables)
+            env=normalize_environment_variables(
+                imported_variables
                 if imported_variables is not None
                 else copy_environment_variables(source.env)
             ),
@@ -564,10 +452,11 @@ class ServiceService:
             memory_limit_mb=source.memory_limit_mb,
             cpu_limit=source.cpu_limit,
             restart_policy=source.restart_policy,
-            enabled=True,
+            branch_tracking=BranchTracking(),
         )
         self._apply_service_networks_to_environment(service, copy)
         self._validate_service_environment(copy)
+        self._validate_runtime_target(copy)
         return self.service_environment_repository.save_environment(copy)
 
     def update_environment(
@@ -608,13 +497,23 @@ class ServiceService:
                 environment.restart_policy = str(value or "unless-stopped").strip()
             elif key == "remark":
                 environment.remark = str(value or "").strip()
+            elif key == "branch_tracking":
+                tracking = dict(value or {})
+                environment.branch_tracking = BranchTracking(
+                    enabled=bool(tracking.get("enabled") or False),
+                    operator=str(tracking.get("operator") or "is"),
+                    branches=[str(item).strip() for item in list(tracking.get("branches") or [])],
+                )
         environment.container_name = make_container_name(
             project.slug,
             environment.environment_name,
             environment.container_base_name,
         )
         self._apply_service_networks_to_environment(service, environment)
+        if environment.branch_tracking.enabled and not service.build_enabled:
+            raise ValueError("image build must be enabled before branch tracking")
         self._validate_service_environment(environment)
+        self._validate_runtime_target(environment)
         return self.service_environment_repository.save_environment(environment)
 
     def delete_environment(self, project_id: str, service_id: str, environment_name: str) -> bool:
@@ -644,46 +543,59 @@ class ServiceService:
         environment_name: str,
         values: Mapping[str, object],
     ) -> ServiceEnvironment:
-        container_base_name = str(values.get("container_base_name") or service.container_name or service.name).strip()
+        container_base_name = str(values.get("container_base_name") or "").strip()
+        tracking = dict(values.get("branch_tracking") or {})
         environment = ServiceEnvironment(
             id=str(uuid.uuid4()),
             project_id=project.id,
             service_id=service.id,
             environment_name=environment_name,
-            agent_id=str(values.get("agent_id") or service.default_agent_id or "").strip(),
+            agent_id=str(values.get("agent_id") or "").strip(),
             container_base_name=container_base_name,
             container_name=make_container_name(project.slug, environment_name, container_base_name),
             remark=str(values.get("remark") or "").strip(),
             ports=normalize_port_mappings(values.get("ports")),
             env=normalize_environment_variables(values.get("env")),
             volumes=list(values.get("volumes") or []),
-            memory_limit_mb=int(values.get("memory_limit_mb") or 1024),
-            cpu_limit=float(values.get("cpu_limit") or 2),
+            memory_limit_mb=int(values.get("memory_limit_mb", 1024)),
+            cpu_limit=float(values.get("cpu_limit", 2)),
             restart_policy=str(values.get("restart_policy") or "unless-stopped").strip(),
-            enabled=True,
+            branch_tracking=BranchTracking(
+                enabled=bool(tracking.get("enabled") or False),
+                operator=str(tracking.get("operator") or "is"),
+                branches=[str(item).strip() for item in list(tracking.get("branches") or [])],
+            ),
         )
         self._apply_service_networks_to_environment(service, environment)
         self._validate_service_environment(environment)
         return environment
 
-    def _normalize_environment_configs(
-        self,
-        raw_configs: object,
-    ) -> dict[str, dict[str, str]]:
-        configs: dict[str, dict[str, str]] = {}
-        for raw_config in list(raw_configs or []):
-            if not isinstance(raw_config, Mapping):
-                continue
-            environment_name = slugify_name(str(raw_config.get("environment_name") or ""))
-            if not environment_name:
-                continue
-            if not bool(raw_config.get("enabled")):
-                continue
-            agent_id = str(raw_config.get("agent_id") or "").strip()
-            if not agent_id:
-                raise ValueError(f"agent is required for {environment_name} environment")
-            configs[environment_name] = {"agent_id": agent_id}
-        return configs
+    def _apply_service_definition(
+        self, service: DockerService, values: Mapping[str, object]
+    ) -> None:
+        build = dict(values.get("build") or {})
+        health = dict(values.get("health_check") or {})
+        service.name = str(values.get("name") or "").strip()
+        service.image_repository_id = str(values.get("image_repository_id") or "").strip()
+        service.network_ids = [str(item).strip() for item in list(values.get("network_ids") or [])]
+        service.build_enabled = bool(build.get("enabled") or False)
+        service.build_agent_id = str(build.get("agent_id") or "").strip()
+        service.github_installation_id = int(build.get("github_installation_id") or 0)
+        service.github_repository_id = int(build.get("github_repository_id") or 0)
+        service.github_repository_full_name = str(
+            build.get("github_repository_full_name") or ""
+        ).strip().strip("/")
+        service.default_git_branch = str(build.get("default_git_branch") or "main").strip() or "main"
+        service.dockerfile_path = str(build.get("dockerfile_path") or "Dockerfile").strip() or "Dockerfile"
+        service.build_context_dir = str(build.get("context_dir") or ".").strip() or "."
+        service.multi_platform_build_enabled = bool(build.get("multi_platform_enabled") or False)
+        service.build_platforms = list(dict.fromkeys(build.get("platforms") or []))
+        service.build_timeout_minutes = int(build.get("timeout_minutes") or 10)
+        service.health_check_port = int(health.get("port") or 0) if health.get("enabled") else 0
+        service.health_check_path = self._normalize_health_check_path(str(health.get("path") or "/"))
+        service.health_check_timeout_seconds = int(health.get("timeout_seconds") or 5)
+        service.health_check_interval_seconds = int(health.get("interval_seconds") or 0)
+        service.health_check_retries = int(health.get("retries") or 5)
 
     def _validate_service_environment(self, environment: ServiceEnvironment) -> None:
         if not environment.environment_name:
@@ -696,27 +608,41 @@ class ServiceService:
             raise ValueError("container base name is required")
         environment.env = normalize_environment_variables(environment.env, environment.env)
         environment.remark = environment.remark.strip()
+        tracking = environment.branch_tracking
+        tracking.branches = list(dict.fromkeys(branch for branch in tracking.branches if branch))
+        if tracking.operator not in {"is", "is_not", "in", "not_in"}:
+            raise ValueError("unsupported branch match operator")
+        if tracking.enabled and tracking.operator in {"is", "is_not"} and len(tracking.branches) != 1:
+            raise ValueError("is and is_not require exactly one branch")
+        if tracking.enabled and tracking.operator in {"in", "not_in"} and not tracking.branches:
+            raise ValueError("in and not_in require at least one branch")
         if len(environment.remark) > 100:
             raise ValueError("environment remark must be at most 100 characters")
-        if environment.memory_limit_mb < 1:
-            raise ValueError("memory limit must be at least 1 MB")
-        if environment.cpu_limit <= 0:
-            raise ValueError("cpu limit must be greater than 0")
+        if environment.memory_limit_mb < 0:
+            raise ValueError("memory limit must not be negative")
+        if environment.cpu_limit < 0:
+            raise ValueError("cpu limit must not be negative")
+        if len(environment.container_name) > 300:
+            raise ValueError("generated container name is too long")
+        if CONTAINER_NAME_PATTERN.fullmatch(environment.container_name) is None:
+            raise ValueError("generated container name has an invalid format")
         if any(network.environment_name != environment.environment_name for network in environment.networks):
             raise ValueError("service environment network does not match environment")
 
     def _validate_service(self, service: DockerService) -> None:
         if not service.name:
             raise ValueError("service name is required")
-        if not service.default_agent_id:
-            raise ValueError("default agent is required")
-        if not self.agent_exists(service.default_agent_id):
-            raise ValueError("unknown default agent")
-        if not service.container_name:
-            raise ValueError("container name is required")
+        duplicate = next(
+            (
+                item for item in self.repository.list_services(service.project_id)
+                if item.name == service.name and item.id != service.id
+            ),
+            None,
+        )
+        if duplicate is not None:
+            raise ValueError("service name already exists in project")
         if not service.image_repository_id:
             raise ValueError("image repository is required")
-        service.env = normalize_environment_variables(service.env, service.env)
         self.image_registry_service.get_repository(service.image_repository_id)
         if service.build_enabled:
             if not service.build_agent_id:
@@ -757,10 +683,6 @@ class ServiceService:
             raise ValueError("health check interval must not be negative")
         if service.health_check_retries <= 0:
             raise ValueError("health check retries must be positive")
-        if service.memory_limit_mb < 1:
-            raise ValueError("memory limit must be at least 1 MB")
-        if service.cpu_limit <= 0:
-            raise ValueError("cpu limit must be greater than 0")
         cleaned_network_ids = [network_id for network_id in service.network_ids if network_id]
         if len(cleaned_network_ids) != len(set(cleaned_network_ids)):
             raise ValueError("duplicate project network")
@@ -777,6 +699,19 @@ class ServiceService:
             raise ValueError("duplicate logical project network")
         service.network_ids = cleaned_network_ids
         service.networks = networks
+
+    def _validate_runtime_target(self, environment: ServiceEnvironment) -> None:
+        conflict = next(
+            (
+                item for item in self.service_environment_repository.list_all()
+                if item.id != environment.id
+                and item.agent_id == environment.agent_id
+                and item.container_name == environment.container_name
+            ),
+            None,
+        )
+        if conflict is not None:
+            raise ValueError("container name already exists on agent")
 
     def _apply_service_networks_to_environment(
         self,
@@ -796,12 +731,6 @@ class ServiceService:
         environment.networks = resolved
         environment.network_ids = [network.id for network in resolved]
 
-    def _sync_service_environment_networks(self, service: DockerService) -> None:
-        for environment in self.service_environment_repository.list_environments(service.id):
-            self._apply_service_networks_to_environment(service, environment)
-            self._validate_service_environment(environment)
-            self.service_environment_repository.save_environment(environment)
-
     def _normalize_health_check_path(self, path: str) -> str:
         cleaned = str(path or "/").strip() or "/"
         return cleaned if cleaned.startswith("/") else f"/{cleaned}"
@@ -815,7 +744,4 @@ class ServiceService:
     def _attach_service_details(self, service: DockerService) -> DockerService:
         self._attach_image_repository(service)
         service.environments = self.service_environment_repository.list_environments(service.id)
-        service.project_environments = self.environment_repository.list_environments(service.project_id)
-        default_environment = self.environment_repository.get_default_environment(service.project_id)
-        service.default_environment_name = default_environment.name if default_environment else "production"
         return service

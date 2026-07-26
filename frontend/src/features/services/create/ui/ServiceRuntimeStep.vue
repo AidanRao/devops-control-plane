@@ -8,10 +8,10 @@ import {
   ElSelect,
 } from 'element-plus'
 import type { ProjectNetwork } from '@/entities/project-network'
-import type { ServiceConfigForm } from '@/features/services/config/model/serviceConfigForm'
+import type { ServiceCreateForm } from '@/features/services/config/model/serviceConfigForm'
 
 defineProps<{
-  form: ServiceConfigForm
+  form: ServiceCreateForm
   networks: ProjectNetwork[]
   disabled: boolean
 }>()
@@ -149,11 +149,11 @@ const emit = defineEmits<{
       <div class="service-create-field-grid">
         <label class="service-create-field">
           <span>最大内存（MB）</span>
-          <ElInputNumber v-model="form.memoryLimitMb" :min="1" :disabled="disabled" controls-position="right" />
+          <ElInputNumber v-model="form.memoryLimitMb" :min="0" :disabled="disabled" controls-position="right" />
         </label>
         <label class="service-create-field">
           <span>最大 CPU</span>
-          <ElInputNumber v-model="form.cpuLimit" :min="0.1" :step="0.1" :disabled="disabled" controls-position="right" />
+          <ElInputNumber v-model="form.cpuLimit" :min="0" :step="0.1" :disabled="disabled" controls-position="right" />
         </label>
         <label class="service-create-field">
           <span>重启策略</span>

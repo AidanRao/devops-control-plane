@@ -94,7 +94,11 @@ function serviceLink(service: DockerService) {
   }
 }
 
-function formatPorts(ports: DockerService['ports']) {
+function productionEnvironment(service: DockerService) {
+  return service.environments.find((environment) => environment.environment_name === 'production')
+}
+
+function formatPorts(ports: NonNullable<ReturnType<typeof productionEnvironment>>['ports'] = []) {
   return ports.length ? ports.map((port) => `${port.host_port}:${port.container_port}`).join(', ') : '-'
 }
 
@@ -293,21 +297,21 @@ watch(() => props.projectId, load)
           <div class="service-card-head">
             <div class="service-title-block">
               <h2>{{ service.name }}</h2>
-              <div class="container-name">{{ service.container_name }}</div>
+              <div class="container-name">{{ productionEnvironment(service)?.container_name || '-' }}</div>
             </div>
-            <el-tag size="small" :type="service.health_check_port > 0 ? 'success' : 'info'">
-              {{ service.health_check_port > 0 ? `HTTP :${service.health_check_port}` : '跳过' }}
+            <el-tag size="small" :type="service.health_check.enabled ? 'success' : 'info'">
+              {{ service.health_check.enabled ? `HTTP :${service.health_check.port}` : '跳过' }}
             </el-tag>
           </div>
 
           <div class="service-meta">
             <div class="meta-item">
               <span class="meta-label">默认 Agent</span>
-              <span class="meta-value">{{ service.default_agent_id || '-' }}</span>
+              <span class="meta-value">{{ productionEnvironment(service)?.agent_id || '-' }}</span>
             </div>
             <div class="meta-item">
               <span class="meta-label">端口</span>
-              <span class="meta-value">{{ formatPorts(service.ports) }}</span>
+              <span class="meta-value">{{ formatPorts(productionEnvironment(service)?.ports) }}</span>
             </div>
           </div>
         </router-link>

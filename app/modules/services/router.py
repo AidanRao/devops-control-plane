@@ -40,7 +40,7 @@ async def list_services_endpoint(project_id: str,
 
 
 @router.post("/projects/{project_id}/services", response_model=ServiceView)
-async def create_service_endpoint(project_id: str, body: ServicePayload,
+async def create_service_endpoint(project_id: str, body: ServiceCreatePayload,
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ServiceView:
     try:
@@ -54,17 +54,17 @@ async def create_service_endpoint(project_id: str, body: ServicePayload,
         raise _map_domain_error(exc)
 
 
-@router.post("/projects/{project_id}/services/compose/parse", response_model=ServicePayload)
+@router.post("/projects/{project_id}/services/compose/parse", response_model=ComposeServiceDraft)
 async def parse_compose_service_config_endpoint(
     project_id: str,
     body: ComposeServiceConfigRequest,
     deps: ApiDependencies = Depends(get_api_dependencies),
-) -> ServicePayload:
-    if project_service.get_project(project_id) is None:
+) -> ComposeServiceDraft:
+    if deps.service_service.project_repository.get_project(project_id) is None:
         raise HTTPException(status_code=404, detail="project not found")
     try:
-        return ServicePayload(
-            **parse_compose_service_config(body.content, image_registry_service)
+        return ComposeServiceDraft(
+            **parse_compose_service_config(body.content, deps.service_service.image_registry_service)
         )
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
@@ -81,7 +81,7 @@ async def get_service_endpoint(project_id: str, service_id: str,
 
 
 @router.put("/projects/{project_id}/services/{service_id}", response_model=ServiceView)
-async def update_service_endpoint(project_id: str, service_id: str, body: ServicePayload,
+async def update_service_endpoint(project_id: str, service_id: str, body: ServiceDefinitionPayload,
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ServiceView:
     try:
@@ -106,22 +106,21 @@ async def delete_service_endpoint(project_id: str, service_id: str,
 
 
 @router.post(
-    "/projects/{project_id}/services/{service_id}/environments/{name}/enable",
+    "/projects/{project_id}/services/{service_id}/environments",
     response_model=ServiceEnvironmentView,
 )
-async def enable_service_environment_endpoint(
+async def create_service_environment_endpoint(
     project_id: str,
     service_id: str,
-    name: str,
-    body: EnableServiceEnvironmentPayload,
+    body: CreateServiceEnvironmentPayload,
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ServiceEnvironmentView:
     try:
         return _service_environment_view(
-            deps.service_service.enable_environment(
+            deps.service_service.create_environment(
                 project_id,
                 service_id,
-                name,
+                body.environment_name,
                 agent_id=body.agent_id,
                 import_variables_from_environment_name=body.import_variables_from_environment_name,
             )
@@ -164,8 +163,6 @@ async def delete_service_environment_endpoint(project_id: str, service_id: str, 
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
     return {"ok": True}
-
-
 
 
 

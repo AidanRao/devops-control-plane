@@ -78,7 +78,7 @@ function shortCommit(build: ImageBuild) {
   <div class="builds-content">
     <section class="detail-section">
       <h3 class="section-title">手动构建</h3>
-      <div v-if="service?.build_enabled" class="build-form">
+      <div v-if="service?.build.enabled" class="build-form">
         <ElSelect
           v-model="localBuildBranch"
           placeholder="选择分支"

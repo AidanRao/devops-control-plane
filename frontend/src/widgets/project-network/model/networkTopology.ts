@@ -43,7 +43,7 @@ export function buildNetworkTopology(
   const topologyServices = services.map((service) => ({
     id: service.id,
     name: service.name,
-    containerName: service.container_name,
+    containerName: service.environments.find((environment) => environment.environment_name === 'production')?.container_name ?? '-',
     networkNames: [...new Set(
       service.networks.map((network) => network.name).filter((name) => availableNames.has(name)),
     )],

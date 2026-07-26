@@ -185,13 +185,15 @@ class ImageRegistryService:
             namespace,
             candidate,
         )
-        return self.repository.save_repository(
+        image_repository = self.repository.save_repository(
             namespace_id,
             candidate.name,
             repository_id=candidate.id,
             is_healthy=True,
             last_checked_at=checked_at,
         )
+        self.sync_tags(image_repository.id)
+        return self._require_repository(image_repository.id)
 
     def update_repository(
         self,
@@ -300,15 +302,15 @@ class ImageRegistryService:
         for name in remote_names:
             if name in local_names:
                 continue
-            created.append(
-                self.repository.save_repository(
-                    namespace.id,
-                    name,
-                    repository_id=str(uuid.uuid4()),
-                    is_healthy=True,
-                    last_checked_at=checked_at,
-                )
+            image_repository = self.repository.save_repository(
+                namespace.id,
+                name,
+                repository_id=str(uuid.uuid4()),
+                is_healthy=True,
+                last_checked_at=checked_at,
             )
+            self.sync_tags(image_repository.id)
+            created.append(self._require_repository(image_repository.id))
             local_names.add(name)
         return NamespaceRepositorySyncResult(
             repositories=created,
@@ -487,4 +489,3 @@ class ImageRegistryService:
         if not clean_value:
             raise ValueError(message)
         return clean_value
-

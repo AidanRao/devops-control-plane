@@ -14,7 +14,7 @@ from app.modules.image_builds.prechecks import (
     InMemoryBuildPrecheckStore,
 )
 from app.modules.image_builds.schemas import BuildPrecheckRequest
-from app.modules.services.schemas import ServicePayload
+from app.modules.services.schemas import BuildConfigPayload
 
 
 class FakeExecutor:
@@ -44,22 +44,6 @@ class FakePrecheckService:
 
 
 class BuildPrecheckServiceTests(unittest.IsolatedAsyncioTestCase):
-    def request(self, **overrides):
-        values = dict(
-            agent_id="agent-1",
-            git_repository="git@example.com:billing/api.git",
-            git_ref="main",
-            dockerfile_path="Dockerfile",
-            build_context_dir=".",
-            multi_platform_enabled=False,
-            platforms=[],
-        )
-        values.update(overrides)
-        return BuildPrecheckInput(**values)
-
-
-
-
     async def test_reports_running_and_completed_item_progress(self):
         executor = FakeExecutor([])
         service = BuildPrecheckService(
@@ -97,21 +81,16 @@ class BuildPrecheckServiceTests(unittest.IsolatedAsyncioTestCase):
 
 
     def test_rest_schemas_validate_build_settings(self):
-        base = dict(
-            name="api",
-            default_agent_id="agent-1",
-            container_name="billing-api",
-            image_repository_id="repository-1",
-        )
-
         with self.assertRaises(ValidationError):
-            ServicePayload(**base, build_timeout_minutes=0)
+            BuildConfigPayload(timeout_minutes=0)
         with self.assertRaises(ValidationError):
-            ServicePayload(**base, build_timeout_minutes=61)
+            BuildConfigPayload(timeout_minutes=61)
         with self.assertRaises(ValidationError):
             BuildPrecheckRequest(
                 agent_id="agent-1",
-                git_repository="git@example.com:billing/api.git",
+                github_installation_id=101,
+                github_repository_id=202,
+                github_repository_full_name="billing/api",
                 git_ref="main",
                 dockerfile_path="Dockerfile",
                 build_context_dir=".",
@@ -121,7 +100,9 @@ class BuildPrecheckServiceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValidationError):
             BuildPrecheckRequest(
                 agent_id="agent-1",
-                git_repository="git@example.com:billing/api.git",
+                github_installation_id=101,
+                github_repository_id=202,
+                github_repository_full_name="billing/api",
                 git_ref="main",
                 dockerfile_path="Dockerfile",
                 build_context_dir=".",

@@ -33,6 +33,7 @@ class DeploymentRepository(Protocol):
         container_name: str,
         image_tag: str,
         resolved_image: str,
+        delivery_run_id: Optional[str] = None,
         status: str = "Pending",
     ) -> Deployment:
         ...
@@ -83,6 +84,7 @@ class PostgresDeploymentRepository:
                     container_name=deployment.container_name,
                     image_tag=deployment.image_tag,
                     resolved_image=deployment.resolved_image,
+                    delivery_run_id=deployment.delivery_run_id,
                     status=deployment.status,
                     created_at=deployment.created_at,
                     updated_at=deployment.updated_at,
@@ -122,6 +124,7 @@ class PostgresDeploymentRepository:
         container_name: str,
         image_tag: str,
         resolved_image: str,
+        delivery_run_id: Optional[str] = None,
         status: str = "Pending",
     ) -> Deployment:
         deployment = Deployment(
@@ -133,6 +136,7 @@ class PostgresDeploymentRepository:
             container_name=container_name,
             image_tag=image_tag,
             resolved_image=resolved_image,
+            delivery_run_id=delivery_run_id,
             status=status,
         )
         return self.save_deployment(deployment)
@@ -162,6 +166,7 @@ class PostgresDeploymentRepository:
             container_name=row["container_name"],
             image_tag=row["image_tag"],
             resolved_image=row["resolved_image"],
+            delivery_run_id=row.get("delivery_run_id"),
             status=row["status"],
             steps=[self._step(step_row) for step_row in step_rows],
             created_at=row["created_at"],
@@ -189,4 +194,3 @@ class PostgresDeploymentRepository:
             finished_at=row["finished_at"],
             exit_code=row["exit_code"],
         )
-

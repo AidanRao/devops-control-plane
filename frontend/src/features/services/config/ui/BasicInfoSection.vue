@@ -10,13 +10,10 @@ import SettingsFormField from './SettingsFormField.vue'
 
 defineProps<{
   service: DockerService
-  agents: AgentInfo[]
   editing: boolean
   saving: boolean
   form: {
     name: string
-    defaultAgentId: string
-    containerName: string
     imageRepositoryId: string
   }
 }>()
@@ -36,8 +33,8 @@ const emit = defineEmits<{
 <template>
   <SettingsCard
     title="基本信息"
-    description="用于识别服务，并指定默认的运行 Agent、容器名称和镜像仓库。"
-    footer-text="服务的通用身份与默认运行目标"
+    description="用于识别服务并指定镜像仓库。运行目标由各环境独立配置。"
+    footer-text="服务级通用身份"
     :editing="editing"
     :saving="saving"
     @edit="emit('edit')"
@@ -46,21 +43,11 @@ const emit = defineEmits<{
   >
     <div v-if="!editing" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <SettingsField label="服务名称" :value="service.name" />
-      <SettingsField label="默认 Agent" :value="agents.find(a => a.device_id === service.default_agent_id)?.remark || service.default_agent_id" />
-      <SettingsField label="容器名称" :value="service.container_name" mono />
       <SettingsField label="镜像仓库" :value="service.image_repository" mono wide />
     </div>
     <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <SettingsFormField label="服务名称">
         <ElInput v-model="form.name" placeholder="服务名称" />
-      </SettingsFormField>
-      <SettingsFormField label="默认 Agent">
-        <ElSelect v-model="form.defaultAgentId" filterable placeholder="选择默认 Agent">
-          <el-option v-for="agent in agents" :key="agent.device_id" :label="agent.remark || agent.device_id" :value="agent.device_id" />
-        </ElSelect>
-      </SettingsFormField>
-      <SettingsFormField label="容器名称">
-        <ElInput v-model="form.containerName" placeholder="容器名称" />
       </SettingsFormField>
       <SettingsFormField label="镜像仓库" wide>
         <ElSelect v-model="form.imageRepositoryId" filterable placeholder="选择镜像仓库">

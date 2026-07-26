@@ -145,6 +145,7 @@ class ImageBuildService:
         git_ref: str,
         commit_sha: str,
         trigger_payload: dict,
+        delivery_run_id: str | None = None,
     ) -> ImageBuild:
         service = self._require_buildable_service(project_id, service_id)
         clean_commit = commit_sha.strip()
@@ -168,7 +169,7 @@ class ImageBuildService:
             service_id=service_id,
             agent_id=service.build_agent_id,
             git_repository=self._github_clone_url(service),
-            git_branch=service.default_git_branch,
+            git_branch=git_ref.removeprefix("refs/heads/"),
             build_context_dir=service.build_context_dir,
             image_tag=image_tag,
             resolved_image=f"{image_repository}:{image_tag}",
@@ -180,6 +181,7 @@ class ImageBuildService:
             trigger_type="GithubWebhook",
             trigger_ref=git_ref,
             trigger_payload=trigger_payload,
+            delivery_run_id=delivery_run_id,
             status="Pending",
         )
         self.repository.save_build(build)
@@ -249,4 +251,3 @@ class ImageBuildService:
 
     def _github_clone_url(self, service: DockerService) -> str:
         return f"https://github.com/{service.github_repository_full_name}.git"
-

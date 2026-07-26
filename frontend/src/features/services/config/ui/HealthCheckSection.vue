@@ -37,11 +37,11 @@ const emit = defineEmits<{
     @save="emit('save')"
   >
     <div v-if="!editing" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-      <SettingsField label="检查端口" :value="service.health_check_port || '跳过'" mono />
-      <SettingsField label="检查路径" :value="service.health_check_path" mono />
-      <SettingsField label="超时时间" :value="`${service.health_check_timeout_seconds} 秒`" />
-      <SettingsField label="检查间隔" :value="`${service.health_check_interval_seconds} 秒`" />
-      <SettingsField label="重试次数" :value="service.health_check_retries" />
+      <SettingsField label="检查端口" :value="service.health_check.port || '跳过'" mono />
+      <SettingsField label="检查路径" :value="service.health_check.path" mono />
+      <SettingsField label="超时时间" :value="`${service.health_check.timeout_seconds} 秒`" />
+      <SettingsField label="检查间隔" :value="`${service.health_check.interval_seconds} 秒`" />
+      <SettingsField label="重试次数" :value="service.health_check.retries" />
     </div>
     <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <SettingsFormField label="检查端口">
