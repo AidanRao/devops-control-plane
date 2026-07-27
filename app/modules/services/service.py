@@ -367,6 +367,12 @@ class ServiceService:
         )
         if production_environment.branch_tracking.enabled and not entity.build_enabled:
             raise ValueError("image build must be enabled before branch tracking")
+        if entity.build_enabled:
+            tracking = production_environment.branch_tracking
+            if not tracking.enabled or tracking.operator != "is" or len(tracking.branches) != 1:
+                raise ValueError(
+                    "enabled image builds require exactly one production branch with operator is"
+                )
         self._validate_runtime_target(production_environment)
         saved = self.repository.create_service(entity, production_environment)
         return self._attach_service_details(saved)
@@ -585,7 +591,6 @@ class ServiceService:
         service.github_repository_full_name = str(
             build.get("github_repository_full_name") or ""
         ).strip().strip("/")
-        service.default_git_branch = str(build.get("default_git_branch") or "main").strip() or "main"
         service.dockerfile_path = str(build.get("dockerfile_path") or "Dockerfile").strip() or "Dockerfile"
         service.build_context_dir = str(build.get("context_dir") or ".").strip() or "."
         service.multi_platform_build_enabled = bool(build.get("multi_platform_enabled") or False)
@@ -653,8 +658,6 @@ class ServiceService:
                 raise ValueError("GitHub App installation is required")
             if service.github_repository_id <= 0 or "/" not in service.github_repository_full_name:
                 raise ValueError("GitHub repository binding is required")
-            if not service.default_git_branch:
-                raise ValueError("default git branch is required")
             if not service.dockerfile_path:
                 raise ValueError("dockerfile path is required")
             if not service.build_context_dir:

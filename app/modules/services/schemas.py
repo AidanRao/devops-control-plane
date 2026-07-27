@@ -60,7 +60,6 @@ class BuildConfigPayload(StrictPayload):
     github_installation_id: int = Field(default=0, ge=0)
     github_repository_id: int = Field(default=0, ge=0)
     github_repository_full_name: str = Field(default="", max_length=300)
-    default_git_branch: str = Field(default="main", max_length=300)
     dockerfile_path: str = Field(default="Dockerfile", max_length=1000)
     context_dir: str = Field(default=".", max_length=1000)
     multi_platform_enabled: bool = False
@@ -116,6 +115,17 @@ class ServiceEnvironmentPayload(StrictPayload):
 class ServiceCreatePayload(StrictPayload):
     service: ServiceDefinitionPayload
     production: ServiceEnvironmentPayload
+
+    @model_validator(mode="after")
+    def validate_production_branch(self):
+        if not self.service.build.enabled:
+            return self
+        tracking = self.production.branch_tracking
+        if not tracking.enabled or tracking.operator != "is" or len(tracking.branches) != 1:
+            raise ValueError(
+                "enabled image builds require exactly one production branch with operator is"
+            )
+        return self
 
 
 class CreateServiceEnvironmentPayload(StrictPayload):

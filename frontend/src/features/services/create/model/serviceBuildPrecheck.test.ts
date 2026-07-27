@@ -15,7 +15,7 @@ function validForm() {
     githubInstallationId: 10,
     githubRepositoryId: 20,
     githubRepositoryFullName: 'billing/api',
-    defaultGitBranch: 'main',
+    branchMatchValues: ['main'],
     dockerfilePath: 'Dockerfile',
     buildContextDir: '.',
     multiPlatformBuildEnabled: true,

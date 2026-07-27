@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { ElInput } from 'element-plus'
 import type { DockerService } from '@/entities/service'
 import { GitHubRepositoryPicker } from '@/features/github-app'
 import type { ServiceDefinitionForm } from '../model/serviceConfigForm'
@@ -24,7 +23,7 @@ const emit = defineEmits<{
 <template>
   <SettingsCard
     title="Git Repository"
-    description="通过 GitHub App 选择代码仓库，并设置自动构建使用的默认分支。"
+    description="通过 GitHub App 选择自动构建使用的代码仓库。"
     footer-text="仓库访问凭据由 GitHub App 在构建时签发"
     :editing="editing"
     :saving="saving"
@@ -34,7 +33,6 @@ const emit = defineEmits<{
   >
     <div v-if="!editing" class="git-repository-grid">
       <SettingsField label="GitHub 仓库" :value="service.build.github_repository_full_name" mono />
-      <SettingsField label="默认构建分支" :value="service.build.default_git_branch" mono />
     </div>
     <div v-else class="git-repository-grid">
       <SettingsFormField label="GitHub 仓库" wide>
@@ -43,15 +41,7 @@ const emit = defineEmits<{
           v-model:repository-id="form.githubRepositoryId"
           v-model:repository-full-name="form.githubRepositoryFullName"
           :disabled="saving"
-          @repository-selected="form.defaultGitBranch = $event.default_branch"
         />
-      </SettingsFormField>
-      <SettingsFormField
-        label="默认构建分支"
-        hint="GitHub App 收到该分支的 push 事件时触发自动构建。"
-        wide
-      >
-        <ElInput v-model="form.defaultGitBranch" placeholder="main" />
       </SettingsFormField>
     </div>
   </SettingsCard>

@@ -113,7 +113,6 @@ def _service_view(service) -> ServiceView:
             "github_installation_id": service.github_installation_id,
             "github_repository_id": service.github_repository_id,
             "github_repository_full_name": service.github_repository_full_name,
-            "default_git_branch": service.default_git_branch,
             "dockerfile_path": service.dockerfile_path,
             "context_dir": service.build_context_dir,
             "multi_platform_enabled": service.multi_platform_build_enabled,

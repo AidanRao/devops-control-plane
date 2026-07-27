@@ -64,7 +64,6 @@ export interface BuildConfigPayload {
   github_installation_id: number
   github_repository_id: number
   github_repository_full_name: string
-  default_git_branch: string
   dockerfile_path: string
   context_dir: string
   multi_platform_enabled: boolean

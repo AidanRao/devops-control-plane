@@ -200,7 +200,8 @@ describe('ServiceDetailPage tab information architecture', () => {
   it('keeps GitHub App and advanced build details focused', () => {
     expect(buildMachineSource).toContain('Build Machine')
     expect(gitRepositorySource).toContain('Git Repository')
-    expect(gitRepositorySource).toContain('@repository-selected="form.defaultGitBranch = $event.default_branch"')
+    expect(gitRepositorySource).not.toContain('defaultGitBranch')
+    expect(gitRepositorySource).not.toContain('默认构建分支')
     expect(gitRepositorySource).not.toContain('Webhook URL')
     expect(gitRepositorySource).not.toContain('Webhook 自动配置')
     expect(buildSettingsSource).toContain('Build Settings')

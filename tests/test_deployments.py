@@ -448,7 +448,6 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
                     "github_installation_id": 101 if build else 0,
                     "github_repository_id": 202 if build else 0,
                     "github_repository_full_name": "billing/api" if build else "",
-                    "default_git_branch": "release/2026.06" if build else "main",
                     "dockerfile_path": "docker/api.Dockerfile" if build else "Dockerfile",
                     "context_dir": "services/api" if build else ".",
                     "timeout_minutes": 10,
@@ -464,6 +463,11 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 "memory_limit_mb": 1024,
                 "cpu_limit": 2,
                 "restart_policy": restart_policy,
+                "branch_tracking": {
+                    "enabled": build,
+                    "operator": "is",
+                    "branches": ["release/2026.06"] if build else [],
+                },
             },
         )
 
@@ -478,7 +482,6 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 "github_installation_id": service.github_installation_id,
                 "github_repository_id": service.github_repository_id,
                 "github_repository_full_name": service.github_repository_full_name,
-                "default_git_branch": service.default_git_branch,
                 "dockerfile_path": service.dockerfile_path,
                 "context_dir": service.build_context_dir,
                 "multi_platform_enabled": service.multi_platform_build_enabled,
@@ -778,6 +781,21 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 },
                 "environments": [],
             })
+        with self.assertRaisesRegex(
+            ValidationError,
+            "exactly one production branch with operator is",
+        ):
+            ServiceCreatePayload.model_validate({
+                "service": {
+                    "name": "api",
+                    "image_repository_id": self.image_repository.id,
+                    "build": {"enabled": True},
+                },
+                "production": {
+                    "agent_id": "agent-1",
+                    "container_base_name": "api",
+                },
+            })
         with self.assertRaises(ValidationError):
             ServiceDefinitionPayload.model_validate({
                 "name": "api",
@@ -873,6 +891,37 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             "disable branch tracking before disabling image build",
         ):
             self.service_service.update_service(project.id, service.id, **definition)
+
+    def test_buildable_service_creation_requires_an_exact_production_branch(self) -> None:
+        project = self.project_service.create_project("Billing")
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "exactly one production branch with operator is",
+        ):
+            self.service_service.create_service(
+                project_id=project.id,
+                service={
+                    "name": "api",
+                    "image_repository_id": self.image_repository.id,
+                    "build": {
+                        "enabled": True,
+                        "agent_id": "agent-1",
+                        "github_installation_id": 101,
+                        "github_repository_id": 202,
+                        "github_repository_full_name": "billing/api",
+                    },
+                },
+                production={
+                    "agent_id": "agent-1",
+                    "container_base_name": "billing-api",
+                    "branch_tracking": {
+                        "enabled": True,
+                        "operator": "in",
+                        "branches": ["main", "release"],
+                    },
+                },
+            )
 
     def test_logical_network_creates_environment_networks(self) -> None:
         project = self.project_service.create_project("Billing")
@@ -1063,10 +1112,9 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
 
 
 
-    def test_service_build_defaults_are_backwards_compatible(self) -> None:
+    def test_service_build_path_default_is_backwards_compatible(self) -> None:
         _, service = self.create_service()
 
-        self.assertEqual(service.default_git_branch, "main")
         self.assertEqual(service.dockerfile_path, "Dockerfile")
 
     def test_service_build_setting_defaults_are_backwards_compatible(self) -> None:

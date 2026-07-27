@@ -22,7 +22,7 @@ export function buildPrecheckSnapshot(form: ServiceCreateForm): BuildPrecheckSna
     githubInstallationId: form.githubInstallationId,
     githubRepositoryId: form.githubRepositoryId,
     githubRepositoryFullName: form.githubRepositoryFullName.trim(),
-    gitRef: form.defaultGitBranch.trim(),
+    gitRef: form.branchMatchValues[0]?.trim() ?? '',
     dockerfilePath: form.dockerfilePath.trim(),
     buildContextDir: form.buildContextDir.trim(),
     multiPlatformEnabled: form.multiPlatformBuildEnabled,

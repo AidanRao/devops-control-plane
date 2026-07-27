@@ -116,6 +116,7 @@ def test_initial_revision_creates_delivery_constraints_and_indexes(
         assert environment_columns[column_name]["nullable"] is False
 
     service_columns = {column["name"] for column in inspector.get_columns("services")}
+    assert "default_git_branch" not in service_columns
     assert {
         "default_agent_id",
         "container_name",

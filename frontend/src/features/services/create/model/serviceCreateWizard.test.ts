@@ -18,7 +18,8 @@ function validForm() {
     name: 'api', containerBaseName: 'billing-api', agentId: 'agent-1',
     imageRepositoryId: 'repo-1', imageRepositoryName: 'registry.example.com/billing/api',
     buildEnabled: true, buildAgentId: 'agent-1', githubInstallationId: 10,
-    githubRepositoryId: 20, githubRepositoryFullName: 'billing/api', defaultGitBranch: 'main',
+    githubRepositoryId: 20, githubRepositoryFullName: 'billing/api',
+    branchTrackingEnabled: true, branchMatchOperator: 'is', branchMatchValues: ['main'],
   })
   return form
 }
@@ -53,9 +54,20 @@ describe('service creation wizard', () => {
 
   it('includes production branch tracking in creation', () => {
     const form = validForm()
-    Object.assign(form, { branchTrackingEnabled: true, branchMatchOperator: 'is', branchMatchValues: ['main'] })
     expect(serviceConfigFormToCreatePayload(form).production.branch_tracking).toEqual({
       enabled: true, operator: 'is', branches: ['main'],
+    })
+  })
+
+  it('always serializes the selected branch as the production is rule', () => {
+    const form = validForm()
+    Object.assign(form, {
+      branchTrackingEnabled: false,
+      branchMatchOperator: 'not_in',
+      branchMatchValues: ['release', 'main'],
+    })
+    expect(serviceConfigFormToCreatePayload(form).production.branch_tracking).toEqual({
+      enabled: true, operator: 'is', branches: ['release'],
     })
   })
 

@@ -19,7 +19,7 @@ export function validateWizardStep(form: ServiceCreateForm, step: number): strin
   if (step === 1 && form.buildEnabled) {
     if (!form.buildAgentId.trim()) return '请选择构建 Agent'
     if (!form.githubInstallationId || !form.githubRepositoryId || !form.githubRepositoryFullName.trim()) return '请绑定 GitHub App 仓库'
-    if (!form.defaultGitBranch.trim()) return '请填写默认分支 / Tag'
+    if (!form.branchMatchValues[0]?.trim()) return '请选择 production 分支'
     if (!form.dockerfilePath.trim()) return '请填写 Dockerfile 路径'
     if (!form.buildContextDir.trim()) return '请填写构建上下文'
     if (
@@ -34,11 +34,6 @@ export function validateWizardStep(form: ServiceCreateForm, step: number): strin
           (platform) => !BUILD_PLATFORM_OPTIONS.includes(platform),
         )
       ) return '包含不支持的构建平台'
-    }
-    if (form.branchTrackingEnabled) {
-      const branches = form.branchMatchValues.map((item) => item.trim()).filter(Boolean)
-      if (['is', 'is_not'].includes(form.branchMatchOperator) && branches.length !== 1) return 'is 和 is not 必须且只能选择一个分支'
-      if (['in', 'not_in'].includes(form.branchMatchOperator) && !branches.length) return 'in 和 not in 至少需要选择一个分支'
     }
   }
 

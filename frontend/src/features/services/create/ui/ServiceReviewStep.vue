@@ -35,7 +35,7 @@ defineProps<{
         <template v-if="form.buildEnabled">
           <div><dt>构建 Agent</dt><dd>{{ buildAgentName || '-' }}</dd></div>
           <div><dt>GitHub 仓库</dt><dd>{{ form.githubRepositoryFullName || '-' }}</dd></div>
-          <div><dt>默认分支 / Tag</dt><dd>{{ form.defaultGitBranch || '-' }}</dd></div>
+          <div><dt>Production 分支</dt><dd>{{ form.branchMatchValues[0] || '-' }}</dd></div>
           <div><dt>Dockerfile</dt><dd>{{ form.dockerfilePath || '-' }}</dd></div>
           <div><dt>构建上下文</dt><dd>{{ form.buildContextDir || '-' }}</dd></div>
           <div><dt>多平台构建</dt><dd>{{ form.multiPlatformBuildEnabled ? '是' : '否' }}</dd></div>

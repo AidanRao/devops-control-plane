@@ -19,6 +19,14 @@ const emit = defineEmits<{
 }>()
 
 const production = computed(() => props.service?.environments.find((item) => item.environment_name === 'production') ?? null)
+const productionBranchRule = computed(() => {
+  const tracking = production.value?.branch_tracking
+  if (!tracking?.enabled || !tracking.branches.length) return '-'
+  const branches = tracking.branches.join(', ')
+  if (tracking.operator === 'is_not') return `非 ${branches}`
+  if (tracking.operator === 'not_in') return `排除 ${branches}`
+  return branches
+})
 
 function statusType(status: string): 'success' | 'warning' | 'danger' | 'info' {
   if (status === 'Succeeded') return 'success'
@@ -108,9 +116,9 @@ function hasHealthCheck() {
           </div>
         </div>
         <div class="info-item">
-          <span class="info-label">分支</span>
+          <span class="info-label">Production 分支规则</span>
           <div class="tag-wrap">
-            <el-tag size="small" type="primary">{{ service?.build.enabled ? service.build.default_git_branch : '-' }}</el-tag>
+            <el-tag size="small" type="primary">{{ productionBranchRule }}</el-tag>
           </div>
         </div>
       </div>

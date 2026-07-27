@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { watch } from 'vue'
+import { computed, watch } from 'vue'
 import { ElCheckbox, ElCheckboxGroup, ElInput, ElInputNumber, ElOption, ElSelect, ElSwitch } from 'element-plus'
 import type { AgentInfo } from '@/entities/agent'
 import type { BuildPrecheck } from '@/features/services/create/api/serviceBuildPrecheckApi'
 import type { ServiceCreateForm } from '@/features/services/config/model/serviceConfigForm'
 import { BUILD_PLATFORM_OPTIONS } from '../model/serviceCreateWizard'
 import ServiceBuildPrecheck from './ServiceBuildPrecheck.vue'
-import { GitHubRepositoryPicker } from '@/features/github-app'
+import { GitHubRepositoryPicker, type GitHubRepository } from '@/features/github-app'
 
 const props = defineProps<{
   form: ServiceCreateForm
@@ -18,13 +18,25 @@ const props = defineProps<{
 
 const emit = defineEmits<{ check: [] }>()
 
+const productionBranch = computed({
+  get: () => props.form.branchMatchValues[0] ?? '',
+  set: (value: string) => {
+    props.form.branchTrackingEnabled = true
+    props.form.branchMatchOperator = 'is'
+    props.form.branchMatchValues = value ? [value] : []
+  },
+})
+
+function selectRepository(repository: GitHubRepository) {
+  productionBranch.value = repository.default_branch
+}
+
 watch(
   () => props.form.multiPlatformBuildEnabled,
   (enabled) => {
     if (enabled && props.form.buildPlatforms.length === 0) {
       props.form.buildPlatforms = [...BUILD_PLATFORM_OPTIONS]
     }
-    if (!enabled) props.form.branchTrackingEnabled = false
   },
 )
 </script>
@@ -66,13 +78,13 @@ watch(
           v-model:repository-id="form.githubRepositoryId"
           v-model:repository-full-name="form.githubRepositoryFullName"
           :disabled="disabled"
-          @repository-selected="form.defaultGitBranch = $event.default_branch"
+          @repository-selected="selectRepository"
         />
       </label>
       <label class="service-create-field">
-        <span>默认分支 / Tag <em>*</em></span>
-        <ElInput v-model="form.defaultGitBranch" :disabled="disabled" placeholder="main" />
-        <small>后续手动构建时默认带出。</small>
+        <span>Production 分支 <em>*</em></span>
+        <ElInput v-model="productionBranch" :disabled="disabled" placeholder="main" />
+        <small>该分支的 push 会自动构建并部署到 production。</small>
       </label>
       <label class="service-create-field">
         <span>Dockerfile 路径 <em>*</em></span>
@@ -126,40 +138,6 @@ watch(
       :disabled="disabled"
       @check="emit('check')"
     />
-
-    <div v-if="form.buildEnabled" class="service-build-settings">
-      <div class="service-runtime-group__head">
-        <div>
-          <strong>production 自动部署</strong>
-          <span>GitHub branch push 后自动构建并部署到 production。</span>
-        </div>
-        <ElSwitch v-model="form.branchTrackingEnabled" :disabled="disabled" />
-      </div>
-      <div v-if="form.branchTrackingEnabled" class="service-create-field-grid">
-        <label class="service-create-field">
-          <span>匹配方式</span>
-          <ElSelect v-model="form.branchMatchOperator" :disabled="disabled">
-            <ElOption label="is" value="is" />
-            <ElOption label="is not" value="is_not" />
-            <ElOption label="in" value="in" />
-            <ElOption label="not in" value="not_in" />
-          </ElSelect>
-        </label>
-        <label class="service-create-field">
-          <span>分支 <em>*</em></span>
-          <ElSelect
-            v-model="form.branchMatchValues"
-            multiple
-            filterable
-            allow-create
-            default-first-option
-            :multiple-limit="['is', 'is_not'].includes(form.branchMatchOperator) ? 1 : 0"
-            :disabled="disabled"
-            placeholder="输入分支名，例如 main"
-          />
-        </label>
-      </div>
-    </div>
 
     <div v-else class="service-build-disabled">
       <strong>直接使用仓库镜像</strong>

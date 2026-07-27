@@ -86,6 +86,8 @@ class BuildPrecheckServiceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValidationError):
             BuildConfigPayload(timeout_minutes=61)
         with self.assertRaises(ValidationError):
+            BuildConfigPayload(default_git_branch="main")
+        with self.assertRaises(ValidationError):
             BuildPrecheckRequest(
                 agent_id="agent-1",
                 github_installation_id=101,

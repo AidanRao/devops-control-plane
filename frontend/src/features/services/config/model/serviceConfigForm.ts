@@ -63,7 +63,6 @@ export interface ServiceDefinitionForm {
   githubInstallationId: number
   githubRepositoryId: number
   githubRepositoryFullName: string
-  defaultGitBranch: string
   dockerfilePath: string
   buildContextDir: string
   multiPlatformBuildEnabled: boolean
@@ -163,7 +162,6 @@ export function createServiceDefinitionForm(): ServiceDefinitionForm {
     githubInstallationId: 0,
     githubRepositoryId: 0,
     githubRepositoryFullName: '',
-    defaultGitBranch: 'main',
     dockerfilePath: 'Dockerfile',
     buildContextDir: '.',
     multiPlatformBuildEnabled: false,
@@ -239,7 +237,6 @@ export function serviceConfigToForm(
     githubInstallationId: service?.build?.github_installation_id ?? 0,
     githubRepositoryId: service?.build?.github_repository_id ?? 0,
     githubRepositoryFullName: service?.build?.github_repository_full_name ?? '',
-    defaultGitBranch: service?.build?.default_git_branch ?? 'main',
     dockerfilePath: service?.build?.dockerfile_path ?? 'Dockerfile',
     buildContextDir: service?.build?.context_dir ?? '.',
     multiPlatformBuildEnabled: service?.build?.multi_platform_enabled ?? false,
@@ -368,7 +365,6 @@ export function serviceConfigFormToDefinitionPayload(form: ServiceDefinitionForm
       github_installation_id: Number(form.githubInstallationId) || 0,
       github_repository_id: Number(form.githubRepositoryId) || 0,
       github_repository_full_name: form.githubRepositoryFullName.trim(),
-      default_git_branch: form.defaultGitBranch.trim() || 'main',
       dockerfile_path: form.dockerfilePath.trim() || 'Dockerfile',
       context_dir: form.buildContextDir.trim() || '.',
       multi_platform_enabled: form.multiPlatformBuildEnabled,
@@ -389,9 +385,20 @@ export function serviceConfigFormToDefinitionPayload(form: ServiceDefinitionForm
 }
 
 export function serviceConfigFormToCreatePayload(form: ServiceCreateForm): ServiceCreatePayload {
+  const productionBranch = form.branchMatchValues[0]?.trim() ?? ''
+  if (form.buildEnabled && !productionBranch) {
+    throw new Error('请选择 production 分支')
+  }
+  const production = serviceConfigFormToEnvironmentPayload({
+    ...form,
+    branchTrackingEnabled: false,
+  })
+  production.branch_tracking = form.buildEnabled
+    ? { enabled: true, operator: 'is', branches: [productionBranch] }
+    : { enabled: false, operator: 'is', branches: [] }
   return {
     service: serviceConfigFormToDefinitionPayload(form),
-    production: serviceConfigFormToEnvironmentPayload(form),
+    production,
   }
 }
 
@@ -443,7 +450,6 @@ export function validateServiceDefinitionPayload(payload: ServiceDefinitionPaylo
       || !payload.build.github_installation_id
       || !payload.build.github_repository_id
       || !payload.build.github_repository_full_name
-      || !payload.build.default_git_branch
       || !payload.build.dockerfile_path
       || !payload.build.context_dir
     )

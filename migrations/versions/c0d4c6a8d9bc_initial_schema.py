@@ -274,7 +274,6 @@ def upgrade() -> None:
     sa.Column('github_installation_id', sa.Integer(), nullable=False),
     sa.Column('github_repository_id', sa.Integer(), nullable=False),
     sa.Column('github_repository_full_name', sa.String(length=300), nullable=False),
-    sa.Column('default_git_branch', sa.String(length=300), nullable=False),
     sa.Column('dockerfile_path', sa.Text(), nullable=False),
     sa.Column('build_context_dir', sa.Text(), nullable=False),
     sa.Column('multi_platform_build_enabled', sa.Boolean(), nullable=False),

@@ -99,7 +99,7 @@ const restarting = ref(false)
 const deleteDialogVisible = ref(false)
 const imageTag = ref('')
 const deployEnvironmentName = ref('')
-const buildBranch = ref('main')
+const buildBranch = ref('')
 const buildTag = ref('')
 const buildTagMode = ref<'Auto' | 'Manual'>('Auto')
 const editingSection = ref<ServiceConfigSectionKey | ''>('')
@@ -134,6 +134,15 @@ const selectedServiceEnvironment = computed<ServiceEnvironment | null>(() => {
 })
 
 const logicalNetworks = computed(() => getLogicalProjectNetworks(networks.value))
+
+function productionBranch(serviceData: DockerService | null): string {
+  const tracking = serviceData?.environments.find(
+    (environment) => environment.environment_name === 'production',
+  )?.branch_tracking
+  return tracking?.enabled && tracking.operator === 'is'
+    ? tracking.branches[0] ?? ''
+    : ''
+}
 
 function firstAgentId() {
   return agents.value[0]?.device_id ?? ''
@@ -256,7 +265,7 @@ async function load() {
     projectEnvironments.value = environmentData
     service.value = serviceData
     deployEnvironmentName.value = selectedEnvironmentName.value
-    buildBranch.value = serviceData.build.default_git_branch || 'main'
+    buildBranch.value = productionBranch(serviceData)
     deployments.value = await fetchDeployments(props.projectId, props.serviceId)
     imageBuilds.value = imageBuildData.items
     imageBuildPage.value = imageBuildData.page
@@ -469,7 +478,7 @@ async function loadImageBuildBranches(showMessage = true) {
     imageBuildBranches.value = await fetchImageBuildBranches(props.projectId, props.serviceId)
     buildBranch.value = resolveBuildBranch(
       imageBuildBranches.value,
-      service.value?.build.default_git_branch || buildBranch.value,
+      productionBranch(service.value) || buildBranch.value,
     )
     if (showMessage) ElMessage.success('分支列表已刷新')
   } catch (e: any) {

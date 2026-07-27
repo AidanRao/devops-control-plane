@@ -61,7 +61,6 @@ class DockerService:
     github_installation_id: int = 0
     github_repository_id: int = 0
     github_repository_full_name: str = ""
-    default_git_branch: str = "main"
     dockerfile_path: str = "Dockerfile"
     build_context_dir: str = "."
     multi_platform_build_enabled: bool = False
