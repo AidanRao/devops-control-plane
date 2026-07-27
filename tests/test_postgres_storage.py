@@ -96,6 +96,29 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(history[0].command, "uptime")
         self.assertEqual(history[0].exitCode, 0)
 
+    def test_legacy_command_output_is_bounded(self) -> None:
+        from app.modules.agents.repository import PostgresCommandStore
+        from app.modules.agents.schemas import CommandResultSummary, CreateCommandRequest
+
+        store = PostgresCommandStore(self.session_factory, output_max_chars=80)
+        task_uuid = store.create_command(
+            CreateCommandRequest(targets=["agent-1"], command="verbose", timeoutSeconds=10)
+        )
+        for chunk in ("a" * 60, "b" * 60):
+            store.update_result(
+                task_uuid,
+                "agent-1",
+                CommandResultSummary(
+                    agent_id="agent-1",
+                    status="Running",
+                    stdout=chunk,
+                ),
+            )
+
+        status = store.get_command_status(task_uuid)
+        self.assertLessEqual(len(status.results[0].stdout), 80)
+        self.assertIn("truncated", status.results[0].stdout)
+
     def test_terminal_sessions_persist_snapshot_and_replay(self) -> None:
         from app.modules.terminal_sessions.repository import PostgresTerminalSessionStore
 

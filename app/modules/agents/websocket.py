@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import secrets
 import time
@@ -236,23 +237,34 @@ async def _handle_incoming_event(device_id: str, data: Any) -> None:
         except Exception:
             return
 
-        # 基于分片是否 Final 构造单次汇总视图。
-        status = "Running" if not chunk.isFinal else "Finished"
-        result = CommandResultSummary(
-            agent_id=chunk.agentId,
-            status=status,
-            exitCode=chunk.exitCode,
-            stdout=chunk.stdoutChunk,
-            stderr=chunk.stderrChunk,
-        )
-
-        # 更新任务状态机与内存结果。
-        update_result(chunk.task_uuid, chunk.agentId, result)
+        # SQLAlchemy uses a synchronous driver here. Running these writes on
+        # Uvicorn's event-loop thread made every HTTP route unresponsive while
+        # a verbose build was streaming output.
         from ...infrastructure.database import SessionLocal
         from ..tasks.commands import DurableAgentCommandStore
-        DurableAgentCommandStore(SessionLocal).append_command_chunk(
-            chunk.task_uuid, chunk.model_dump()
+        durable = DurableAgentCommandStore(SessionLocal)
+        handled = await asyncio.to_thread(
+            durable.append_command_chunk,
+            chunk.task_uuid,
+            chunk.model_dump(),
         )
+        if not handled:
+            # The manual /commands endpoint still uses the legacy store. Do not
+            # duplicate durable Celery command output into that table.
+            status = "Running" if not chunk.isFinal else "Finished"
+            result = CommandResultSummary(
+                agent_id=chunk.agentId,
+                status=status,
+                exitCode=chunk.exitCode,
+                stdout=chunk.stdoutChunk,
+                stderr=chunk.stderrChunk,
+            )
+            await asyncio.to_thread(
+                update_result,
+                chunk.task_uuid,
+                chunk.agentId,
+                result,
+            )
 
         # 持久化成功后发送 result.ack，供 Agent 记录（MVP 不做重传窗口）。
         ack = ResultAckPayload(

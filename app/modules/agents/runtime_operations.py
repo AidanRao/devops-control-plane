@@ -114,19 +114,30 @@ class RuntimeOperationService:
 
     async def handle_accepted(self, payload: RuntimeOperationAcceptedPayload) -> None:
         if self.command_store is not None:
-            self.command_store.mark_accepted(payload.operationId)
+            await asyncio.to_thread(
+                self.command_store.mark_accepted,
+                payload.operationId,
+            )
             return
         self._accepted[payload.operationId] = payload
 
     async def handle_progress(self, payload: RuntimeOperationProgressPayload) -> None:
         if self.command_store is not None:
-            self.command_store.record_progress(payload.operationId, payload.model_dump())
+            await asyncio.to_thread(
+                self.command_store.record_progress,
+                payload.operationId,
+                payload.model_dump(),
+            )
             return
         self._progress[payload.operationId] = payload
 
     async def handle_result(self, payload: RuntimeOperationResultPayload) -> None:
         if self.command_store is not None:
-            self.command_store.record_result(payload.operationId, payload.model_dump())
+            await asyncio.to_thread(
+                self.command_store.record_result,
+                payload.operationId,
+                payload.model_dump(),
+            )
             return
         future = self._pending.get(payload.operationId)
         if future is not None and not future.done():

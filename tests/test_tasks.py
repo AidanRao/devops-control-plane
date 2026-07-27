@@ -188,6 +188,68 @@ class DurableTaskRepositoryTests(unittest.TestCase):
         )
         self.assertEqual(store.get("command-1")["status"], "Succeeded")
 
+    def test_durable_command_chunks_are_bounded_and_identify_the_store(self) -> None:
+        task = self.repository.create(
+            task_type="image-build",
+            resource_type="image-build",
+            resource_id="build-1",
+            input={},
+        )
+        store = AgentCommandStore(self.sessions, output_max_chars=80)
+        store.enqueue(
+            command_id="command-output",
+            task_id=task.id,
+            agent_id="agent-1",
+            operation="shell.command",
+            event="command.push",
+            payload={},
+            timeout_seconds=30,
+        )
+
+        handled_first = store.append_command_chunk(
+            "command-output",
+            {
+                "seq": 0,
+                "stdoutChunk": "a" * 60,
+                "stderrChunk": "",
+                "isFinal": False,
+            },
+        )
+        handled_duplicate = store.append_command_chunk(
+            "command-output",
+            {
+                "seq": 0,
+                "stdoutChunk": "must-not-be-appended",
+                "stderrChunk": "",
+                "isFinal": False,
+            },
+        )
+        handled_final = store.append_command_chunk(
+            "command-output",
+            {
+                "seq": 1,
+                "stdoutChunk": "b" * 60,
+                "stderrChunk": "",
+                "exitCode": 0,
+                "isFinal": True,
+            },
+        )
+        handled_unknown = store.append_command_chunk(
+            "legacy-command",
+            {"seq": 1, "isFinal": False},
+        )
+
+        command = store.get("command-output")
+        self.assertTrue(handled_first)
+        self.assertTrue(handled_duplicate)
+        self.assertTrue(handled_final)
+        self.assertFalse(handled_unknown)
+        self.assertEqual(command["status"], "Succeeded")
+        self.assertLessEqual(len(command["result"]["stdout"]), 80)
+        self.assertIn("truncated", command["result"]["stdout"])
+        self.assertNotIn("must-not-be-appended", command["result"]["stdout"])
+        self.assertTrue(command["result"]["outputTruncated"])
+
     def test_terminal_agent_command_closes_its_parent_task(self) -> None:
         task = self.repository.create(
             task_type="agent-command",

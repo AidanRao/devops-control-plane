@@ -8,6 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from ...core.config import settings
+from ...shared.output import append_limited_output
 from .models import agents
 
 
@@ -116,8 +118,13 @@ from .schemas import (
 
 
 class PostgresCommandStore:
-    def __init__(self, session_factory) -> None:
+    def __init__(self, session_factory, output_max_chars: int | None = None) -> None:
         self.session_factory = session_factory
+        self.output_max_chars = (
+            settings.COMMAND_OUTPUT_MAX_CHARS
+            if output_max_chars is None
+            else max(0, output_max_chars)
+        )
 
     def create_command(self, req: CreateCommandRequest) -> str:
         task_uuid = str(uuid4())
@@ -171,13 +178,29 @@ class PostgresCommandStore:
             ).mappings().first()
 
             if existing:
-                stdout = (existing["stdout"] or "") + (result.stdout or "")
-                stderr = (existing["stderr"] or "") + (result.stderr or "")
+                stdout, _ = append_limited_output(
+                    existing["stdout"],
+                    result.stdout,
+                    self.output_max_chars,
+                )
+                stderr, _ = append_limited_output(
+                    existing["stderr"],
+                    result.stderr,
+                    self.output_max_chars,
+                )
                 status = "Finished" if result.status == "Finished" else existing["status"] or result.status
                 exit_code = result.exitCode if result.exitCode is not None else existing["exit_code"]
             else:
-                stdout = result.stdout or ""
-                stderr = result.stderr or ""
+                stdout, _ = append_limited_output(
+                    "",
+                    result.stdout,
+                    self.output_max_chars,
+                )
+                stderr, _ = append_limited_output(
+                    "",
+                    result.stderr,
+                    self.output_max_chars,
+                )
                 status = result.status
                 exit_code = result.exitCode
 
@@ -266,4 +289,3 @@ class PostgresCommandStore:
             stdout=row["stdout"],
             stderr=row["stderr"],
         )
-

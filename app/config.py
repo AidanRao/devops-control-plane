@@ -33,6 +33,13 @@ class Settings:
     CELERY_VISIBILITY_TIMEOUT_SECONDS: int = int(
         os.getenv("CELERY_VISIBILITY_TIMEOUT_SECONDS", "10800")
     )
+    # Agent command output arrives as many WebSocket chunks. Keep a bounded
+    # diagnostic tail so long-running builds cannot grow a JSON row without
+    # limit and make every subsequent chunk progressively more expensive.
+    COMMAND_OUTPUT_MAX_CHARS: int = max(
+        1024,
+        int(os.getenv("COMMAND_OUTPUT_MAX_CHARS", "524288")),
+    )
     GITHUB_WEBHOOK_DELIVERY_TTL_SECONDS: int = int(
         os.getenv("GITHUB_WEBHOOK_DELIVERY_TTL_SECONDS", "86400")
     )

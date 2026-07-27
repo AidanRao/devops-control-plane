@@ -7,6 +7,8 @@ from typing import Any
 
 from sqlalchemy import select, update
 
+from ...core.config import settings
+from ...shared.output import append_limited_output
 from .models import agent_commands, tasks
 from .context import current_task_id
 from .domain import TaskStatus, utcnow
@@ -15,8 +17,13 @@ from .domain import TaskStatus, utcnow
 class AgentCommandStore:
     """PostgreSQL-backed mailbox shared by Celery and the WebSocket process."""
 
-    def __init__(self, session_factory) -> None:
+    def __init__(self, session_factory, output_max_chars: int | None = None) -> None:
         self.session_factory = session_factory
+        self.output_max_chars = (
+            settings.COMMAND_OUTPUT_MAX_CHARS
+            if output_max_chars is None
+            else max(0, output_max_chars)
+        )
 
     def task_id_for_resource(self, resource_id: str) -> str:
         contextual = current_task_id.get()
@@ -195,19 +202,44 @@ class AgentCommandStore:
             if changed.rowcount:
                 self._reconcile_parent_tasks(session, [command_id], utcnow())
 
-    def append_command_chunk(self, command_id: str, payload: dict[str, Any]) -> None:
+    def append_command_chunk(self, command_id: str, payload: dict[str, Any]) -> bool:
+        """Persist a durable command chunk.
+
+        Returns ``False`` only when the command belongs to the legacy command
+        path. This lets the WebSocket gateway avoid writing every durable build
+        chunk into both storage systems.
+        """
+
         with self.session_factory.begin() as session:
             row = session.execute(
-                select(agent_commands.c.result).where(agent_commands.c.id == command_id)
-            ).scalar_one_or_none()
+                select(
+                    agent_commands.c.result,
+                    agent_commands.c.status,
+                ).where(agent_commands.c.id == command_id)
+            ).mappings().one_or_none()
             if row is None:
-                return
-            result = dict(row or {})
+                return False
+            if row["status"] not in {"Pending", "Delivered", "Running"}:
+                return True
+            result = dict(row["result"] or {})
             sequence = int(payload.get("seq") or 0)
-            if sequence <= int(result.get("lastSeq") or -1):
-                return
-            result["stdout"] = str(result.get("stdout") or "") + str(payload.get("stdoutChunk") or "")
-            result["stderr"] = str(result.get("stderr") or "") + str(payload.get("stderrChunk") or "")
+            last_sequence = result.get("lastSeq")
+            if last_sequence is not None and sequence <= int(last_sequence):
+                return True
+            stdout, stdout_truncated = append_limited_output(
+                result.get("stdout"),
+                payload.get("stdoutChunk"),
+                self.output_max_chars,
+            )
+            stderr, stderr_truncated = append_limited_output(
+                result.get("stderr"),
+                payload.get("stderrChunk"),
+                self.output_max_chars,
+            )
+            result["stdout"] = stdout
+            result["stderr"] = stderr
+            if stdout_truncated or stderr_truncated or result.get("outputTruncated"):
+                result["outputTruncated"] = True
             result["lastSeq"] = sequence
             if payload.get("exitCode") is not None:
                 result["exitCode"] = payload["exitCode"]
@@ -225,6 +257,7 @@ class AgentCommandStore:
             )
             if final:
                 self._reconcile_parent_tasks(session, [command_id], utcnow())
+        return True
 
     async def wait(self, command_id: str, timeout_seconds: int) -> dict[str, Any]:
         loop = asyncio.get_running_loop()

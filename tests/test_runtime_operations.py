@@ -1,5 +1,7 @@
 import unittest
 import asyncio
+import threading
+from unittest.mock import patch
 
 
 class RuntimeOperationSchemaTests(unittest.TestCase):
@@ -194,3 +196,68 @@ class RuntimeOperationServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result.status, "Succeeded")
         self.assertEqual(manager.events[-1][1], "runtime.operation.ack")
+
+
+class AgentWebSocketResultTests(unittest.IsolatedAsyncioTestCase):
+    async def test_durable_result_write_does_not_block_the_event_loop(self) -> None:
+        import app.modules.agents.websocket as routes
+        import app.modules.tasks.commands as command_routes
+
+        write_started = threading.Event()
+        release_write = threading.Event()
+        acknowledgements = []
+
+        class BlockingDurableStore:
+            def __init__(self, _session_factory) -> None:
+                pass
+
+            def append_command_chunk(self, _command_id, _payload) -> bool:
+                write_started.set()
+                release_write.wait(timeout=1)
+                return True
+
+        async def record_ack(device_id: str, message: dict) -> None:
+            acknowledgements.append((device_id, message))
+
+        payload = {
+            "type": "event",
+            "event": "result.chunk",
+            "payload": {
+                "task_uuid": "command-1",
+                "correlationId": "command-1",
+                "agentId": "agent-1",
+                "seq": 1,
+                "stdoutChunk": "build output",
+                "stderrChunk": "",
+                "exitCode": 0,
+                "isFinal": True,
+            },
+        }
+
+        with (
+            patch.object(command_routes, "DurableAgentCommandStore", BlockingDurableStore),
+            patch.object(routes.manager, "send_json", record_ack),
+            patch.object(
+                routes,
+                "update_result",
+                side_effect=AssertionError("durable output must not be duplicated"),
+            ),
+        ):
+            handler = asyncio.create_task(
+                routes._handle_incoming_event("agent-1", payload)
+            )
+            for _ in range(50):
+                if write_started.is_set():
+                    break
+                await asyncio.sleep(0.002)
+
+            self.assertTrue(write_started.is_set())
+            # This coroutine can only resume here while the database write is
+            # pending when that synchronous write runs outside the event loop.
+            await asyncio.sleep(0)
+            self.assertFalse(handler.done())
+            release_write.set()
+            await handler
+
+        self.assertEqual(acknowledgements[0][0], "agent-1")
+        self.assertEqual(acknowledgements[0][1]["event"], "result.ack")
