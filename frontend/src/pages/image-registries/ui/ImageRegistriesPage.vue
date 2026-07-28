@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ArrowDown,
   Check,
@@ -39,6 +38,15 @@ import {
   ensureRemoteRepositoryForCreate,
   syncRemoteNamespaceRepositories,
 } from '@/features/image-registries/manage/model/registryRemoteActions'
+import {
+  UiConfirmDialog,
+  UiFormField,
+  UiInput,
+  UiModal,
+  UiSelect,
+  UiSheet,
+} from '@/shared/ui'
+import { confirm, notify } from '@/shared/lib/uiFeedback'
 
 const router = useRouter()
 const catalog = ref<ImageRegistryCatalogItem[]>([])
@@ -58,6 +66,9 @@ const editingNamespaceId = ref('')
 const editingRepositoryId = ref('')
 const repositoryPendingDelete = ref<ImageRepository | null>(null)
 const deleteRemoteRepositoryToo = ref(false)
+const registryInitial = ref('')
+const namespaceInitial = ref('')
+const repositoryInitial = ref('')
 
 const registryForm = reactive({
   name: '',
@@ -102,6 +113,9 @@ const filteredRepositories = computed(() =>
     namespaceFilterId.value,
   ),
 )
+const registryDirty = computed(() => JSON.stringify(registryForm) !== registryInitial.value)
+const namespaceDirty = computed(() => JSON.stringify(namespaceForm) !== namespaceInitial.value)
+const repositoryDirty = computed(() => JSON.stringify(repositoryForm) !== repositoryInitial.value)
 
 watch(selectedRegistryId, () => {
   repositoryQuery.value = ''
@@ -124,7 +138,7 @@ async function loadCatalog(preferredRegistryId = selectedRegistryId.value) {
       preferredRegistryId,
     )
   } catch (error) {
-    ElMessage.error(errorMessage(error, '加载镜像仓库失败'))
+    notify.error(errorMessage(error, '加载镜像仓库失败'))
   } finally {
     loading.value = false
   }
@@ -152,6 +166,7 @@ function openRegistryDialog(registry?: ImageRegistry) {
     registry_type: registry?.registry_type ?? 'aliyun_acr',
     registry_url: registry?.registry_url ?? '',
   })
+  registryInitial.value = JSON.stringify(registryForm)
   registryDialogVisible.value = true
 }
 
@@ -168,13 +183,14 @@ function openNamespaceDialog(namespace?: ImageNamespace) {
     api_client_id: namespace?.api_client_id ?? '',
     api_client_secret: '',
   })
+  namespaceInitial.value = JSON.stringify(namespaceForm)
   namespaceDialogVisible.value = true
 }
 
 function openRepositoryDialog(repository?: ImageRepository) {
   if (!selectedRegistry.value?.namespaces.length) {
     activeTab.value = 'namespaces'
-    ElMessage.warning('请先创建命名空间')
+    notify.warning('请先创建命名空间')
     return
   }
 
@@ -185,6 +201,7 @@ function openRepositoryDialog(repository?: ImageRepository) {
       || selectedRegistry.value.namespaces[0].id,
     name: repository?.name ?? '',
   })
+  repositoryInitial.value = JSON.stringify(repositoryForm)
   repositoryDialogVisible.value = true
 }
 
@@ -201,9 +218,9 @@ async function submitRegistry() {
     }
     registryDialogVisible.value = false
     await loadCatalog(preferredRegistryId)
-    ElMessage.success(editingRegistryId.value ? '镜像源已更新' : '镜像源已创建')
+    notify.success(editingRegistryId.value ? '镜像源已更新' : '镜像源已创建')
   } catch (error) {
-    ElMessage.error(errorMessage(error, '保存镜像源失败'))
+    notify.error(errorMessage(error, '保存镜像源失败'))
   } finally {
     saving.value = false
   }
@@ -219,9 +236,9 @@ async function submitNamespace() {
     }
     namespaceDialogVisible.value = false
     await loadCatalog()
-    ElMessage.success(editingNamespaceId.value ? '命名空间已更新' : '命名空间已创建')
+    notify.success(editingNamespaceId.value ? '命名空间已更新' : '命名空间已创建')
   } catch (error) {
-    ElMessage.error(errorMessage(error, '保存命名空间失败'))
+    notify.error(errorMessage(error, '保存命名空间失败'))
   } finally {
     saving.value = false
   }
@@ -242,28 +259,29 @@ async function submitRepository() {
     }
     repositoryDialogVisible.value = false
     await loadCatalog()
-    ElMessage.success(editingRepositoryId.value ? '仓库已更新' : '仓库已创建')
+    notify.success(editingRepositoryId.value ? '仓库已更新' : '仓库已创建')
   } catch (error: any) {
     if (error === 'cancel' || error === 'close') return
-    ElMessage.error(errorMessage(error, '保存仓库失败'))
+    notify.error(errorMessage(error, '保存仓库失败'))
   } finally {
     saving.value = false
   }
 }
 
 async function removeNamespace(namespace: ImageNamespace) {
+  const confirmed = await confirm({
+    title: `删除命名空间“${namespace.name}”？`,
+    description: '删除命名空间可能影响关联仓库，且无法撤销。',
+    confirmText: '删除命名空间',
+    tone: 'danger',
+  })
+  if (!confirmed) return
   try {
-    await ElMessageBox.confirm(
-      `确认删除命名空间「${namespace.name}」？`,
-      '删除命名空间',
-      { type: 'warning' },
-    )
     await deleteImageNamespace(namespace.id)
     await loadCatalog()
-    ElMessage.success('命名空间已删除')
+    notify.success('命名空间已删除')
   } catch (error: any) {
-    if (error === 'cancel' || error === 'close') return
-    ElMessage.error(errorMessage(error, '删除命名空间失败'))
+    notify.error(errorMessage(error, '删除命名空间失败'))
   }
 }
 
@@ -285,9 +303,9 @@ async function confirmRepositoryDelete() {
     repositoryDeleteDialogVisible.value = false
     repositoryPendingDelete.value = null
     await loadCatalog()
-    ElMessage.success('仓库已删除')
+    notify.success('仓库已删除')
   } catch (error) {
-    ElMessage.error(errorMessage(error, '删除仓库失败'))
+    notify.error(errorMessage(error, '删除仓库失败'))
   } finally {
     saving.value = false
   }
@@ -298,9 +316,9 @@ async function syncNamespace(namespace: ImageNamespace) {
   try {
     const result = await syncRemoteNamespaceRepositories(namespace)
     await loadCatalog()
-    ElMessage.success(`已同步 ${result.created_count} 个远端仓库`)
+    notify.success(`已同步 ${result.created_count} 个远端仓库`)
   } catch (error) {
-    ElMessage.error(errorMessage(error, '同步远端仓库失败'))
+    notify.error(errorMessage(error, '同步远端仓库失败'))
   } finally {
     saving.value = false
   }
@@ -309,9 +327,9 @@ async function syncNamespace(namespace: ImageNamespace) {
 async function copyRepositoryAddress(repository: ImageRepository) {
   try {
     await navigator.clipboard.writeText(repository.full_name)
-    ElMessage.success('镜像地址已复制')
+    notify.success('镜像地址已复制')
   } catch {
-    ElMessage.error('复制镜像地址失败')
+    notify.error('复制镜像地址失败')
   }
 }
 
@@ -576,125 +594,119 @@ onMounted(() => loadCatalog())
       </el-empty>
     </section>
 
-    <el-dialog
-      v-model="registryDialogVisible"
+    <component
+      :is="editingRegistryId ? UiSheet : UiModal"
+      v-model:open="registryDialogVisible"
       :title="editingRegistryId ? '编辑镜像源' : '新增镜像源'"
-      width="500px"
+      :busy="saving"
+      :dirty="registryDirty"
+      confirm-text="保存镜像源"
+      @confirm="submitRegistry"
     >
-      <el-form label-position="top">
-        <el-form-item label="名称">
-          <el-input v-model="registryForm.name" />
-        </el-form-item>
-        <el-form-item label="类型">
-          <el-select v-model="registryForm.registry_type" style="width: 100%">
-            <el-option label="阿里云 ACR" value="aliyun_acr" />
-            <el-option label="腾讯云 TCR 个人版" value="tencent_tcr_personal" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="Registry 地址">
-          <el-input
+      <div class="registry-overlay-form">
+        <UiFormField label="名称" required>
+          <UiInput v-model="registryForm.name" />
+        </UiFormField>
+        <UiFormField label="类型" required>
+          <UiSelect
+            v-model="registryForm.registry_type"
+            :options="[
+              { label: '阿里云 ACR', value: 'aliyun_acr' },
+              { label: '腾讯云 TCR 个人版', value: 'tencent_tcr_personal' },
+            ]"
+          />
+        </UiFormField>
+        <UiFormField label="Registry 地址" required>
+          <UiInput
             v-model="registryForm.registry_url"
             placeholder="crpi.example.com"
           />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="registryDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="submitRegistry">
-          保存
-        </el-button>
-      </template>
-    </el-dialog>
+        </UiFormField>
+      </div>
+    </component>
 
-    <el-dialog
-      v-model="namespaceDialogVisible"
+    <component
+      :is="editingNamespaceId ? UiSheet : UiModal"
+      v-model:open="namespaceDialogVisible"
       :title="editingNamespaceId ? '编辑命名空间' : '新增命名空间'"
-      width="500px"
+      :busy="saving"
+      :dirty="namespaceDirty"
+      confirm-text="保存命名空间"
+      @confirm="submitNamespace"
     >
-      <el-form label-position="top">
-        <el-form-item label="镜像源">
-          <el-input :model-value="selectedRegistry?.name" disabled />
-        </el-form-item>
-        <el-form-item label="命名空间">
-          <el-input v-model="namespaceForm.name" />
-        </el-form-item>
+      <div class="registry-overlay-form">
+        <UiFormField label="镜像源">
+          <UiInput :model-value="selectedRegistry?.name" disabled />
+        </UiFormField>
+        <UiFormField label="命名空间" required>
+          <UiInput v-model="namespaceForm.name" />
+        </UiFormField>
         <template v-if="selectedRegistryType === 'tencent_tcr_personal'">
           <div class="credential-group-title">腾讯云 API</div>
-          <el-form-item :label="credentialLabels.apiClientId">
-            <el-input v-model="namespaceForm.api_client_id" />
-          </el-form-item>
-          <el-form-item
+          <UiFormField :label="credentialLabels.apiClientId">
+            <UiInput v-model="namespaceForm.api_client_id" />
+          </UiFormField>
+          <UiFormField
             :label="editingNamespaceId
               ? credentialLabels.apiClientSecretEditing
               : credentialLabels.apiClientSecret"
           >
-            <el-input
+            <UiInput
               v-model="namespaceForm.api_client_secret"
               type="password"
               show-password
             />
-          </el-form-item>
+          </UiFormField>
           <div class="credential-group-title">Docker Registry</div>
         </template>
-        <el-form-item :label="credentialLabels.username">
-          <el-input v-model="namespaceForm.username" />
-        </el-form-item>
-        <el-form-item
+        <UiFormField :label="credentialLabels.username">
+          <UiInput v-model="namespaceForm.username" />
+        </UiFormField>
+        <UiFormField
           :label="editingNamespaceId
             ? credentialLabels.passwordEditing
             : credentialLabels.password"
         >
-          <el-input
+          <UiInput
             v-model="namespaceForm.password"
             type="password"
             show-password
           />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="namespaceDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="submitNamespace">
-          保存
-        </el-button>
-      </template>
-    </el-dialog>
+        </UiFormField>
+      </div>
+    </component>
 
-    <el-dialog
-      v-model="repositoryDialogVisible"
+    <component
+      :is="editingRepositoryId ? UiSheet : UiModal"
+      v-model:open="repositoryDialogVisible"
       :title="editingRepositoryId ? '编辑仓库' : '新增仓库'"
-      width="500px"
+      :busy="saving"
+      :dirty="repositoryDirty"
+      confirm-text="保存仓库"
+      @confirm="submitRepository"
     >
-      <el-form label-position="top">
-        <el-form-item label="命名空间">
-          <el-select
+      <div class="registry-overlay-form">
+        <UiFormField label="命名空间" required>
+          <UiSelect
             v-model="repositoryForm.namespace_id"
             filterable
-            style="width: 100%"
-          >
-            <el-option
-              v-for="option in selectedNamespaceOptions"
-              :key="option.value"
-              :label="option.label"
-              :value="option.value"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="仓库名称">
-          <el-input v-model="repositoryForm.name" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="repositoryDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="submitRepository">
-          保存
-        </el-button>
-      </template>
-    </el-dialog>
+            :options="selectedNamespaceOptions"
+          />
+        </UiFormField>
+        <UiFormField label="仓库名称" required>
+          <UiInput v-model="repositoryForm.name" />
+        </UiFormField>
+      </div>
+    </component>
 
-    <el-dialog
-      v-model="repositoryDeleteDialogVisible"
+    <UiConfirmDialog
+      v-model:open="repositoryDeleteDialogVisible"
       title="删除仓库"
-      width="520px"
+      :description="`确认删除本地仓库“${repositoryPendingDelete?.name || ''}”？`"
+      confirm-text="删除仓库"
+      tone="danger"
+      :busy="saving"
+      @confirm="confirmRepositoryDelete"
     >
       <p class="danger-copy">
         确认删除本地仓库「{{ repositoryPendingDelete?.name }}」？
@@ -711,17 +723,7 @@ onMounted(() => loadCatalog())
       >
         远端删除是高危操作，会删除腾讯云仓库及镜像数据，操作不可逆。
       </p>
-      <template #footer>
-        <el-button @click="repositoryDeleteDialogVisible = false">取消</el-button>
-        <el-button
-          type="danger"
-          :loading="saving"
-          @click="confirmRepositoryDelete"
-        >
-          删除
-        </el-button>
-      </template>
-    </el-dialog>
+    </UiConfirmDialog>
   </main>
 </template>
 
@@ -1004,6 +1006,11 @@ h1 {
   margin-top: 12px;
   color: #b91c1c;
   font-weight: 700;
+}
+
+.registry-overlay-form {
+  display: grid;
+  gap: 20px;
 }
 
 :deep(.registry-dropdown .is-selected-registry) {

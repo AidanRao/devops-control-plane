@@ -3,12 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ElButton,
-  ElDialog,
   ElEmpty,
-  ElForm,
-  ElFormItem,
-  ElInput,
-  ElMessage,
   ElTag,
 } from 'element-plus'
 import { ArrowLeft, Delete, Plus, Refresh } from '@element-plus/icons-vue'
@@ -29,6 +24,8 @@ import {
 } from '@/entities/project'
 import { fetchServices, type DockerService } from '@/entities/service'
 import ProjectNetworkTopology from '@/widgets/project-network/ui/ProjectNetworkTopology.vue'
+import { UiFormField, UiInput, UiModal } from '@/shared/ui'
+import { confirm, notify } from '@/shared/lib/uiFeedback'
 
 const props = defineProps<{ projectId: string }>()
 const router = useRouter()
@@ -109,7 +106,7 @@ function openCreateNetwork() {
 
 async function submitNetwork() {
   if (!networkForm.name.trim()) {
-    ElMessage.warning('请填写网络名称')
+    notify.warning('请填写网络名称')
     return
   }
   savingNetwork.value = true
@@ -119,9 +116,9 @@ async function submitNetwork() {
     })
     networkDialogVisible.value = false
     await load()
-    ElMessage.success('网络配置已保存')
+    notify.success('网络配置已保存')
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.detail || '保存网络配置失败')
+    notify.error(error?.response?.data?.detail || '保存网络配置失败')
   } finally {
     savingNetwork.value = false
   }
@@ -134,7 +131,7 @@ function openCreateEnvironment() {
 
 async function submitEnvironment() {
   if (!environmentForm.name.trim()) {
-    ElMessage.warning('请填写环境名称')
+    notify.warning('请填写环境名称')
     return
   }
   savingEnvironment.value = true
@@ -142,35 +139,49 @@ async function submitEnvironment() {
     await createProjectEnvironment(props.projectId, { name: environmentForm.name.trim() })
     environmentDialogVisible.value = false
     await load()
-    ElMessage.success('环境已创建')
+    notify.success('环境已创建')
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.detail || '创建环境失败')
+    notify.error(error?.response?.data?.detail || '创建环境失败')
   } finally {
     savingEnvironment.value = false
   }
 }
 
 async function removeEnvironment(environment: ProjectEnvironment) {
+  const confirmed = await confirm({
+    title: `删除环境“${environment.name}”？`,
+    description: '删除后将无法继续为该环境配置服务。',
+    confirmText: '删除环境',
+    tone: 'danger',
+  })
+  if (!confirmed) return
   savingEnvironment.value = true
   try {
     await deleteProjectEnvironment(props.projectId, environment.name)
     await load()
-    ElMessage.success('环境已删除')
+    notify.success('环境已删除')
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.detail || '删除环境失败')
+    notify.error(error?.response?.data?.detail || '删除环境失败')
   } finally {
     savingEnvironment.value = false
   }
 }
 
 async function removeNetworkGroup(items: ProjectNetwork[]) {
+  const confirmed = await confirm({
+    title: `删除网络“${items[0]?.name || ''}”？`,
+    description: '删除后，使用该逻辑网络的服务将无法通过它通信。',
+    confirmText: '删除网络',
+    tone: 'danger',
+  })
+  if (!confirmed) return
   savingNetwork.value = true
   try {
     await Promise.all(items.map((network) => deleteProjectNetwork(props.projectId, network.id)))
     await load()
-    ElMessage.success('网络已删除')
+    notify.success('网络已删除')
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.detail || '删除网络失败')
+    notify.error(error?.response?.data?.detail || '删除网络失败')
   } finally {
     savingNetwork.value = false
   }
@@ -319,43 +330,35 @@ watch(() => props.projectId, load)
       <el-empty v-else description="暂无服务" :image-size="72" />
     </section>
 
-    <el-dialog
-      v-model="environmentDialogVisible"
+    <UiModal
+      v-model:open="environmentDialogVisible"
       title="新建环境"
-      width="420px"
-      destroy-on-close
+      size="sm"
+      description="环境用于隔离服务配置和运行实例。"
+      :busy="savingEnvironment"
+      :dirty="Boolean(environmentForm.name)"
+      confirm-text="创建环境"
+      @confirm="submitEnvironment"
     >
-      <el-form label-position="top" @submit.prevent>
-        <el-form-item label="环境名称">
-          <el-input v-model="environmentForm.name" placeholder="prod" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <div class="dialog-actions">
-          <el-button :disabled="savingEnvironment" @click="environmentDialogVisible = false">取消</el-button>
-          <el-button type="primary" :loading="savingEnvironment" @click="submitEnvironment">保存</el-button>
-        </div>
-      </template>
-    </el-dialog>
+      <UiFormField label="环境名称" required>
+        <UiInput v-model="environmentForm.name" placeholder="staging" />
+      </UiFormField>
+    </UiModal>
 
-    <el-dialog
-      v-model="networkDialogVisible"
+    <UiModal
+      v-model:open="networkDialogVisible"
       title="新建网络"
-      width="460px"
-      destroy-on-close
+      size="sm"
+      description="逻辑网络会为项目中的每个环境创建隔离网络。"
+      :busy="savingNetwork"
+      :dirty="Boolean(networkForm.name)"
+      confirm-text="创建网络"
+      @confirm="submitNetwork"
     >
-      <el-form label-position="top" @submit.prevent>
-        <el-form-item label="网络名称">
-          <el-input v-model="networkForm.name" placeholder="backend" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <div class="dialog-actions">
-          <el-button :disabled="savingNetwork" @click="networkDialogVisible = false">取消</el-button>
-          <el-button type="primary" :loading="savingNetwork" @click="submitNetwork">保存</el-button>
-        </div>
-      </template>
-    </el-dialog>
+      <UiFormField label="网络名称" required>
+        <UiInput v-model="networkForm.name" placeholder="backend" />
+      </UiFormField>
+    </UiModal>
   </div>
 </template>
 

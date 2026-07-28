@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { DocumentCopy } from '@element-plus/icons-vue'
-import { ElButton, ElMessage } from 'element-plus'
+import { ElButton } from 'element-plus'
+import { notify } from '@/shared/lib/uiFeedback'
 import type { ServiceCreateForm } from '@/features/services/config/model/serviceConfigForm'
 
 const props = defineProps<{
@@ -12,9 +13,9 @@ const props = defineProps<{
 async function copyCompose() {
   try {
     await navigator.clipboard.writeText(props.compose)
-    ElMessage.success('Compose 配置已复制')
+    notify.success('Compose 配置已复制')
   } catch {
-    ElMessage.error('复制失败，请手动复制')
+    notify.error('复制失败，请手动复制')
   }
 }
 </script>

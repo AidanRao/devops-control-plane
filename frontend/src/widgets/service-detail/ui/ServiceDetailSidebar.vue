@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { DocumentCopy } from '@element-plus/icons-vue'
-import { ElTag, ElButton, ElTable, ElTableColumn, ElMessage } from 'element-plus'
+import { ElTag, ElButton, ElTable, ElTableColumn } from 'element-plus'
+import { notify } from '@/shared/lib/uiFeedback'
 import type { ImageBuild } from '@/entities/image-build'
 import type { DockerService } from '@/entities/service'
 
@@ -39,9 +40,9 @@ async function handleCopyImage() {
   if (!props.service?.image_repository) return
   try {
     await navigator.clipboard.writeText(props.service.image_repository)
-    ElMessage.success('镜像地址已复制')
+    notify.success('镜像地址已复制')
   } catch {
-    ElMessage.error('复制失败')
+    notify.error('复制失败')
   }
 }
 
@@ -49,9 +50,9 @@ async function handleCopyGitRepo() {
   if (!props.service?.build.github_repository_full_name) return
   try {
     await navigator.clipboard.writeText(props.service.build.github_repository_full_name)
-    ElMessage.success('代码仓库地址已复制')
+    notify.success('代码仓库地址已复制')
   } catch {
-    ElMessage.error('复制失败')
+    notify.error('复制失败')
   }
 }
 

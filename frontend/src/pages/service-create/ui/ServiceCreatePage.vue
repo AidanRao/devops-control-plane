@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowLeft, Upload } from '@element-plus/icons-vue'
-import { ElButton, ElDialog, ElMessage, ElRadio, ElRadioGroup, ElTooltip } from 'element-plus'
+import { ElButton, ElRadio, ElRadioGroup, ElTooltip } from 'element-plus'
 import { fetchAgents, type AgentInfo } from '@/entities/agent'
 import {
   createService,
@@ -47,6 +47,8 @@ import {
   isPrecheckCurrent,
   type BuildPrecheckSnapshot,
 } from '@/features/services/create/model/serviceBuildPrecheck'
+import { UiModal } from '@/shared/ui'
+import { notify } from '@/shared/lib/uiFeedback'
 import {
   buildComposePreview,
   extractComposeImageReference,
@@ -120,7 +122,7 @@ async function load() {
     if (!form.agentId) form.agentId = firstAgentId
     if (!form.buildAgentId) form.buildAgentId = firstAgentId
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.detail || '加载新建服务页面失败')
+    notify.error(error?.response?.data?.detail || '加载新建服务页面失败')
   } finally {
     loading.value = false
   }
@@ -133,7 +135,7 @@ function goBack() {
 function nextStep() {
   const message = validateWizardStep(form, activeStep.value)
   if (message) {
-    ElMessage.warning(message)
+    notify.warning(message)
     return
   }
   if (activeStep.value === 1 && !guardBuildStep()) return
@@ -226,7 +228,7 @@ async function confirmComposeRepository() {
     (item) => item.id === selectedComposeRepositoryId.value,
   )
   if (!repository) {
-    ElMessage.warning('请选择镜像仓库')
+    notify.warning('请选择镜像仓库')
     return
   }
 
@@ -238,9 +240,9 @@ async function confirmComposeRepository() {
     )
     applyParsedComposeConfig(parsed, composeCandidateFileName.value)
     composeCandidateDialogVisible.value = false
-    ElMessage.success('已使用选择的镜像仓库填充服务配置')
+    notify.success('已使用选择的镜像仓库填充服务配置')
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.detail || error?.message || '解析 Docker Compose 失败')
+    notify.error(error?.response?.data?.detail || error?.message || '解析 Docker Compose 失败')
   } finally {
     importingCompose.value = false
   }
@@ -274,9 +276,9 @@ async function pollBuildPrecheck(generation: number) {
     stopPrecheckPolling()
     if (error?.response?.status === 404) {
       resetPrecheck()
-      ElMessage.warning('检查结果已过期，请重新检查')
+      notify.warning('检查结果已过期，请重新检查')
     } else {
-      ElMessage.error('检查状态获取失败')
+      notify.error('检查状态获取失败')
     }
   }
 }
@@ -284,7 +286,7 @@ async function pollBuildPrecheck(generation: number) {
 async function runBuildPrecheck() {
   const message = validateWizardStep(form, 1)
   if (message) {
-    ElMessage.warning(message)
+    notify.warning(message)
     return
   }
   stopPrecheckPolling()
@@ -310,14 +312,14 @@ async function runBuildPrecheck() {
     await pollBuildPrecheck(generation)
   } catch (error: any) {
     resetPrecheck()
-    ElMessage.error(error?.response?.data?.detail || '启动镜像构建检查失败')
+    notify.error(error?.response?.data?.detail || '启动镜像构建检查失败')
   }
 }
 
 function guardBuildStep(): boolean {
   const validation = validateWizardStep(form, 1)
   if (validation) {
-    ElMessage.warning(validation)
+    notify.warning(validation)
     return false
   }
   const gate = canLeaveBuildStep(
@@ -326,7 +328,7 @@ function guardBuildStep(): boolean {
     checkedSnapshot.value,
   )
   if (!gate.allowed) {
-    ElMessage.warning(gate.message)
+    notify.warning(gate.message ?? '请先完成构建检查')
     return false
   }
   return true
@@ -348,7 +350,7 @@ async function importCompose(event: Event) {
     const content = await file.text()
     const parsed = await parseComposeServiceConfig(props.projectId, content)
     applyParsedComposeConfig(parsed, file.name)
-    ElMessage.success('已从 Docker Compose 填充服务配置')
+    notify.success('已从 Docker Compose 填充服务配置')
   } catch (error: any) {
     const content = await file.text()
     const imageReference = extractComposeImageReference(content)
@@ -357,7 +359,7 @@ async function importCompose(event: Event) {
       openComposeRepositorySelector(content, file.name, imageReference, candidates)
       return
     }
-    ElMessage.error(error?.response?.data?.detail || error?.message || '解析 Docker Compose 失败')
+    notify.error(error?.response?.data?.detail || error?.message || '解析 Docker Compose 失败')
   } finally {
     importingCompose.value = false
   }
@@ -367,7 +369,7 @@ async function submit() {
   const invalidStep = firstInvalidStep(form)
   if (invalidStep >= 0) {
     activeStep.value = invalidStep
-    ElMessage.warning(validateWizardStep(form, invalidStep))
+    notify.warning(validateWizardStep(form, invalidStep))
     return
   }
   if (!guardBuildStep()) {
@@ -384,9 +386,9 @@ async function submit() {
     })
   } catch (error: any) {
     if (error instanceof Error && !(error as { response?: unknown }).response) {
-      ElMessage.warning(error.message)
+      notify.warning(error.message)
     } else {
-      ElMessage.error(error?.response?.data?.detail || '创建服务失败')
+      notify.error(error?.response?.data?.detail || '创建服务失败')
     }
   } finally {
     saving.value = false
@@ -499,11 +501,16 @@ onBeforeUnmount(stopPrecheckPolling)
       />
     </div>
 
-    <ElDialog
-      v-model="composeCandidateDialogVisible"
+    <UiModal
+      v-model:open="composeCandidateDialogVisible"
       title="选择镜像仓库"
-      width="640px"
-      :close-on-click-modal="!importingCompose"
+      size="lg"
+      description="Docker Compose 中的镜像未包含完整仓库路径，请确认要使用的仓库。"
+      :busy="importingCompose"
+      :dirty="Boolean(selectedComposeRepositoryId)"
+      confirm-text="确认使用"
+      :confirm-disabled="!selectedComposeRepositoryId"
+      @confirm="confirmComposeRepository"
     >
       <div class="compose-repository-dialog">
         <p>
@@ -524,10 +531,6 @@ onBeforeUnmount(stopPrecheckPolling)
           </ElRadio>
         </ElRadioGroup>
       </div>
-      <template #footer>
-        <ElButton :disabled="importingCompose" @click="composeCandidateDialogVisible = false">取消</ElButton>
-        <ElButton type="primary" :loading="importingCompose" @click="confirmComposeRepository">确认使用</ElButton>
-      </template>
-    </ElDialog>
+    </UiModal>
   </main>
 </template>

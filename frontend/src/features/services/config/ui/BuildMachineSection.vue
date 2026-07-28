@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ElOption, ElSelect, ElSwitch } from 'element-plus'
+import { ElOption, ElSwitch } from 'element-plus'
 import type { AgentInfo } from '@/entities/agent'
 import type { DockerService } from '@/entities/service'
 import type { ServiceDefinitionForm } from '../model/serviceConfigForm'
 import SettingsCard from './SettingsCard.vue'
 import SettingsField from './SettingsField.vue'
 import SettingsFormField from './SettingsFormField.vue'
+import { UiSelect } from '@/shared/ui'
 
 defineProps<{
   service: DockerService
@@ -45,14 +46,14 @@ const emit = defineEmits<{
         <ElSwitch v-model="form.buildEnabled" />
       </SettingsFormField>
       <SettingsFormField label="构建 Agent">
-        <ElSelect v-model="form.buildAgentId" filterable clearable placeholder="选择构建 Agent">
+        <UiSelect v-model="form.buildAgentId" filterable clearable placeholder="选择构建 Agent">
           <ElOption
             v-for="agent in agents"
             :key="agent.device_id"
             :label="agent.remark || agent.device_id"
             :value="agent.device_id"
           />
-        </ElSelect>
+        </UiSelect>
       </SettingsFormField>
     </div>
   </SettingsCard>

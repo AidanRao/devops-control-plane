@@ -10,9 +10,9 @@ import {
   ElEmpty,
   ElTooltip,
   ElInput,
-  ElMessage,
   type CheckboxValueType,
 } from 'element-plus'
+import { notify } from '@/shared/lib/uiFeedback'
 import { Check, Close, EditPen, Refresh } from '@element-plus/icons-vue'
 import { useAgentStore } from '@/entities/agent/model/agentStore'
 import { formatRelative, heartbeatLevel } from '@/shared/lib/time'
@@ -87,7 +87,7 @@ async function saveRemark(row: AgentInfo) {
   if (savingId.value) return
   const value = normalizedRemark(remarkDraft.value)
   if (value.length > 100) {
-    ElMessage.warning('备注最多 100 字')
+    notify.warning('备注最多 100 字')
     return
   }
 
@@ -96,10 +96,10 @@ async function saveRemark(row: AgentInfo) {
     await store.updateRemark(row.device_id, value)
     editingId.value = null
     remarkDraft.value = ''
-    ElMessage.success('备注已保存')
+    notify.success('备注已保存')
   } catch (e) {
     // Keep editor open so user can retry.
-    ElMessage.error('保存失败，请重试')
+    notify.error('保存失败，请重试')
   } finally {
     savingId.value = null
   }

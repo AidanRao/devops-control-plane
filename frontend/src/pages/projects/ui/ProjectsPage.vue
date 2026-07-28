@@ -1,17 +1,16 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ElButton,
-  ElDialog,
   ElEmpty,
-  ElInput,
-  ElMessage,
   ElTable,
   ElTableColumn,
 } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { createProject, fetchProjects, type Project } from '@/entities/project'
+import { UiFormField, UiInput, UiModal } from '@/shared/ui'
+import { notify } from '@/shared/lib/uiFeedback'
 
 const router = useRouter()
 const projects = ref<Project[]>([])
@@ -19,6 +18,7 @@ const loading = ref(false)
 const dialogVisible = ref(false)
 const saving = ref(false)
 const form = reactive({ name: '', description: '' })
+const formDirty = computed(() => Boolean(form.name || form.description))
 
 async function loadProjects() {
   loading.value = true
@@ -37,7 +37,7 @@ function openCreateDialog() {
 
 async function submitProject() {
   if (!form.name.trim()) {
-    ElMessage.warning('项目名称不能为空')
+    notify.warning('项目名称不能为空')
     return
   }
   saving.value = true
@@ -49,7 +49,7 @@ async function submitProject() {
     dialogVisible.value = false
     await router.push({ name: 'project-detail', params: { projectId: project.id } })
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '创建项目失败')
+    notify.error(e?.response?.data?.detail || '创建项目失败')
   } finally {
     saving.value = false
   }
@@ -91,24 +91,24 @@ onMounted(loadProjects)
       </el-table>
     </section>
 
-    <el-dialog v-model="dialogVisible" title="新建项目" width="520px" destroy-on-close>
+    <UiModal
+      v-model:open="dialogVisible"
+      title="新建项目"
+      description="创建一个用于组织服务、环境和部署的项目。"
+      :busy="saving"
+      :dirty="formDirty"
+      confirm-text="创建项目"
+      @confirm="submitProject"
+    >
       <div class="form-stack">
-        <el-input v-model="form.name" maxlength="100" placeholder="项目名称" />
-        <el-input
-          v-model="form.description"
-          type="textarea"
-          :rows="3"
-          maxlength="1000"
-          placeholder="描述"
-        />
+        <UiFormField label="项目名称" required>
+          <UiInput v-model="form.name" maxlength="100" placeholder="例如：支付平台" />
+        </UiFormField>
+        <UiFormField label="描述">
+          <UiInput v-model="form.description" type="textarea" :rows="3" maxlength="1000" placeholder="说明项目用途" />
+        </UiFormField>
       </div>
-      <template #footer>
-        <div class="dialog-actions">
-          <el-button @click="dialogVisible = false">取消</el-button>
-          <el-button type="primary" :loading="saving" @click="submitProject">创建</el-button>
-        </div>
-      </template>
-    </el-dialog>
+    </UiModal>
   </div>
 </template>
 
@@ -159,11 +159,6 @@ h1 {
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-.dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 @media (max-width: 720px) {
   .page-header {

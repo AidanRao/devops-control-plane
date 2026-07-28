@@ -1,4 +1,5 @@
 import 'element-plus/dist/index.css'
+import './ui-tokens.css'
 import './tailwind.css'
 
 // 字体：Geist Mono（终端/代码） + Geist Sans（英文 UI）

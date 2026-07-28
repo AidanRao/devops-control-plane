@@ -2,16 +2,16 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import {
   ElButton,
-  ElDialog,
   ElDropdown,
   ElDropdownItem,
   ElDropdownMenu,
   ElInput,
-  ElMessageBox,
 } from 'element-plus'
 import { ArrowRight, Cable, Ellipsis, Plus } from 'lucide-vue-next'
 import type { ServiceEnvironment, ServicePortMapping } from '@/entities/service'
 import type { PortRow } from '@/features/services/config/model/serviceConfigForm'
+import { UiModal } from '@/shared/ui'
+import { confirm } from '@/shared/lib/uiFeedback'
 
 const props = defineProps<{
   service: ServiceEnvironment
@@ -82,29 +82,15 @@ function cancelCreateDialog() {
   emit('cancel')
 }
 
-function handleCreateBeforeClose(done: () => void) {
-  emit('cancel')
-  createRowId.value = null
-  done()
-}
-
 async function deleteMapping(mapping: ServicePortMapping) {
   if (!mapping.id) return
-  try {
-    await ElMessageBox.confirm(
-      `确定删除端口映射 ${mapping.host_port}:${mapping.container_port}？`,
-      '删除端口映射',
-      {
-        confirmButtonText: '删除',
-        cancelButtonText: '取消',
-        type: 'warning',
-        confirmButtonClass: 'port-delete-confirm-button',
-      },
-    )
-    emit('deletePort', mapping.id)
-  } catch {
-    // 用户取消删除时不需要反馈。
-  }
+  const confirmed = await confirm({
+    title: '删除端口映射？',
+    description: `端口映射 ${mapping.host_port}:${mapping.container_port} 将被删除，并在下次部署时生效。`,
+    confirmText: '删除映射',
+    tone: 'danger',
+  })
+  if (confirmed) emit('deletePort', mapping.id)
 }
 
 function handleMappingCommand(command: string, mapping: ServicePortMapping) {
@@ -202,28 +188,22 @@ watch(() => props.editing, (editing) => {
       <span>添加映射后，服务可通过主机端口从容器外部访问。</span>
     </div>
 
-    <ElDialog
-      v-model="createDialogVisible"
-      class="port-create-dialog"
+    <UiModal
+      v-model:open="createDialogVisible"
       title="添加端口映射"
-      width="min(560px, 92vw)"
-      :close-on-click-modal="false"
-      :before-close="handleCreateBeforeClose"
+      description="端口映射会在服务下一次部署后生效。"
+      :busy="saving"
+      :dirty="Boolean(createRow?.host || createRow?.container)"
+      confirm-text="添加映射"
+      @cancel="cancelCreateDialog"
+      @confirm="emit('save')"
     >
       <div v-if="createRow" class="port-create-form">
         <label><span>主机端口</span><ElInput v-model="createRow.host" type="number" min="1" max="65535" autofocus placeholder="8080" /></label>
         <ArrowRight :size="18" />
         <label><span>容器端口</span><ElInput v-model="createRow.container" type="number" min="1" max="65535" placeholder="80" /></label>
       </div>
-      <p class="port-create-hint">端口映射会在服务下一次部署后生效。</p>
-
-      <template #footer>
-        <div class="port-create-footer">
-          <ElButton :disabled="saving" @click="cancelCreateDialog">取消</ElButton>
-          <ElButton class="port-save-button" :loading="saving" @click="emit('save')">保存</ElButton>
-        </div>
-      </template>
-    </ElDialog>
+    </UiModal>
   </section>
 </template>
 
@@ -261,11 +241,6 @@ watch(() => props.editing, (editing) => {
 .port-empty span { font-size: 12px; }
 .port-create-hint { margin: 18px 0 0; font-size: 12px; color: #71717a; }
 .port-create-footer { display: flex; justify-content: flex-end; gap: 10px; }
-:global(.port-create-dialog.el-dialog) { border-radius: 13px; }
-:global(.port-create-dialog .el-dialog__header) { padding: 24px 26px 10px; }
-:global(.port-create-dialog .el-dialog__title) { font-size: 24px; font-weight: 600; color: #18181b; letter-spacing: -.025em; }
-:global(.port-create-dialog .el-dialog__body) { padding: 20px 26px 26px; }
-:global(.port-create-dialog .el-dialog__footer) { padding: 16px 26px; background: #fafafa; border-top: 1px solid #eaeaea; }
 :global(.port-mapping-menu__delete) { color: #dc2626 !important; }
 :global(.port-mapping-menu__delete:hover) { color: #b91c1c !important; background: #fef2f2 !important; }
 :global(.port-delete-confirm-button) { background: #dc2626 !important; border-color: #dc2626 !important; }

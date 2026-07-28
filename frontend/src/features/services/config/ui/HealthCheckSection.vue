@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { ElInput } from 'element-plus'
 import type { DockerService } from '@/entities/service'
 import SettingsCard from './SettingsCard.vue'
 import SettingsField from './SettingsField.vue'
 import SettingsFormField from './SettingsFormField.vue'
+import { UiInput } from '@/shared/ui'
 
 defineProps<{
   service: DockerService
@@ -45,19 +45,19 @@ const emit = defineEmits<{
     </div>
     <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <SettingsFormField label="检查端口">
-        <ElInput v-model.number="form.healthCheckPort" type="number" placeholder="容器内端口" />
+        <UiInput v-model.number="form.healthCheckPort" type="number" placeholder="容器内端口" />
       </SettingsFormField>
       <SettingsFormField label="检查路径">
-        <ElInput v-model="form.healthCheckPath" placeholder="例如 /health" />
+        <UiInput v-model="form.healthCheckPath" placeholder="例如 /health" />
       </SettingsFormField>
       <SettingsFormField label="超时时间（秒）">
-        <ElInput v-model.number="form.healthCheckTimeoutSeconds" type="number" placeholder="超时秒数" />
+        <UiInput v-model.number="form.healthCheckTimeoutSeconds" type="number" placeholder="超时秒数" />
       </SettingsFormField>
       <SettingsFormField label="检查间隔（秒）">
-        <ElInput v-model.number="form.healthCheckIntervalSeconds" type="number" placeholder="间隔秒数" />
+        <UiInput v-model.number="form.healthCheckIntervalSeconds" type="number" placeholder="间隔秒数" />
       </SettingsFormField>
       <SettingsFormField label="重试次数">
-        <ElInput v-model.number="form.healthCheckRetries" type="number" placeholder="重试次数" />
+        <UiInput v-model.number="form.healthCheckRetries" type="number" placeholder="重试次数" />
       </SettingsFormField>
     </div>
   </SettingsCard>

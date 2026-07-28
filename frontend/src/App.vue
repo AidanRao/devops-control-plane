@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { RouterView } from 'vue-router'
 import Sidebar from '@/widgets/sidebar/ui/Sidebar.vue'
+import { UiProvider } from '@/shared/ui'
 
 const sidebarCollapsed = ref(false)
 
@@ -11,12 +12,14 @@ const handleSidebarToggle = (value: boolean) => {
 </script>
 
 <template>
-  <div class="app-container">
-    <Sidebar @toggle="handleSidebarToggle" />
-    <main :class="['main-content', { 'main-content-collapsed': sidebarCollapsed }]">
-      <RouterView />
-    </main>
-  </div>
+  <UiProvider>
+    <div class="app-container">
+      <Sidebar @toggle="handleSidebarToggle" />
+      <main :class="['main-content', { 'main-content-collapsed': sidebarCollapsed }]">
+        <RouterView />
+      </main>
+    </div>
+  </UiProvider>
 </template>
 
 <style>

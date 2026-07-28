@@ -1,4 +1,4 @@
-import { ElMessageBox } from 'element-plus'
+import { confirm } from '@/shared/lib/uiFeedback'
 import {
   checkRemoteImageRepository,
   createRemoteImageRepository,
@@ -18,15 +18,13 @@ export async function ensureRemoteRepositoryForCreate(
   const remote = await checkRemoteImageRepository(payload)
   if (remote.exists) return
 
-  await ElMessageBox.confirm(
-    '远端仓库不存在，是否在腾讯云创建？',
-    '创建远端仓库',
-    {
-      type: 'warning',
-      confirmButtonText: '创建远端仓库',
-      cancelButtonText: '取消',
-    },
-  )
+  const confirmed = await confirm({
+    title: '创建远端仓库？',
+    description: '腾讯云中尚不存在对应仓库，需要先创建后才能继续。',
+    confirmText: '创建远端仓库',
+    tone: 'warning',
+  })
+  if (!confirmed) throw 'cancel'
   await createRemoteImageRepository(payload)
 }
 

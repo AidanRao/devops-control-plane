@@ -5,6 +5,16 @@
 @theme {
   --font-sans: 'Geist Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'Geist Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+  --color-background: var(--ui-bg);
+  --color-foreground: var(--ui-text);
+  --color-card: var(--ui-bg);
+  --color-card-foreground: var(--ui-text);
+  --color-muted: var(--ui-bg-subtle);
+  --color-muted-foreground: var(--ui-text-secondary);
+  --color-border: var(--ui-border);
+  --color-primary: var(--ui-primary);
+  --color-primary-foreground: #fff;
+  --color-destructive: var(--ui-danger);
 }
 
 :root {

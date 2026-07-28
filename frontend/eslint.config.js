@@ -60,4 +60,25 @@ export default [
       ],
     },
   },
+  {
+    files: ['src/{app,pages,widgets,features,entities}/**/*.{ts,vue}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'reka-ui',
+              message: '业务代码必须通过 @/shared/ui 使用 Reka UI。',
+            },
+            {
+              name: 'element-plus',
+              importNames: ['ElDialog', 'ElMessage', 'ElMessageBox', 'ElNotification'],
+              message: '请使用 @/shared/ui 和 @/shared/lib/uiFeedback 中的统一浮层与反馈 API。',
+            },
+          ],
+        },
+      ],
+    },
+  },
 ]

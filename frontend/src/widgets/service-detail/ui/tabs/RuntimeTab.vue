@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Activity, CalendarClock, ChartNoAxesCombined, ChevronRight, Clock3, Container, GitBranch, GitCommitHorizontal, MapPin, Network, Server, Terminal } from 'lucide-vue-next'
-import { ElButton, ElDialog, ElOption, ElSelect, ElTag } from 'element-plus'
+import { ElButton, ElOption, ElSelect, ElTag } from 'element-plus'
 import type { ContainerLogs, ContainerStatus, ServiceEnvironment } from '@/entities/service'
 import LogsTab from '@/widgets/service-detail/ui/tabs/LogsTab.vue'
 import MonitorTab from '@/widgets/service-detail/ui/tabs/MonitorTab.vue'
+import { UiModal } from '@/shared/ui'
 
 const props = defineProps<{
   projectId: string
@@ -275,12 +276,10 @@ function formatDurationSince(value: string) {
       </div>
     </section>
 
-    <ElDialog
-      v-model="monitorDialogVisible"
+    <UiModal
+      v-model:open="monitorDialogVisible"
       title="资源监控"
-      width="min(1120px, 92vw)"
-      class="runtime-monitor-dialog"
-      append-to-body
+      size="xl"
       @opened="monitorDialogOpened = true"
       @closed="monitorDialogOpened = false"
     >
@@ -293,7 +292,7 @@ function formatDurationSince(value: string) {
         :charts-only="true"
         :active="monitorDialogOpened"
       />
-    </ElDialog>
+    </UiModal>
 
     <LogsTab
       :container-logs="containerLogs"

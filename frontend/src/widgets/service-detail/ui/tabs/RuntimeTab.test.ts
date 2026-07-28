@@ -11,7 +11,7 @@ describe('RuntimeTab container overview card', () => {
   it('moves resource charts behind the monitor dialog', () => {
     expect(componentSource).toContain('monitorDialogVisible')
     expect(componentSource).toContain('monitorDialogOpened')
-    expect(componentSource).toContain('<ElDialog')
+    expect(componentSource).toContain('<UiModal')
     expect(componentSource).toContain('@opened="monitorDialogOpened = true"')
     expect(componentSource).toContain('查看监控')
     expect(componentSource).toContain(':charts-only="true"')

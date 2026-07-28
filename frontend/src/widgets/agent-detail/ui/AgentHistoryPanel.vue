@@ -9,8 +9,8 @@ import {
   ElSelect,
   ElInput,
   ElTooltip,
-  ElMessage,
 } from 'element-plus'
+import { notify } from '@/shared/lib/uiFeedback'
 import { CopyDocument, Refresh } from '@element-plus/icons-vue'
 import type { AgentCommandHistoryItem } from '@/entities/agent'
 import { formatRelative } from '@/shared/lib/time'
@@ -147,9 +147,9 @@ function formatTime(iso?: string | null) {
 async function copyCommand(item: AgentCommandHistoryItem) {
   try {
     await navigator.clipboard.writeText(item.command)
-    ElMessage.success('已复制指令')
+    notify.success('已复制指令')
   } catch {
-    ElMessage.warning('复制失败，请手动复制')
+    notify.warning('复制失败，请手动复制')
   }
 }
 

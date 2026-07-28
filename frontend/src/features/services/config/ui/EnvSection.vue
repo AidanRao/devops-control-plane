@@ -2,13 +2,10 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import {
   ElButton,
-  ElDialog,
   ElDropdown,
   ElDropdownItem,
   ElDropdownMenu,
   ElInput,
-  ElMessage,
-  ElMessageBox,
   ElOption,
   ElSelect,
   ElSwitch,
@@ -29,6 +26,8 @@ import {
 import type { ServiceEnvironment, ServiceEnvironmentVariable } from '@/entities/service'
 import type { EnvRow, EnvRowInput } from '@/features/services/config/model/serviceConfigForm'
 import { parseDotEnv } from '@/features/services/config/model/parseDotEnv'
+import { UiButton, UiModal } from '@/shared/ui'
+import { confirm, notify } from '@/shared/lib/uiFeedback'
 
 const props = defineProps<{
   service: ServiceEnvironment
@@ -138,13 +137,6 @@ function cancelCreateDialog() {
   emit('cancel')
 }
 
-function handleCreateBeforeClose(done: () => void) {
-  emit('cancel')
-  createRowIds.value = []
-  if (fileInput.value) fileInput.value.value = ''
-  done()
-}
-
 function saveEditor() {
   if (!editingRow.value) return
   emit('save')
@@ -163,7 +155,7 @@ async function importDotEnv(event: Event) {
   try {
     const variables = parseDotEnv(await file.text())
     if (!variables.length) {
-      ElMessage.warning('.env 文件中没有可导入的变量')
+      notify.warning('.env 文件中没有可导入的变量')
       return
     }
 
@@ -175,30 +167,22 @@ async function importDotEnv(event: Event) {
     })))
     await nextTick()
     createRowIds.value = props.form.env.slice(-variables.length).map((row) => row.id)
-    ElMessage.success(`已从 .env 导入 ${variables.length} 个变量`)
+    notify.success(`已从 .env 导入 ${variables.length} 个变量`)
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '.env 文件解析失败')
+    notify.error(error instanceof Error ? error.message : '.env 文件解析失败')
   } finally {
     input.value = ''
   }
 }
 
 async function deleteVariable(key: string) {
-  try {
-    await ElMessageBox.confirm(
-      `确定删除环境变量 ${key}？此操作保存后会影响下一次部署。`,
-      '删除环境变量',
-      {
-        confirmButtonText: '删除',
-        cancelButtonText: '取消',
-        type: 'warning',
-        confirmButtonClass: 'env-delete-confirm-button',
-      },
-    )
-    emit('deleteEnv', key)
-  } catch {
-    // 用户取消删除时不需要反馈。
-  }
+  const confirmed = await confirm({
+    title: `删除环境变量“${key}”？`,
+    description: '删除将在保存后生效，并影响服务下一次部署。',
+    confirmText: '删除变量',
+    tone: 'danger',
+  })
+  if (confirmed) emit('deleteEnv', key)
 }
 
 function handleVariableCommand(command: string, variable: ServiceEnvironmentVariable) {
@@ -341,13 +325,16 @@ watch(() => props.editing, (editing) => {
       <span>{{ service.env.length ? '尝试调整搜索词或筛选条件。' : '添加变量后，它会在下一次部署时注入容器。' }}</span>
     </div>
 
-    <ElDialog
-      v-model="createDialogVisible"
-      class="env-create-dialog"
+    <UiModal
+      v-model:open="createDialogVisible"
       title="添加环境变量"
-      width="min(680px, 92vw)"
-      :close-on-click-modal="false"
-      :before-close="handleCreateBeforeClose"
+      size="lg"
+      description="变量会在服务下一次部署时注入容器。"
+      :busy="saving"
+      :dirty="createRows.length > 0"
+      confirm-text="保存变量"
+      @cancel="cancelCreateDialog"
+      @confirm="saveCreatedVariables"
     >
       <div class="env-create-form">
         <section v-for="row in createRows" :key="row.id" class="env-create-entry">
@@ -380,15 +367,18 @@ watch(() => props.editing, (editing) => {
         <div class="env-create-footer">
           <div class="env-import-area">
             <input ref="fileInput" type="file" hidden @change="importDotEnv">
-            <ElButton :icon="UploadCloud" @click="fileInput?.click()">导入 .env</ElButton>
+            <UiButton @click="fileInput?.click()">
+              <template #icon><UploadCloud :size="16" /></template>
+              导入 .env
+            </UiButton>
           </div>
           <div class="env-create-actions">
-            <ElButton :disabled="saving" @click="cancelCreateDialog">取消</ElButton>
-            <ElButton class="env-save-button" :loading="saving" @click="saveCreatedVariables">保存</ElButton>
+            <UiButton :disabled="saving" @click="cancelCreateDialog">取消</UiButton>
+            <UiButton variant="primary" :loading="saving" @click="saveCreatedVariables">保存变量</UiButton>
           </div>
         </div>
       </template>
-    </ElDialog>
+    </UiModal>
   </section>
 </template>
 
@@ -443,11 +433,6 @@ watch(() => props.editing, (editing) => {
 .env-create-environment { margin-top: 2px; }
 .env-create-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .env-import-area, .env-create-actions { display: flex; align-items: center; gap: 10px; }
-:global(.env-create-dialog.el-dialog) { display: flex; flex-direction: column; max-height: calc(100vh - 48px); margin: 24px auto !important; overflow: hidden; border-radius: 13px; }
-:global(.env-create-dialog .el-dialog__header) { flex: 0 0 auto; padding: 24px 26px 10px; }
-:global(.env-create-dialog .el-dialog__title) { font-size: 24px; font-weight: 600; color: #18181b; letter-spacing: -.025em; }
-:global(.env-create-dialog .el-dialog__body) { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 20px 26px 26px; }
-:global(.env-create-dialog .el-dialog__footer) { flex: 0 0 auto; padding: 16px 26px; background: #fafafa; border-top: 1px solid #eaeaea; }
 :global(.env-variable-menu__delete) { color: #dc2626 !important; }
 :global(.env-variable-menu__delete:hover) { color: #b91c1c !important; background: #fef2f2 !important; }
 :global(.env-delete-confirm-button) { background: #dc2626 !important; border-color: #dc2626 !important; }

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ElButton, ElInput } from 'element-plus'
+import { ElButton } from 'element-plus'
 import { Delete, Plus } from '@element-plus/icons-vue'
 import type { ServiceEnvironment } from '@/entities/service'
 import type { VolumeRow } from '@/features/services/config/model/serviceConfigForm'
 import SettingsCard from './SettingsCard.vue'
+import { UiInput } from '@/shared/ui'
 
 const props = defineProps<{
   service: ServiceEnvironment
@@ -64,9 +65,9 @@ const emit = defineEmits<{
           <span />
         </div>
         <div v-for="row in form.volumes" :key="row.id" class="settings-table__row settings-table__volume-grid">
-          <ElInput v-model="row.source" placeholder="/data/app" />
-          <ElInput v-model="row.target" placeholder="/app/data" />
-          <ElInput v-model="row.mode" placeholder="ro" />
+          <UiInput v-model="row.source" placeholder="/data/app" />
+          <UiInput v-model="row.target" placeholder="/app/data" />
+          <UiInput v-model="row.mode" placeholder="ro" />
           <ElButton :icon="Delete" circle size="small" aria-label="删除卷挂载" @click="emit('removeVolume', row.id)" />
         </div>
       </div>

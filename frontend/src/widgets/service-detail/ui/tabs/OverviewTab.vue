@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElMessage, ElTag } from 'element-plus'
+import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElTag } from 'element-plus'
+import { notify } from '@/shared/lib/uiFeedback'
 import {
   ArrowRight,
   CircleCheck,
@@ -198,9 +199,9 @@ async function copyImageRepository() {
   if (!props.service?.image_repository) return
   try {
     await navigator.clipboard.writeText(props.service.image_repository)
-    ElMessage.success('镜像仓库已复制')
+    notify.success('镜像仓库已复制')
   } catch {
-    ElMessage.error('复制失败')
+    notify.error('复制失败')
   }
 }
 
@@ -208,9 +209,9 @@ async function copyValue(value: string, message: string) {
   if (!value || value === '-') return
   try {
     await navigator.clipboard.writeText(value)
-    ElMessage.success(message)
+    notify.success(message)
   } catch {
-    ElMessage.error('复制失败')
+    notify.error('复制失败')
   }
 }
 

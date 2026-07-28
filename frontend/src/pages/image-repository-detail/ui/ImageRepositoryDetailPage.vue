@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { notify } from '@/shared/lib/uiFeedback'
 import { ArrowLeft, CopyDocument, Refresh } from '@element-plus/icons-vue'
 import {
   fetchImageRepositoryDetail,
@@ -51,7 +51,7 @@ async function loadPage() {
     ])
   } catch (error: any) {
     if (error?.response?.status === 404) notFound.value = true
-    else ElMessage.error(errorMessage(error, '加载仓库详情失败'))
+    else notify.error(errorMessage(error, '加载仓库详情失败'))
   } finally {
     loading.value = false
   }
@@ -62,9 +62,9 @@ async function syncTags() {
   try {
     tags.value = await syncImageTags(props.repositoryId)
     currentPage.value = 1
-    ElMessage.success('Tag 已同步')
+    notify.success('Tag 已同步')
   } catch (error) {
-    ElMessage.error(errorMessage(error, '同步 Tag 失败'))
+    notify.error(errorMessage(error, '同步 Tag 失败'))
   } finally {
     syncing.value = false
   }
@@ -92,9 +92,9 @@ function imageAddress(tag: string) {
 async function copyImageAddress(tag: string) {
   try {
     await copyText(imageAddress(tag))
-    ElMessage.success(`已复制 ${tag} 的镜像地址`)
+    notify.success(`已复制 ${tag} 的镜像地址`)
   } catch {
-    ElMessage.error('复制失败，请手动复制镜像地址')
+    notify.error('复制失败，请手动复制镜像地址')
   }
 }
 

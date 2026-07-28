@@ -125,7 +125,7 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(configTabSource).toContain('v-for="environment in sortedServiceEnvironments"')
     expect(configTabSource).not.toContain('v-for="environment in projectEnvironments"')
     expect(configTabSource).toContain('availableProjectEnvironments')
-    expect(configTabSource).toContain('Create Pre-production Environment')
+    expect(configTabSource).toContain('创建预发布环境')
     expect(configTabSource).toContain('Import Variables')
     expect(configTabSource).toContain('importVariablesFromEnvironmentName')
     expect(configTabSource).toContain('Running Agent')

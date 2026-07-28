@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { ElButton, ElDialog, ElInput, ElMessage, ElTabPane, ElTabs } from 'element-plus'
+import { ElButton, ElInput, ElTabPane, ElTabs } from 'element-plus'
 import {
   fetchContainerLogs,
   fetchContainerStatus,
@@ -58,6 +58,7 @@ import {
 } from '@/features/services/config/model/serviceConfigForm'
 import type { EnvRowInput } from '@/features/services/config/model/serviceConfigForm'
 import { resolveBuildBranch } from '@/features/services/create/model/serviceCreateWizard'
+import { confirm, notify } from '@/shared/lib/uiFeedback'
 
 const props = defineProps<{ projectId: string; serviceId: string }>()
 const router = useRouter()
@@ -96,15 +97,16 @@ const containerError = ref('')
 const logsError = ref('')
 const stopping = ref(false)
 const restarting = ref(false)
-const deleteDialogVisible = ref(false)
 const imageTag = ref('')
 const deployEnvironmentName = ref('')
 const buildBranch = ref('')
 const buildTag = ref('')
 const buildTagMode = ref<'Auto' | 'Manual'>('Auto')
 const editingSection = ref<ServiceConfigSectionKey | ''>('')
+const configInitial = ref('')
 
 const configForm = reactive(createServiceCreateForm())
+const configDirty = computed(() => Boolean(editingSection.value) && JSON.stringify(configForm) !== configInitial.value)
 const environmentScopedSections = new Set<ServiceConfigSectionKey>([
   'environment-basic',
   'branch-tracking',
@@ -156,6 +158,7 @@ function startEditSection(section: ServiceConfigSectionKey) {
     configForm.branchMatchOperator = selectedServiceEnvironment.value.branch_tracking.operator
     configForm.branchMatchValues = [...selectedServiceEnvironment.value.branch_tracking.branches]
   }
+  configInitial.value = JSON.stringify(configForm)
   editingSection.value = section
 }
 
@@ -222,12 +225,12 @@ async function submitConfigUpdate() {
       service.value = await updateService(props.projectId, props.serviceId, payload)
     }
     editingSection.value = ''
-    ElMessage.success('服务配置已保存')
+    notify.success('服务配置已保存')
   } catch (error: any) {
     if (error instanceof Error && !(error as { response?: unknown }).response) {
-      ElMessage.warning(error.message)
+      notify.warning(error.message)
     } else {
-      ElMessage.error(error?.response?.data?.detail || '保存服务配置失败')
+      notify.error(error?.response?.data?.detail || '保存服务配置失败')
     }
   } finally {
     savingService.value = false
@@ -324,11 +327,11 @@ async function refreshContainerStatus(showMessage = true) {
   try {
     containerStatus.value = await fetchContainerStatus(props.projectId, props.serviceId, selectedEnvironmentName.value)
     containerError.value = ''
-    if (showMessage) ElMessage.success('容器状态已刷新')
+    if (showMessage) notify.success('容器状态已刷新')
   } catch (e: any) {
     containerStatus.value = null
     containerError.value = e?.response?.data?.detail || '读取容器状态失败'
-    if (showMessage) ElMessage.error(containerError.value)
+    if (showMessage) notify.error(containerError.value)
   } finally {
     containerLoading.value = false
   }
@@ -339,11 +342,11 @@ async function refreshContainerLogs(showMessage = true) {
   try {
     containerLogs.value = await fetchContainerLogs(props.projectId, props.serviceId, selectedEnvironmentName.value)
     logsError.value = ''
-    if (showMessage) ElMessage.success('容器日志已刷新')
+    if (showMessage) notify.success('容器日志已刷新')
   } catch (e: any) {
     containerLogs.value = null
     logsError.value = e?.response?.data?.detail || '读取容器日志失败'
-    if (showMessage) ElMessage.error(logsError.value)
+    if (showMessage) notify.error(logsError.value)
   } finally {
     logsLoading.value = false
   }
@@ -355,7 +358,7 @@ async function refreshRuntime(showMessage = true) {
     refreshContainerLogs(false),
   ])
   if (showMessage && !containerError.value && !logsError.value) {
-    ElMessage.success('容器运行信息已刷新')
+    notify.success('容器运行信息已刷新')
   }
 }
 
@@ -364,10 +367,10 @@ async function stopContainer(environmentName = selectedEnvironmentName.value) {
   stopping.value = true
   try {
     await stopServiceContainer(props.projectId, props.serviceId, environmentName)
-    ElMessage.success('停止命令已执行')
+    notify.success('停止命令已执行')
     await refreshRuntime(false)
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '停止容器失败')
+    notify.error(e?.response?.data?.detail || '停止容器失败')
   } finally {
     stopping.value = false
   }
@@ -378,10 +381,10 @@ async function restartContainer(environmentName = selectedEnvironmentName.value)
   restarting.value = true
   try {
     await restartServiceContainer(props.projectId, props.serviceId, environmentName)
-    ElMessage.success('重启命令已执行')
+    notify.success('重启命令已执行')
     await refreshRuntime(false)
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '重启容器失败')
+    notify.error(e?.response?.data?.detail || '重启容器失败')
   } finally {
     restarting.value = false
   }
@@ -409,10 +412,10 @@ async function enableEnvironment(payload: CreateServiceEnvironmentPayload) {
     service.value = await fetchService(props.projectId, props.serviceId)
     selectedEnvironmentName.value = payload.environment_name
     deployEnvironmentName.value = payload.environment_name
-    ElMessage.success('服务环境已添加')
+    notify.success('服务环境已添加')
     await refreshAllEnvironmentStatuses()
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.detail || '启用服务环境失败')
+    notify.error(error?.response?.data?.detail || '启用服务环境失败')
   }
 }
 
@@ -436,26 +439,26 @@ async function deleteEnvironment() {
     selectedEnvironmentName.value = serviceEnvironments.value.find((item) => item.environment_name === 'production')?.environment_name
       || serviceEnvironments.value[0]?.environment_name || 'production'
     deployEnvironmentName.value = selectedEnvironmentName.value
-    ElMessage.success('服务环境已删除')
+    notify.success('服务环境已删除')
     await refreshAllEnvironmentStatuses()
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.detail || '删除服务环境失败')
+    notify.error(error?.response?.data?.detail || '删除服务环境失败')
   }
 }
 
 async function submitDeployment() {
   const environmentName = deployEnvironmentName.value.trim()
   if (!environmentName) {
-    ElMessage.warning('请选择发布环境')
+    notify.warning('请选择发布环境')
     return
   }
   const tag = imageTag.value.trim()
   if (!tag) {
-    ElMessage.warning('镜像 tag 不能为空')
+    notify.warning('镜像 tag 不能为空')
     return
   }
   if (tag.includes('/') || tag.includes(':')) {
-    ElMessage.warning('只填写 tag，不填写完整镜像')
+    notify.warning('只填写 tag，不填写完整镜像')
     return
   }
   deploying.value = true
@@ -466,7 +469,7 @@ async function submitDeployment() {
     await load()
     await router.push({ name: 'deployment-detail', params: { deploymentId: deployment.id } })
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '发布失败')
+    notify.error(e?.response?.data?.detail || '发布失败')
   } finally {
     deploying.value = false
   }
@@ -480,10 +483,10 @@ async function loadImageBuildBranches(showMessage = true) {
       imageBuildBranches.value,
       productionBranch(service.value) || buildBranch.value,
     )
-    if (showMessage) ElMessage.success('分支列表已刷新')
+    if (showMessage) notify.success('分支列表已刷新')
   } catch (e: any) {
     imageBuildBranches.value = []
-    if (showMessage) ElMessage.error(e?.response?.data?.detail || '读取分支列表失败')
+    if (showMessage) notify.error(e?.response?.data?.detail || '读取分支列表失败')
   } finally {
     branchesLoading.value = false
   }
@@ -491,7 +494,7 @@ async function loadImageBuildBranches(showMessage = true) {
 
 async function submitImageBuild() {
   if (!service.value?.build.enabled) {
-    ElMessage.warning('当前服务未启用镜像构建')
+    notify.warning('当前服务未启用镜像构建')
     return
   }
   const branch = buildBranch.value.trim()
@@ -500,19 +503,19 @@ async function submitImageBuild() {
   const selectedBranch = imageBuildBranches.value.find((item) => item.name === branch)
   const commitSha = selectedBranch?.commit_sha || ''
   if (!branch) {
-    ElMessage.warning('请选择构建分支')
+    notify.warning('请选择构建分支')
     return
   }
   if (tagMode === 'Auto' && !commitSha) {
-    ElMessage.warning('自动生成 tag 需要先刷新分支 commit')
+    notify.warning('自动生成 tag 需要先刷新分支 commit')
     return
   }
   if (tagMode === 'Manual' && !tag) {
-    ElMessage.warning('镜像 tag 不能为空')
+    notify.warning('镜像 tag 不能为空')
     return
   }
   if (tagMode === 'Manual' && (tag.includes('/') || tag.includes(':'))) {
-    ElMessage.warning('只填写 tag，不填写完整镜像')
+    notify.warning('只填写 tag，不填写完整镜像')
     return
   }
   buildingImage.value = true
@@ -530,7 +533,7 @@ async function submitImageBuild() {
     await load()
     await router.push({ name: 'image-build-detail', params: { buildId: build.id } })
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '构建失败')
+    notify.error(e?.response?.data?.detail || '构建失败')
   } finally {
     buildingImage.value = false
   }
@@ -553,16 +556,17 @@ function handleViewAllBuilds() {
 }
 
 function handleAccessService() {
-  ElMessage.info('请在配置中设置访问地址')
+  notify.info('请在配置中设置访问地址')
 }
 
-function handleDeleteService() {
-  deleteDialogVisible.value = true
-}
-
-function handleDeleteConfirm() {
-  deleteDialogVisible.value = false
-  ElMessage.info('删除服务功能开发中')
+async function handleDeleteService() {
+  const confirmed = await confirm({
+    title: '删除服务？',
+    description: '此操作将删除服务配置和相关运行实例，且无法撤销。',
+    confirmText: '删除服务',
+    tone: 'danger',
+  })
+  if (confirmed) notify.info('删除服务功能开发中')
 }
 
 onMounted(load)
@@ -622,7 +626,7 @@ watch(() => route.query.env, () => {
               v-model:image-tag="imageTag"
               :deploying="deploying"
               @deploy="submitDeployment"
-              @rollback="() => ElMessage.info('发布回滚功能开发中')"
+              @rollback="() => notify.info('发布回滚功能开发中')"
             />
           </ElTabPane>
           <ElTabPane label="Delivery" name="delivery">
@@ -678,6 +682,7 @@ watch(() => route.query.env, () => {
               :editing-section="editingSection"
               :saving="savingService"
               :config-form="configForm"
+              :config-dirty="configDirty"
               @start-edit="startEditSection"
               @cancel-edit="cancelEditSection"
               @save="submitConfigUpdate"
@@ -698,19 +703,5 @@ watch(() => route.query.env, () => {
         </ElTabs>
       </div>
     </div>
-
-    <ElDialog
-      v-model="deleteDialogVisible"
-      title="确认删除"
-      width="400px"
-      :close-on-click-modal="false"
-    >
-      <p>确定删除服务？此操作将删除服务配置和相关运行实例。</p>
-      <template #footer>
-        <ElButton @click="deleteDialogVisible = false">取消</ElButton>
-        <ElButton type="danger" @click="handleDeleteConfirm">确认删除</ElButton>
-      </template>
-    </ElDialog>
-
     </div>
 </template>

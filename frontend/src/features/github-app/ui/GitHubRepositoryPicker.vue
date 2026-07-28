@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElButton, ElMessage, ElOption, ElSelect } from 'element-plus'
+import { ElButton, ElOption, ElSelect } from 'element-plus'
+import { notify } from '@/shared/lib/uiFeedback'
 import {
   fetchGitHubInstallations,
   fetchGitHubInstallUrl,
@@ -35,7 +36,7 @@ async function loadInstallations(preferredId = props.installationId) {
     const selected = installations.value.find((item) => item.id === preferredId)
     if (selected) emit('update:installationId', selected.id)
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.detail || '加载 GitHub App installation 失败')
+    notify.error(error?.response?.data?.detail || '加载 GitHub App installation 失败')
   } finally {
     loadingInstallations.value = false
   }
@@ -48,7 +49,7 @@ async function loadRepositories(installationId: number) {
   try {
     repositories.value = await fetchGitHubRepositories(installationId)
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.detail || '加载 GitHub 仓库失败')
+    notify.error(error?.response?.data?.detail || '加载 GitHub 仓库失败')
   } finally {
     loadingRepositories.value = false
   }
@@ -72,9 +73,9 @@ async function installApp() {
   try {
     const url = await fetchGitHubInstallUrl()
     const popup = window.open(url, 'github-app-install', 'popup=yes,width=1040,height=760')
-    if (!popup) ElMessage.warning('浏览器阻止了安装窗口，请允许本站打开弹窗')
+    if (!popup) notify.warning('浏览器阻止了安装窗口，请允许本站打开弹窗')
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.detail || '无法打开 GitHub App 安装页面')
+    notify.error(error?.response?.data?.detail || '无法打开 GitHub App 安装页面')
   } finally {
     installing.value = false
   }
@@ -91,7 +92,7 @@ async function handleInstallMessage(event: MessageEvent) {
     emit('update:repositoryFullName', '')
     await loadRepositories(installationId)
   }
-  ElMessage.success('GitHub App 安装完成，请选择仓库')
+  notify.success('GitHub App 安装完成，请选择仓库')
 }
 
 watch(() => props.installationId, loadRepositories, { immediate: true })

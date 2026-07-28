@@ -5,7 +5,6 @@ import {
   ElCheckboxGroup,
   ElCollapse,
   ElCollapseItem,
-  ElInput,
   ElInputNumber,
   ElSwitch,
 } from 'element-plus'
@@ -14,6 +13,7 @@ import type { ServiceDefinitionForm } from '../model/serviceConfigForm'
 import SettingsCard from './SettingsCard.vue'
 import SettingsField from './SettingsField.vue'
 import SettingsFormField from './SettingsFormField.vue'
+import { UiInput } from '@/shared/ui'
 
 defineProps<{
   service: DockerService
@@ -51,13 +51,13 @@ const expandedSections = ref<string[]>([])
         label="Root Directory"
         hint="Docker build context，相对于 Git 仓库根目录，例如 . 或 services/api。"
       >
-        <ElInput v-model="form.buildContextDir" placeholder="." />
+        <UiInput v-model="form.buildContextDir" placeholder="." />
       </SettingsFormField>
       <SettingsFormField
         label="Dockerfile Path"
         hint="Dockerfile 相对于 Git 仓库根目录的路径。"
       >
-        <ElInput v-model="form.dockerfilePath" placeholder="Dockerfile" />
+        <UiInput v-model="form.dockerfilePath" placeholder="Dockerfile" />
       </SettingsFormField>
     </div>
 

@@ -1,16 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import {
-  ElButton,
-  ElDialog,
   ElEmpty,
-  ElForm,
-  ElFormItem,
-  ElInput,
-  ElMessage,
   ElScrollbar,
 } from 'element-plus'
 import CommonCommandCard from './CommonCommandCard.vue'
+import { UiFormField, UiInput, UiModal, UiSheet } from '@/shared/ui'
+import { notify } from '@/shared/lib/uiFeedback'
 import type {
   CommonCommandPreset,
   CommonCommandPresetInput,
@@ -33,6 +29,8 @@ const form = ref({
   command: '',
   remark: '',
 })
+const initialForm = ref('')
+const formDirty = computed(() => JSON.stringify(form.value) !== initialForm.value)
 
 const dialogTitle = computed(() =>
   editingPresetId.value ? '编辑常用指令' : '新增常用指令',
@@ -45,6 +43,7 @@ function openCreateDialog() {
     command: '',
     remark: '',
   }
+  initialForm.value = JSON.stringify(form.value)
   dialogVisible.value = true
 }
 
@@ -55,6 +54,7 @@ function openEditDialog(item: CommonCommandPreset) {
     command: item.command,
     remark: item.remark ?? '',
   }
+  initialForm.value = JSON.stringify(form.value)
   dialogVisible.value = true
 }
 
@@ -63,12 +63,12 @@ function savePreset() {
   const command = form.value.command.trim()
 
   if (!title) {
-    ElMessage.warning('请输入指令标题')
+    notify.warning('请输入指令标题')
     return
   }
 
   if (!command) {
-    ElMessage.warning('请输入指令内容')
+    notify.warning('请输入指令内容')
     return
   }
 
@@ -106,30 +106,31 @@ defineExpose({
       </div>
     </el-scrollbar>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px" destroy-on-close>
-      <el-form label-position="top">
-        <el-form-item label="标题">
-          <el-input v-model="form.title" maxlength="40" show-word-limit placeholder="例如：查看磁盘使用情况" />
-        </el-form-item>
-        <el-form-item label="指令">
-          <el-input v-model="form.command" type="textarea" :rows="4" placeholder="例如：df -h" />
-        </el-form-item>
-        <el-form-item label="备注（可选）">
-          <el-input
+    <component
+      :is="editingPresetId ? UiSheet : UiModal"
+      v-model:open="dialogVisible"
+      :title="dialogTitle"
+      :dirty="formDirty"
+      confirm-text="保存"
+      @confirm="savePreset"
+    >
+      <div class="command-form">
+        <UiFormField label="标题" required>
+          <UiInput v-model="form.title" maxlength="40" show-word-limit placeholder="例如：查看磁盘使用情况" />
+        </UiFormField>
+        <UiFormField label="指令" required>
+          <UiInput v-model="form.command" type="textarea" :rows="4" placeholder="例如：df -h" />
+        </UiFormField>
+        <UiFormField label="备注（可选）">
+          <UiInput
             v-model="form.remark"
             type="textarea"
             :rows="2"
             placeholder="补充说明这条常用指令的作用"
           />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <div class="dialog-actions">
-          <el-button @click="dialogVisible = false">取消</el-button>
-          <el-button type="primary" @click="savePreset">保存</el-button>
-        </div>
-      </template>
-    </el-dialog>
+        </UiFormField>
+      </div>
+    </component>
   </div>
 </template>
 
@@ -155,9 +156,5 @@ defineExpose({
   padding-bottom: 4px;
 }
 
-.dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
+.command-form { display: grid; gap: 20px; }
 </style>

@@ -1,0 +1,65 @@
+:root {
+  color-scheme: light;
+
+  --ui-bg: #ffffff;
+  --ui-bg-subtle: #fafafa;
+  --ui-bg-hover: #f5f5f5;
+  --ui-bg-active: #eeeeee;
+  --ui-text: #18181b;
+  --ui-text-secondary: #71717a;
+  --ui-text-tertiary: #a1a1aa;
+  --ui-text-disabled: #b3b3b3;
+  --ui-border: #e4e4e7;
+  --ui-border-hover: #d4d4d8;
+  --ui-primary: #18181b;
+  --ui-primary-hover: #27272a;
+  --ui-success: #16803c;
+  --ui-warning: #a15c00;
+  --ui-danger: #dc2626;
+  --ui-danger-hover: #b91c1c;
+  --ui-info: #0068d6;
+  --ui-focus-ring: rgb(24 24 27 / 16%);
+  --ui-radius-sm: 8px;
+  --ui-radius-md: 10px;
+  --ui-radius-lg: 12px;
+  --ui-control-sm: 32px;
+  --ui-control-md: 36px;
+  --ui-control-lg: 40px;
+  --ui-shadow-control: 0 1px 2px rgb(0 0 0 / 4%);
+  --ui-shadow-popup: 0 24px 80px rgb(0 0 0 / 16%), 0 2px 8px rgb(0 0 0 / 8%);
+  --ui-shadow-toast: 0 12px 36px rgb(0 0 0 / 14%), 0 1px 4px rgb(0 0 0 / 8%);
+  --ui-overlay: rgb(0 0 0 / 24%);
+  --ui-z-overlay: 3000;
+  --ui-z-modal: 3010;
+  --ui-z-confirm-overlay: 3100;
+  --ui-z-confirm: 3110;
+  --ui-z-element-popper: 4000;
+  --ui-z-toast: 5000;
+  --ui-duration-fast: 120ms;
+  --ui-duration-normal: 180ms;
+  --ui-ease: cubic-bezier(.2, 0, 0, 1);
+
+  --el-color-primary: #18181b;
+  --el-color-primary-light-3: #52525b;
+  --el-color-primary-light-5: #71717a;
+  --el-color-primary-light-7: #d4d4d8;
+  --el-color-primary-light-8: #e4e4e7;
+  --el-color-primary-light-9: #f4f4f5;
+  --el-color-danger: #dc2626;
+  --el-color-warning: #a15c00;
+  --el-color-success: #16803c;
+  --el-text-color-primary: #18181b;
+  --el-text-color-regular: #52525b;
+  --el-text-color-secondary: #71717a;
+  --el-border-color: #e4e4e7;
+  --el-border-color-light: #e4e4e7;
+  --el-border-radius-base: 8px;
+  --el-component-size: 36px;
+  --el-component-size-large: 40px;
+}
+
+.el-popper,
+.el-select__popper,
+.el-dropdown__popper {
+  z-index: var(--ui-z-element-popper) !important;
+}

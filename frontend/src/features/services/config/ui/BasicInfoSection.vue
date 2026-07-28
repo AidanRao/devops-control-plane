@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { ElInput, ElSelect } from 'element-plus'
+import { ElOption } from 'element-plus'
 import type { DockerService } from '@/entities/service'
 import type { AgentInfo } from '@/entities/agent'
 import { fetchImageRepositories, type ImageRepository } from '@/entities/image-registry'
 import SettingsCard from './SettingsCard.vue'
 import SettingsField from './SettingsField.vue'
 import SettingsFormField from './SettingsFormField.vue'
+import { UiInput, UiSelect } from '@/shared/ui'
 
 defineProps<{
   service: DockerService
@@ -47,17 +48,17 @@ const emit = defineEmits<{
     </div>
     <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <SettingsFormField label="服务名称">
-        <ElInput v-model="form.name" placeholder="服务名称" />
+        <UiInput v-model="form.name" placeholder="服务名称" />
       </SettingsFormField>
       <SettingsFormField label="镜像仓库" wide>
-        <ElSelect v-model="form.imageRepositoryId" filterable placeholder="选择镜像仓库">
-          <el-option
+        <UiSelect v-model="form.imageRepositoryId" filterable placeholder="选择镜像仓库">
+          <ElOption
             v-for="repository in imageRepositories"
             :key="repository.id"
             :label="repository.full_name"
             :value="repository.id"
           />
-        </ElSelect>
+        </UiSelect>
       </SettingsFormField>
     </div>
   </SettingsCard>

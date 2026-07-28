@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ElOption, ElSelect, ElSwitch } from 'element-plus'
+import { ElOption, ElSwitch } from 'element-plus'
 import { GitBranch } from 'lucide-vue-next'
 import type { BranchMatchOperator, DockerService, ServiceEnvironment } from '@/entities/service'
 import { fetchImageBuildBranches } from '@/entities/image-build'
 import type { ServiceEnvironmentForm } from '../model/serviceConfigForm'
 import SettingsCard from './SettingsCard.vue'
+import { UiSelect } from '@/shared/ui'
 
 const props = defineProps<{
   service: DockerService
@@ -98,7 +99,7 @@ watch(() => props.form.branchMatchOperator, () => {
       <div class="branch-rule" :class="{ 'is-disabled': !activeTracking.enabled }">
         <span class="branch-rule__icon"><GitBranch :size="19" /></span>
         <template v-if="editing">
-          <ElSelect
+          <UiSelect
             v-model="form.branchMatchOperator"
             :disabled="!form.branchTrackingEnabled"
             class="branch-rule__operator"
@@ -110,8 +111,8 @@ watch(() => props.form.branchMatchOperator, () => {
               :label="label"
               :value="value"
             />
-          </ElSelect>
-          <ElSelect
+          </UiSelect>
+          <UiSelect
             v-if="isMultiple"
             v-model="form.branchMatchValues"
             multiple
@@ -124,8 +125,8 @@ watch(() => props.form.branchMatchOperator, () => {
             class="branch-rule__values"
           >
             <ElOption v-for="branch in branchOptions" :key="branch" :label="branch" :value="branch" />
-          </ElSelect>
-          <ElSelect
+          </UiSelect>
+          <UiSelect
             v-else
             v-model="singleBranch"
             filterable
@@ -137,7 +138,7 @@ watch(() => props.form.branchMatchOperator, () => {
             class="branch-rule__values"
           >
             <ElOption v-for="branch in branchOptions" :key="branch" :label="branch" :value="branch" />
-          </ElSelect>
+          </UiSelect>
         </template>
         <template v-else>
           <span class="branch-rule__operator-preview">

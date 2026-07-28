@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ElInput, ElInputNumber, ElOption, ElSelect, ElTooltip } from 'element-plus'
+import { ElInputNumber, ElOption, ElTooltip } from 'element-plus'
 import { Info } from 'lucide-vue-next'
 import type { AgentInfo } from '@/entities/agent'
 import type { ServiceEnvironment } from '@/entities/service'
 import SettingsCard from './SettingsCard.vue'
 import SettingsFormField from './SettingsFormField.vue'
+import { UiInput, UiSelect } from '@/shared/ui'
 
 defineProps<{
   service: ServiceEnvironment
@@ -43,9 +44,9 @@ const emit = defineEmits<{
       <div class="env-machine-row env-machine-row--vertical">
         <SettingsFormField label="运行 Agent" wide>
           <template v-if="editing">
-            <ElSelect v-model="form.agentId" filterable placeholder="选择运行 Agent">
+            <UiSelect v-model="form.agentId" filterable placeholder="选择运行 Agent">
               <ElOption v-for="agent in agents" :key="agent.device_id" :label="agent.remark || agent.device_id" :value="agent.device_id" />
-            </ElSelect>
+            </UiSelect>
           </template>
           <div v-else class="env-machine-value">
             {{ agents.find(a => a.device_id === service.agent_id)?.remark || service.agent_id }}
@@ -55,7 +56,7 @@ const emit = defineEmits<{
       <div class="env-machine-row env-machine-row--vertical">
         <SettingsFormField label="容器基础名" wide>
           <template v-if="editing">
-            <ElInput v-model="form.containerBaseName" maxlength="200" placeholder="例如 billing-api" />
+            <UiInput v-model="form.containerBaseName" maxlength="200" placeholder="例如 billing-api" />
           </template>
           <div v-else class="env-machine-value env-machine-value--mono">
             {{ service.container_base_name }}
@@ -65,7 +66,7 @@ const emit = defineEmits<{
       <div class="env-machine-row env-machine-row--vertical">
         <SettingsFormField label="备注" wide>
           <template v-if="editing">
-            <ElInput v-model="form.remark" maxlength="100" placeholder="可选的环境说明" />
+            <UiInput v-model="form.remark" maxlength="100" placeholder="可选的环境说明" />
           </template>
           <div v-else class="env-machine-value">
             {{ service.remark || '-' }}
@@ -113,12 +114,12 @@ const emit = defineEmits<{
         </label>
         <div class="env-machine-value-wrapper">
           <template v-if="editing">
-            <ElSelect v-model="form.restartPolicy" placeholder="重启策略">
+            <UiSelect v-model="form.restartPolicy" placeholder="重启策略">
               <ElOption label="unless-stopped" value="unless-stopped" />
               <ElOption label="always" value="always" />
               <ElOption label="on-failure" value="on-failure" />
               <ElOption label="no" value="no" />
-            </ElSelect>
+            </UiSelect>
           </template>
           <div v-else class="env-machine-value env-machine-value--mono">
             {{ service.restart_policy }}

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElButton, ElDialog, ElIcon, ElInput, ElMessage, ElTooltip } from 'element-plus'
+import { ElButton, ElIcon, ElTooltip } from 'element-plus'
 import { ArrowLeft, CopyDocument, EditPen } from '@element-plus/icons-vue'
 import AgentDetailShelf from '@/widgets/agent-detail/ui/AgentDetailShelf.vue'
 import TerminalSessions from '@/widgets/terminal-sessions/ui/TerminalSessions.vue'
@@ -12,6 +12,8 @@ import {
   type AgentCommandHistoryItem,
   type AgentInfo,
 } from '@/entities/agent'
+import { UiFormField, UiInput, UiModal } from '@/shared/ui'
+import { notify } from '@/shared/lib/uiFeedback'
 
 const props = defineProps<{ deviceId: string }>()
 
@@ -79,10 +81,10 @@ async function saveRemark() {
     } else {
       agent.value.remark = next
     }
-    ElMessage.success('备注已更新')
+    notify.success('备注已更新')
     remarkDialogVisible.value = false
   } catch (e) {
-    ElMessage.error((e as Error).message || '更新备注失败')
+    notify.error((e as Error).message || '更新备注失败')
   } finally {
     savingRemark.value = false
   }
@@ -91,10 +93,10 @@ async function saveRemark() {
 async function copyDeviceId() {
   try {
     await navigator.clipboard.writeText(props.deviceId)
-    ElMessage.success('已复制设备 ID')
+    notify.success('已复制设备 ID')
   } catch {
     // 简易兜底：不阻塞交互
-    ElMessage.warning('复制失败，请手动复制')
+    notify.warning('复制失败，请手动复制')
   }
 }
 
@@ -189,26 +191,27 @@ watch(
       </section>
     </main>
 
-    <el-dialog v-model="remarkDialogVisible" title="编辑服务器名称/备注" width="520px" destroy-on-close>
+    <UiModal
+      v-model:open="remarkDialogVisible"
+      title="编辑服务器名称"
+      description="设备 ID 会作为副标题保留。"
+      :busy="savingRemark"
+      :dirty="remarkDraft !== normalizedRemark(agent?.remark)"
+      confirm-text="保存更改"
+      @confirm="saveRemark"
+    >
       <div class="remark-dialog-body">
-        <el-input
-          v-model="remarkDraft"
-          maxlength="80"
-          show-word-limit
-          clearable
-          placeholder="例如：DB-Master / Web-Node-1"
-        />
-        <div class="remark-hint">
-          留空会显示为“未命名服务器”。设备 ID 会作为副标题保留。
-        </div>
+        <UiFormField label="名称或备注" description="留空会显示为“未命名服务器”。">
+          <UiInput
+            v-model="remarkDraft"
+            maxlength="80"
+            show-word-limit
+            clearable
+            placeholder="例如：DB-Master / Web-Node-1"
+          />
+        </UiFormField>
       </div>
-      <template #footer>
-        <div class="dialog-actions">
-          <el-button @click="remarkDialogVisible = false">取消</el-button>
-          <el-button type="primary" :loading="savingRemark" @click="saveRemark">保存</el-button>
-        </div>
-      </template>
-    </el-dialog>
+    </UiModal>
   </div>
 </template>
 

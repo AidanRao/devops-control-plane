@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, provide, ref, toRef } from 'vue'
 import type { DockerService, ServiceEnvironment } from '@/entities/service'
 import type { ProjectNetwork } from '@/entities/project-network'
 import type { ProjectEnvironment } from '@/entities/project'
 import type { AgentInfo } from '@/entities/agent'
-import { ElButton, ElDialog, ElOption, ElPopconfirm, ElSelect, ElSwitch, ElTag } from 'element-plus'
+import { ElButton, ElOption, ElSelect, ElSwitch, ElTag } from 'element-plus'
 import { ArrowLeft, ChevronRight, CircleArrowUp, Copy, Layers3, Network, Plus, Server } from 'lucide-vue-next'
 import BasicInfoSection from '@/features/services/config/ui/BasicInfoSection.vue'
 import BuildMachineSection from '@/features/services/config/ui/BuildMachineSection.vue'
@@ -22,6 +22,8 @@ import type {
   ServiceCreateForm,
   ServiceConfigSectionKey,
 } from '@/features/services/config/model/serviceConfigForm'
+import { UiModal } from '@/shared/ui'
+import { confirm } from '@/shared/lib/uiFeedback'
 
 const props = defineProps<{
   service: DockerService | null
@@ -34,7 +36,10 @@ const props = defineProps<{
   editingSection: ServiceConfigSectionKey | ''
   saving: boolean
   configForm: ServiceCreateForm
+  configDirty: boolean
 }>()
+
+provide('service-config-dirty', toRef(props, 'configDirty'))
 
 const emit = defineEmits<{
   startEdit: [section: ServiceConfigSectionKey]
@@ -65,6 +70,7 @@ const importVariablesEnabled = ref(false)
 const importVariablesFromEnvironmentName = ref('')
 const environmentView = ref<'list' | 'detail'>('list')
 const activeModule = ref<'general' | 'environment' | 'network' | 'health-check' | 'build-and-deployment'>('general')
+const createEnvironmentInitial = ref('')
 
 const settingModules = [
   {
@@ -125,6 +131,12 @@ const canCreateEnvironment = computed(() => {
     && (!importVariablesEnabled.value || importVariablesFromEnvironmentName.value),
   )
 })
+const createEnvironmentDirty = computed(() => JSON.stringify({
+  environment: selectedProjectEnvironmentName.value,
+  agent: selectedEnvironmentAgentId.value,
+  importEnabled: importVariablesEnabled.value,
+  importFrom: importVariablesFromEnvironmentName.value,
+}) !== createEnvironmentInitial.value)
 
 function createEnvironment() {
   if (!canCreateEnvironment.value) return
@@ -143,6 +155,12 @@ function openCreateEnvironmentDialog() {
   selectedEnvironmentAgentId.value = selectedEnvironment.value?.agent_id || props.agents[0]?.device_id || ''
   importVariablesEnabled.value = false
   importVariablesFromEnvironmentName.value = importSourceEnvironments.value[0]?.environment_name ?? ''
+  createEnvironmentInitial.value = JSON.stringify({
+    environment: selectedProjectEnvironmentName.value,
+    agent: selectedEnvironmentAgentId.value,
+    importEnabled: importVariablesEnabled.value,
+    importFrom: importVariablesFromEnvironmentName.value,
+  })
   createEnvironmentVisible.value = true
 }
 
@@ -170,7 +188,14 @@ function showEnvironmentList() {
   environmentView.value = 'list'
 }
 
-function removeCurrentEnvironment() {
+async function removeCurrentEnvironment() {
+  const confirmed = await confirm({
+    title: `删除“${props.environmentName}”环境配置？`,
+    description: '删除后，该服务在此环境中的配置和运行实例将不可用。',
+    confirmText: '删除环境',
+    tone: 'danger',
+  })
+  if (!confirmed) return
   environmentView.value = 'list'
   emit('deleteEnvironment')
 }
@@ -313,17 +338,15 @@ function removeCurrentEnvironment() {
               <h3>{{ environmentName }}</h3>
               <p>{{ selectedEnvironment?.remark || `当前服务在 ${environmentName} 环境中的运行配置。` }}</p>
             </div>
-              <ElPopconfirm
-                v-if="environmentName !== 'production'"
-                title="删除当前环境配置？"
-              confirm-button-text="删除"
-              cancel-button-text="取消"
-              @confirm="removeCurrentEnvironment"
+            <ElButton
+              v-if="environmentName !== 'production'"
+              class="environment-delete-button"
+              type="danger"
+              plain
+              @click="removeCurrentEnvironment"
             >
-              <template #reference>
-                <ElButton class="environment-delete-button" type="danger" plain>删除当前环境</ElButton>
-              </template>
-            </ElPopconfirm>
+              删除当前环境
+            </ElButton>
           </div>
 
           <EnvironmentBasicSection
@@ -481,12 +504,15 @@ function removeCurrentEnvironment() {
       </section>
     </div>
 
-    <ElDialog
-      v-model="createEnvironmentVisible"
-      class="environment-create-modal"
-      title="Create Pre-production Environment"
-      width="620px"
-      :close-on-click-modal="false"
+    <UiModal
+      v-model:open="createEnvironmentVisible"
+      title="创建预发布环境"
+      size="lg"
+      description="为当前服务添加一个项目已有的预发布环境，并配置运行 Agent。"
+      :dirty="createEnvironmentDirty"
+      confirm-text="创建环境"
+      :confirm-disabled="!canCreateEnvironment"
+      @confirm="createEnvironment"
     >
       <div class="environment-create-dialog">
         <p class="environment-create-intro">
@@ -559,17 +585,7 @@ function removeCurrentEnvironment() {
           </div>
         </div>
       </div>
-      <template #footer>
-        <ElButton @click="createEnvironmentVisible = false">取消</ElButton>
-        <ElButton
-          class="environment-dialog-submit"
-          :disabled="!canCreateEnvironment"
-          @click="createEnvironment"
-        >
-          Create Environment
-        </ElButton>
-      </template>
-    </ElDialog>
+    </UiModal>
   </div>
 </template>
 
@@ -1116,45 +1132,6 @@ code.environment-table-value {
 }
 
 .environment-agent-option {
-  border-top: 1px solid #eaeaea;
-}
-
-.environment-dialog-submit {
-  color: #fff !important;
-  background: #18181b !important;
-  border-color: #18181b !important;
-  border-radius: 8px !important;
-}
-
-.environment-dialog-submit.is-disabled {
-  color: #a1a1aa !important;
-  background: #f4f4f5 !important;
-  border-color: #e4e4e7 !important;
-}
-
-:global(.environment-create-modal) {
-  overflow: hidden;
-  border-radius: 12px;
-}
-
-:global(.environment-create-modal .el-dialog__header) {
-  padding: 24px 26px 8px;
-}
-
-:global(.environment-create-modal .el-dialog__title) {
-  font-size: 24px;
-  font-weight: 600;
-  color: #18181b;
-  letter-spacing: -0.025em;
-}
-
-:global(.environment-create-modal .el-dialog__body) {
-  padding: 16px 26px 26px;
-}
-
-:global(.environment-create-modal .el-dialog__footer) {
-  padding: 16px 26px;
-  background: #fafafa;
   border-top: 1px solid #eaeaea;
 }
 

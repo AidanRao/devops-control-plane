@@ -1,4 +1,4 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import AgentDetailPage from '@/pages/agent-detail'
 import AgentsPage from '@/pages/agents'
 import DeploymentDetailPage from '@/pages/deployment-detail'
@@ -13,9 +13,7 @@ import ServiceCreatePage from '@/pages/service-create'
 import ServiceDetailPage from '@/pages/service-detail'
 import SystemMonitorPage from '@/pages/system-monitor'
 
-export const router = createRouter({
-  history: createWebHistory('/ui/'),
-  routes: [
+const routes: RouteRecordRaw[] = [
     {
       path: '/',
       name: 'overview',
@@ -94,5 +92,17 @@ export const router = createRouter({
       name: 'error',
       component: ErrorPage,
     },
-  ],
+]
+
+if (import.meta.env.DEV) {
+  routes.push({
+    path: '/dev/ui-kit',
+    name: 'dev-ui-kit',
+    component: () => import('@/pages/dev-ui-kit'),
+  })
+}
+
+export const router = createRouter({
+  history: createWebHistory('/ui/'),
+  routes,
 })
