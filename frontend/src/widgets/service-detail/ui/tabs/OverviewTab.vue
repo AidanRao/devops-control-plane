@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElTag } from 'element-plus'
+import { ElButton, ElTag } from 'element-plus'
 import { notify } from '@/shared/lib/uiFeedback'
+import { UiMenu, UiMenuItem } from '@/shared/ui'
 import {
   ArrowRight,
   CircleCheck,
@@ -175,16 +176,6 @@ function canRestartEnvironment(environment: ServiceEnvironment) {
   return Boolean(status?.exists)
 }
 
-function handleMoreAction(command: string, environment: ServiceEnvironment) {
-  if (command === 'config') {
-    emit('configure-environment', environment.environment_name)
-    return
-  }
-  if (command === 'stop') {
-    emit('stop-environment', environment.environment_name)
-  }
-}
-
 function imageLabel(image?: string | null) {
   if (!image) return '-'
   const last = image.split('/').pop() || image
@@ -355,33 +346,30 @@ function openBuild(build: ImageBuild) {
               <el-icon><RefreshRight /></el-icon>
               重启
             </ElButton>
-            <ElDropdown
-              trigger="click"
-              @command="(command: string) => handleMoreAction(command, environment)"
-            >
-              <ElButton
-                size="small"
-                class="environment-more-button"
-              >
-                更多操作
-                <el-icon><MoreFilled /></el-icon>
-              </ElButton>
-              <template #dropdown>
-                <ElDropdownMenu>
-                  <ElDropdownItem command="config">
-                    <el-icon><Document /></el-icon>
-                    环境配置
-                  </ElDropdownItem>
-                  <ElDropdownItem
-                    command="stop"
-                    :disabled="!canRestartEnvironment(environment)"
-                  >
-                    <el-icon><Warning /></el-icon>
-                    停止容器
-                  </ElDropdownItem>
-                </ElDropdownMenu>
+            <UiMenu>
+              <template #trigger>
+                <ElButton
+                  size="small"
+                  class="environment-more-button"
+                >
+                  更多操作
+                  <el-icon><MoreFilled /></el-icon>
+                </ElButton>
               </template>
-            </ElDropdown>
+              <UiMenuItem
+                @select="emit('configure-environment', environment.environment_name)"
+              >
+                <el-icon><Document /></el-icon>
+                环境配置
+              </UiMenuItem>
+              <UiMenuItem
+                :disabled="!canRestartEnvironment(environment)"
+                @select="emit('stop-environment', environment.environment_name)"
+              >
+                <el-icon><Warning /></el-icon>
+                停止容器
+              </UiMenuItem>
+            </UiMenu>
           </div>
         </article>
         <div v-if="!environments.length" class="empty-state">暂无可用环境</div>

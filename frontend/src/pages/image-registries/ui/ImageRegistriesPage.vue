@@ -4,7 +4,6 @@ import { useRouter } from 'vue-router'
 import {
   ArrowDown,
   Check,
-  MoreFilled,
   Plus,
   Search,
 } from '@element-plus/icons-vue'
@@ -43,6 +42,8 @@ import {
   UiConfirmDialog,
   UiFormField,
   UiInput,
+  UiMenu,
+  UiMenuItem,
   UiModal,
   UiSelect,
   UiSheet,
@@ -488,16 +489,11 @@ onMounted(() => loadCatalog())
                     <el-button link type="primary" @click="copyRepositoryAddress(row)">
                       复制地址
                     </el-button>
-                    <el-dropdown trigger="click">
-                      <el-button link :icon="MoreFilled" aria-label="更多操作" />
-                      <template #dropdown>
-                        <el-dropdown-menu>
-                          <el-dropdown-item @click="removeRepository(row)">
-                            删除
-                          </el-dropdown-item>
-                        </el-dropdown-menu>
-                      </template>
-                    </el-dropdown>
+                    <UiMenu>
+                      <UiMenuItem danger @select="removeRepository(row)">
+                        删除
+                      </UiMenuItem>
+                    </UiMenu>
                   </div>
                 </template>
               </el-table-column>
@@ -573,27 +569,21 @@ onMounted(() => loadCatalog())
                     <el-button link type="primary" @click="openNamespaceDialog(row)">
                       编辑
                     </el-button>
-                    <el-dropdown trigger="click">
-                      <el-button link :icon="MoreFilled" aria-label="更多操作" />
-                      <template #dropdown>
-                        <el-dropdown-menu>
-                          <el-dropdown-item
-                            v-if="row.repository_count === 0"
-                            @click="removeNamespace(row)"
-                          >
-                            删除
-                          </el-dropdown-item>
-                          <el-dropdown-item v-else disabled>
-                            <el-tooltip
-                              content="命名空间下存在仓库，无法删除"
-                              placement="left"
-                            >
-                              <span class="disabled-menu-label">删除</span>
-                            </el-tooltip>
-                          </el-dropdown-item>
-                        </el-dropdown-menu>
-                      </template>
-                    </el-dropdown>
+                    <UiMenu>
+                      <UiMenuItem
+                        danger
+                        :disabled="row.repository_count > 0"
+                        @select="removeNamespace(row)"
+                      >
+                        <el-tooltip
+                          :disabled="row.repository_count === 0"
+                          content="命名空间下存在仓库，无法删除"
+                          placement="left"
+                        >
+                          <span class="disabled-menu-label">删除</span>
+                        </el-tooltip>
+                      </UiMenuItem>
+                    </UiMenu>
                   </div>
                 </template>
               </el-table-column>
@@ -1075,6 +1065,11 @@ h1 {
 }
 
 :deep(.table-actions .el-button + .el-button) {
+  margin-left: 8px;
+}
+
+:deep(.table-actions > .ui-menu-trigger) {
+  flex: 0 0 auto;
   margin-left: 8px;
 }
 

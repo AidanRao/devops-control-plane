@@ -2,15 +2,12 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import {
   ElButton,
-  ElDropdown,
-  ElDropdownItem,
-  ElDropdownMenu,
   ElInput,
 } from 'element-plus'
-import { ArrowRight, Cable, Ellipsis, Plus } from 'lucide-vue-next'
+import { ArrowRight, Cable, Plus } from 'lucide-vue-next'
 import type { ServiceEnvironment, ServicePortMapping } from '@/entities/service'
 import type { PortRow } from '@/features/services/config/model/serviceConfigForm'
-import { UiModal } from '@/shared/ui'
+import { UiMenu, UiMenuItem, UiModal } from '@/shared/ui'
 import { confirm } from '@/shared/lib/uiFeedback'
 
 const props = defineProps<{
@@ -93,14 +90,6 @@ async function deleteMapping(mapping: ServicePortMapping) {
   if (confirmed) emit('deletePort', mapping.id)
 }
 
-function handleMappingCommand(command: string, mapping: ServicePortMapping) {
-  if (command === 'edit') {
-    void openEditor(mapping)
-    return
-  }
-  if (command === 'delete') void deleteMapping(mapping)
-}
-
 function formattedUpdatedAt(value?: string | null) {
   if (!value) return '-'
   const date = new Date(value)
@@ -154,17 +143,14 @@ watch(() => props.editing, (editing) => {
             <span class="port-environment">{{ environmentName }}</span>
           </div>
           <span class="port-updated-at">更新于 {{ formattedUpdatedAt(mapping.updated_at) }}</span>
-          <ElDropdown trigger="click" placement="bottom-end" @command="handleMappingCommand($event, mapping)">
-            <button type="button" class="port-more-button" :aria-label="`${mapping.host_port}:${mapping.container_port} 更多操作`">
-              <Ellipsis :size="20" />
-            </button>
-            <template #dropdown>
-              <ElDropdownMenu>
-                <ElDropdownItem command="edit">编辑</ElDropdownItem>
-                <ElDropdownItem divided command="delete" class="port-mapping-menu__delete">删除</ElDropdownItem>
-              </ElDropdownMenu>
-            </template>
-          </ElDropdown>
+          <UiMenu :trigger-label="`${mapping.host_port}:${mapping.container_port} 更多操作`">
+            <UiMenuItem @select="openEditor(mapping)">
+              编辑
+            </UiMenuItem>
+            <UiMenuItem danger @select="deleteMapping(mapping)">
+              删除
+            </UiMenuItem>
+          </UiMenu>
         </div>
 
         <template v-if="editingMappingId === mapping.id && editingRow">
@@ -224,8 +210,6 @@ watch(() => props.editing, (editing) => {
 .port-endpoint code { font-family: "Geist Mono", ui-monospace, monospace; font-size: 13px; color: #3f3f46; }
 .port-environment { font-size: 12px; color: #71717a; }
 .port-updated-at { font-size: 12px; color: #71717a; white-space: nowrap; }
-.port-more-button { display: inline-flex; width: 34px; height: 34px; align-items: center; justify-content: center; padding: 0; color: #71717a; cursor: pointer; background: transparent; border: 0; border-radius: 6px; }
-.port-more-button:hover { color: #18181b; background: #f4f4f5; }
 .port-card-divider { height: 1px; margin: 0 18px; background: #e4e4e7; }
 .port-editor, .port-create-form { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 14px; align-items: end; }
 .port-editor { padding: 22px; background: #fff; }
@@ -240,13 +224,11 @@ watch(() => props.editing, (editing) => {
 .port-empty span { font-size: 12px; }
 .port-create-hint { margin: 18px 0 0; font-size: 12px; color: #71717a; }
 .port-create-footer { display: flex; justify-content: flex-end; gap: 10px; }
-:global(.port-mapping-menu__delete) { color: #dc2626 !important; }
-:global(.port-mapping-menu__delete:hover) { color: #b91c1c !important; background: #fef2f2 !important; }
 :global(.port-delete-confirm-button) { background: #dc2626 !important; border-color: #dc2626 !important; }
 @media (max-width: 900px) {
   .port-mapping-summary { grid-template-columns: 36px minmax(0, 1fr) 32px; }
   .port-updated-at { grid-column: 2 / 3; }
-  .port-more-button { grid-column: 3; grid-row: 1; }
+  .port-mapping-summary :deep(.ui-menu-trigger) { grid-column: 3; grid-row: 1; }
 }
 @media (max-width: 640px) {
   .port-manager__heading { align-items: stretch; flex-direction: column; }

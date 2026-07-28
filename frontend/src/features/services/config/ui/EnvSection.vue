@@ -2,9 +2,6 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import {
   ElButton,
-  ElDropdown,
-  ElDropdownItem,
-  ElDropdownMenu,
   ElInput,
   ElOption,
   ElSelect,
@@ -13,7 +10,6 @@ import {
 } from 'element-plus'
 import {
   Braces,
-  Ellipsis,
   Eye,
   EyeOff,
   Info,
@@ -26,7 +22,7 @@ import {
 import type { ServiceEnvironment, ServiceEnvironmentVariable } from '@/entities/service'
 import type { EnvRow, EnvRowInput } from '@/features/services/config/model/serviceConfigForm'
 import { parseDotEnv } from '@/features/services/config/model/parseDotEnv'
-import { UiButton, UiModal } from '@/shared/ui'
+import { UiButton, UiMenu, UiMenuItem, UiModal } from '@/shared/ui'
 import { confirm, notify } from '@/shared/lib/uiFeedback'
 
 const props = defineProps<{
@@ -185,14 +181,6 @@ async function deleteVariable(key: string) {
   if (confirmed) emit('deleteEnv', key)
 }
 
-function handleVariableCommand(command: string, variable: ServiceEnvironmentVariable) {
-  if (command === 'edit') {
-    void openEditor(variable)
-    return
-  }
-  if (command === 'delete') void deleteVariable(variable.key)
-}
-
 function toggleReveal(key: string) {
   const next = new Set(revealedKeys.value)
   if (next.has(key)) next.delete(key)
@@ -282,17 +270,14 @@ watch(() => props.editing, (editing) => {
           </div>
           <span v-else class="env-variable-value-placeholder" />
           <span class="env-updated-at">更新于 {{ formattedUpdatedAt(variable.updated_at) }}</span>
-          <ElDropdown trigger="click" placement="bottom-end" @command="handleVariableCommand($event, variable)">
-            <button type="button" class="env-more-button" :aria-label="`${variable.key} 更多操作`">
-              <Ellipsis :size="20" />
-            </button>
-            <template #dropdown>
-              <ElDropdownMenu class="env-variable-menu">
-                <ElDropdownItem command="edit">编辑</ElDropdownItem>
-                <ElDropdownItem divided command="delete" class="env-variable-menu__delete">删除</ElDropdownItem>
-              </ElDropdownMenu>
-            </template>
-          </ElDropdown>
+          <UiMenu :trigger-label="`${variable.key} 更多操作`">
+            <UiMenuItem @select="openEditor(variable)">
+              编辑
+            </UiMenuItem>
+            <UiMenuItem danger @select="deleteVariable(variable.key)">
+              删除
+            </UiMenuItem>
+          </UiMenu>
         </div>
 
         <template v-if="editingOriginalKey === variable.key && editingRow">
@@ -405,10 +390,9 @@ watch(() => props.editing, (editing) => {
 .env-sensitive-badge { flex: 0 0 auto; padding: 3px 8px; font-size: 11px; font-weight: 600; color: #52525b; background: #e4e4e7; border-radius: 999px; }
 .env-variable-value { display: flex; min-width: 0; align-items: center; gap: 10px; }
 .env-variable-value code { overflow: hidden; font-family: "Geist Mono", ui-monospace, monospace; font-size: 13px; color: #3f3f46; letter-spacing: .05em; text-overflow: ellipsis; white-space: nowrap; }
-.env-reveal-button, .env-more-button { display: inline-flex; align-items: center; justify-content: center; padding: 0; color: #71717a; cursor: pointer; background: transparent; border: 0; border-radius: 6px; }
+.env-reveal-button { display: inline-flex; align-items: center; justify-content: center; padding: 0; color: #71717a; cursor: pointer; background: transparent; border: 0; border-radius: 6px; }
 .env-reveal-button { flex: 0 0 auto; width: 28px; height: 28px; }
-.env-more-button { width: 34px; height: 34px; }
-.env-reveal-button:hover, .env-more-button:hover { color: #18181b; background: #f4f4f5; }
+.env-reveal-button:hover { color: #18181b; background: #f4f4f5; }
 .env-updated-at { font-size: 12px; color: #71717a; white-space: nowrap; }
 .env-card-divider { height: 1px; margin: 0 18px; background: #e4e4e7; }
 .env-editor { display: flex; flex-direction: column; gap: 18px; padding: 22px; background: #fff; }
@@ -432,14 +416,12 @@ watch(() => props.editing, (editing) => {
 .env-create-environment { margin-top: 2px; }
 .env-create-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .env-import-area, .env-create-actions { display: flex; align-items: center; gap: 10px; }
-:global(.env-variable-menu__delete) { color: #dc2626 !important; }
-:global(.env-variable-menu__delete:hover) { color: #b91c1c !important; background: #fef2f2 !important; }
 :global(.env-delete-confirm-button) { background: #dc2626 !important; border-color: #dc2626 !important; }
 @media (max-width: 900px) {
   .env-toolbar { grid-template-columns: 1fr 1fr; }
   .env-variable-summary { grid-template-columns: 36px minmax(0, 1fr) 32px; }
   .env-variable-value, .env-variable-value-placeholder, .env-updated-at { grid-column: 2 / 3; }
-  .env-more-button { grid-column: 3; grid-row: 1; }
+  .env-variable-summary :deep(.ui-menu-trigger) { grid-column: 3; grid-row: 1; }
 }
 @media (max-width: 640px) {
   .env-manager__heading { align-items: stretch; flex-direction: column; }
