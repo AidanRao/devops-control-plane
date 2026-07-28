@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 @router.get("/auth/sso/login", include_in_schema=False)
 async def sso_login(
     request: Request,
-    next_path: str = Query("/ui/", alias="next"),
+    next_path: str = Query("/", alias="next"),
 ) -> Response:
     try:
         require_sso_config()
@@ -61,7 +61,7 @@ async def sso_callback(
     code: str = "",
     state: str = "",
 ) -> Response:
-    response = RedirectResponse("/ui/", status_code=status.HTTP_303_SEE_OTHER)
+    response = RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
     expected_state = pop_state_cookie(request, response)
 
     if expected_state is None or not state or not hmac.compare_digest(expected_state.state, state):
@@ -110,20 +110,20 @@ async def auth_me(user: AuthenticatedUser = Depends(require_sso_user)) -> dict:
 
 @router.get("/api/auth/login-url")
 async def login_url(request: Request) -> dict:
-    return {"login_url": auth_login_url(request, "/ui/")}
+    return {"login_url": auth_login_url(request, "/")}
 
 
 @router.get("/api/auth/sso-logout")
 async def sso_logout_config(request: Request) -> dict:
     return {
         "logout_url": sso_logout_url(),
-        "redirect_url": _public_url(request, "/ui/"),
+        "redirect_url": _public_url(request, "/"),
     }
 
 
 def _safe_next_path(value: str) -> str:
     if not value.startswith("/") or value.startswith("//") or "\\" in value:
-        return "/ui/"
+        return "/"
     return value
 
 
@@ -165,7 +165,7 @@ def _browser_error_redirect(
         **{key: value for key, value in context.items() if value},
     }
     return RedirectResponse(
-        f"/ui/error?{urlencode(query)}",
+        f"/error?{urlencode(query)}",
         status_code=status.HTTP_303_SEE_OTHER,
     )
 
@@ -173,4 +173,3 @@ def _browser_error_redirect(
 def _public_url(request: Request, path: str) -> str:
     base_url = settings.APP_PUBLIC_BASE_URL or str(request.base_url).rstrip("/")
     return f"{base_url}{path}"
-

@@ -8,7 +8,7 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
 } from '@ant-design/icons-vue'
-import { Activity, Layers } from 'lucide-vue-next'
+import { Activity, BookOpen, Layers } from 'lucide-vue-next'
 import logoUrl from '/logo.png?url'
 
 const route = useRoute()
@@ -62,6 +62,11 @@ const isActive = (name: string) => activeItem.value === name
         <component :is="item.icon" class="sidebar-nav-item-icon" />
         <span class="sidebar-nav-item-label">{{ item.label }}</span>
       </router-link>
+
+      <a href="/docs/" class="sidebar-nav-item" aria-label="文档">
+        <BookOpen class="sidebar-nav-item-icon" />
+        <span class="sidebar-nav-item-label">文档</span>
+      </a>
     </nav>
 
     <div class="sidebar-toggle" @click="handleToggle">

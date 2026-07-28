@@ -106,7 +106,7 @@ def get_current_user(request: Request) -> AuthenticatedUser | None:
     )
 
 
-def create_state(next_path: str = "/ui/") -> SsoState:
+def create_state(next_path: str = "/") -> SsoState:
     return SsoState(state=secrets.token_urlsafe(32), next_path=_safe_next_path(next_path))
 
 
@@ -128,7 +128,7 @@ def pop_state_cookie(request: Request, response: Response) -> SsoState | None:
     state = str(data.get("state") or "")
     if not state:
         return None
-    return SsoState(state=state, next_path=_safe_next_path(str(data.get("next") or "/ui/")))
+    return SsoState(state=state, next_path=_safe_next_path(str(data.get("next") or "/")))
 
 
 def set_session_cookie(response: Response, user: AuthenticatedUser) -> None:
@@ -359,7 +359,7 @@ def _b64decode(data: str) -> bytes:
 
 def _safe_next_path(value: str) -> str:
     if not value.startswith("/") or value.startswith("//") or "\\" in value:
-        return "/ui/"
+        return "/"
     return value
 
 

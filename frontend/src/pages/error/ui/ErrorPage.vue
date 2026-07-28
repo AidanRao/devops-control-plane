@@ -109,7 +109,7 @@ async function submitSsoLogout() {
   }
 
   if (!logoutUrl) {
-    window.location.assign('/ui/')
+    window.location.assign('/')
     return
   }
 
@@ -131,7 +131,7 @@ function withQuery(url: string, params: Record<string, string>) {
 }
 
 function retryLogin() {
-  window.location.assign('/auth/sso/login?next=/ui/')
+  window.location.assign('/auth/sso/login?next=/')
 }
 
 function runPrimaryAction() {

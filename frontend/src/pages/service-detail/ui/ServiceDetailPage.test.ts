@@ -136,6 +136,9 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(branchTrackingSource).toContain('Branch is not')
     expect(branchTrackingSource).toContain('Branch not in')
     expect(branchTrackingSource).toContain('multiple')
+    expect(branchTrackingSource).not.toContain('append-to=".ui-sheet"')
+    expect(branchTrackingSource).toContain('font-size: 14px;')
+    expect(branchTrackingSource).toContain('font-size: 13px;')
   })
 
   it('shows delivery status and links build and deployment details', () => {

@@ -42,7 +42,7 @@ docker run -d \
   "${ENV_ARGS[@]}" \
   "${IMAGE_TAG}" >/dev/null
 
-log "Running: http://127.0.0.1:${HOST_PORT}/ui"
+log "Running: http://127.0.0.1:${HOST_PORT}/"
 log "Logs:    docker logs -f ${CONTAINER_NAME}"
 log "Stop:    docker stop ${CONTAINER_NAME}"
 log "Remove:  docker rm -f ${CONTAINER_NAME}"

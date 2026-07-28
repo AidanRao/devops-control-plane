@@ -6,7 +6,7 @@ WORKDIR /build/frontend
 COPY frontend/package*.json ./
 RUN npm install --no-audit --no-fund --loglevel=error
 
-# 构建前端静态资源到 app/static
+# 构建控制台和文档站静态资源
 COPY frontend/ ./
 RUN npm run build
 
@@ -30,8 +30,10 @@ COPY app/ /app/app/
 COPY alembic.ini /app/alembic.ini
 COPY migrations/ /app/migrations/
 
-# 复制前端构建产物（由 vite 输出到 ../app/static）
+# 复制控制台构建产物（由 Vite 输出到 ../app/static）
 COPY --from=frontend-builder /build/app/static /app/app/static
+# 复制 VitePress 文档站构建产物
+COPY --from=frontend-builder /build/app/documentation /app/app/documentation
 
 # Celery refuses to recommend running a worker as root.  The application only
 # needs write access to /app for the local Beat schedule file.

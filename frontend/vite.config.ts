@@ -10,8 +10,8 @@ const BACKEND_TARGET = `http://127.0.0.1:${BACKEND_PORT}`
 // https://vitejs.dev/config/
 export default defineConfig(({ command }) => ({
   plugins: [vue(), tailwindcss()],
-  // dev server 入口与 Vue Router 的 /ui/ base 对齐；生产构建资源仍由 /static/ 托管。
-  base: command === 'serve' ? '/ui/' : '/static/',
+  // 开发入口与 Vue Router 的根路径对齐；生产构建资源仍由 /static/ 托管。
+  base: command === 'serve' ? '/' : '/static/',
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'src'),
@@ -20,6 +20,11 @@ export default defineConfig(({ command }) => ({
   server: {
     port: 5173,
     proxy: {
+      '/docs': {
+        target: 'http://127.0.0.1:5174',
+        changeOrigin: true,
+        ws: true,
+      },
       '/api': {
         target: BACKEND_TARGET,
         changeOrigin: true,
@@ -32,7 +37,7 @@ export default defineConfig(({ command }) => ({
     },
   },
   build: {
-    // 构建产物输出到 FastAPI 的静态目录，由 /ui 直接托管 index.html，/static 托管 assets
+    // 构建产物输出到 FastAPI 的静态目录，由 / 直接托管 index.html，/static 托管 assets
     outDir: path.resolve(__dirname, '../app/static'),
     emptyOutDir: true,
     assetsDir: 'assets',

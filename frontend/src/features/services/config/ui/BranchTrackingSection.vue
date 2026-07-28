@@ -189,7 +189,7 @@ watch(() => props.form.branchMatchOperator, () => {
 
 .deployment-preview {
   margin: 0;
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.7;
   color: #27272a;
 }
@@ -237,6 +237,7 @@ watch(() => props.form.branchMatchOperator, () => {
   min-width: 0;
   align-items: center;
   padding: 0 16px;
+  font-size: 13px;
 }
 
 .branch-rule__operator-preview {

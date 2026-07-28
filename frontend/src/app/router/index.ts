@@ -103,6 +103,6 @@ if (import.meta.env.DEV) {
 }
 
 export const router = createRouter({
-  history: createWebHistory('/ui/'),
+  history: createWebHistory('/'),
   routes,
 })

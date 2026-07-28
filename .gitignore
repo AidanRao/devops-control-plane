@@ -11,6 +11,7 @@ __pycache__/
 
 
 app/static/
+app/documentation/
 app/data/
 
 data/

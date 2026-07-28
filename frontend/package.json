@@ -5,8 +5,13 @@
   "type": "module",
   "scripts": {
     "test": "vitest run",
-    "dev": "vite",
-    "build": "vue-tsc --noEmit && vite build",
+    "dev": "concurrently --kill-others --names app,docs \"npm:dev:app\" \"npm:docs:dev\"",
+    "dev:app": "vite",
+    "docs:dev": "vitepress dev docs --host 127.0.0.1 --port 5174",
+    "build": "npm run build:app && npm run docs:build",
+    "build:app": "vue-tsc --noEmit && vite build",
+    "docs:build": "vitepress build docs",
+    "docs:preview": "vitepress preview docs --host 127.0.0.1 --port 4174",
     "preview": "vite preview",
     "lint": "eslint \"src/**/*.{ts,vue}\""
   },
@@ -32,6 +37,7 @@
     "@types/node": "^22.7.5",
     "@vitejs/plugin-vue": "^5.1.4",
     "@vue/test-utils": "^2.4.11",
+    "concurrently": "^10.0.4",
     "eslint": "^10.6.0",
     "eslint-plugin-boundaries": "^6.0.2",
     "eslint-plugin-vue": "^10.9.2",
@@ -40,6 +46,7 @@
     "typescript": "^5.6.3",
     "typescript-eslint": "^8.62.0",
     "vite": "^5.4.10",
+    "vitepress": "^1.6.4",
     "vitest": "^2.1.9",
     "vue-eslint-parser": "^10.4.1",
     "vue-tsc": "^2.1.8"

@@ -28,7 +28,7 @@ from .lifespan import application_lifespan
 from .router import api_router
 
 
-PUBLIC_UI_PATHS = {"error"}
+PUBLIC_APP_PATHS = {"error"}
 
 
 def create_app() -> FastAPI:
@@ -39,7 +39,13 @@ def create_app() -> FastAPI:
     """
 
     container = create_application_container(celery=celery_app)
-    app = FastAPI(title="DevOps Server", lifespan=application_lifespan)
+    app = FastAPI(
+        title="DevOps Server",
+        lifespan=application_lifespan,
+        docs_url="/api/docs",
+        redoc_url="/api/redoc",
+        openapi_url="/api/openapi.json",
+    )
     app.state.container = container
     setup_dishka(container=container, app=app)
 
@@ -84,9 +90,24 @@ def create_app() -> FastAPI:
     app.include_router(terminal_websocket_router)
     app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
+    @app.get("/docs", include_in_schema=False)
+    async def documentation_index() -> RedirectResponse:
+        return RedirectResponse("/docs/", status_code=308)
+
+    app.mount(
+        "/docs",
+        StaticFiles(directory="app/documentation", html=True, check_dir=False),
+        name="documentation",
+    )
+
     @app.get("/ui", include_in_schema=False)
     @app.get("/ui/", include_in_schema=False)
     @app.get("/ui/{path:path}", include_in_schema=False)
+    async def legacy_ui(path: str = "") -> Response:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    @app.get("/", include_in_schema=False)
+    @app.get("/{path:path}", include_in_schema=False)
     async def ui(request: Request, path: str = "") -> Response:
         if settings.SSO_AUTH_ENABLED:
             try:
@@ -95,7 +116,7 @@ def create_app() -> FastAPI:
                 return PlainTextResponse(
                     str(getattr(exc, "detail", exc)), status_code=503
                 )
-        if path not in PUBLIC_UI_PATHS and get_current_user(request) is None:
+        if path not in PUBLIC_APP_PATHS and get_current_user(request) is None:
             return RedirectResponse(auth_login_url(request), status_code=303)
         return FileResponse("app/static/index.html", media_type="text/html")
 

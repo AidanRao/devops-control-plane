@@ -1,0 +1,85 @@
+:root {
+  --vp-c-brand-1: #2563eb;
+  --vp-c-brand-2: #3b82f6;
+  --vp-c-brand-3: #60a5fa;
+  --vp-c-brand-soft: rgb(59 130 246 / 12%);
+  --vp-font-family-base:
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    "PingFang SC",
+    "Microsoft YaHei",
+    sans-serif;
+}
+
+:root:not(.dark) {
+  --vp-c-bg-soft: #f8fafc;
+  --vp-c-bg-alt: #f8fafc;
+  --vp-c-divider: #e2e8f0;
+}
+
+.VPNavBar {
+  border-bottom: 1px solid var(--vp-c-divider);
+}
+
+.VPNavBarTitle .title {
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.VPHomeHero .name,
+.VPHomeHero .text {
+  letter-spacing: -0.03em;
+}
+
+.VPFeature {
+  border-color: var(--vp-c-divider);
+  border-radius: 12px;
+}
+
+.vp-doc {
+  font-size: 15px;
+}
+
+.vp-doc p,
+.vp-doc li {
+  line-height: 1.85;
+}
+
+.vp-doc div[class*="language-"] {
+  border-radius: 10px;
+}
+
+.docs-console-link {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 16px;
+  padding: 6px 12px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  color: var(--vp-c-text-1);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  transition:
+    border-color 0.2s,
+    color 0.2s,
+    background 0.2s;
+}
+
+.docs-console-link:hover {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-soft);
+}
+
+.VPNavScreen .docs-console-link {
+  margin: 16px 0 0;
+}
+
+@media (max-width: 959px) {
+  .VPNavBar .docs-console-link {
+    display: none;
+  }
+}

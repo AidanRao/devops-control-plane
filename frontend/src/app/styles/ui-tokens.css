@@ -62,4 +62,5 @@
 .el-select__popper,
 .el-dropdown__popper {
   z-index: var(--ui-z-element-popper) !important;
+  pointer-events: auto;
 }

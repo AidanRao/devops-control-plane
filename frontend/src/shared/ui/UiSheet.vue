@@ -7,6 +7,8 @@ import {
   DialogPortal,
   DialogRoot,
   DialogTitle,
+  type FocusOutsideEvent,
+  type PointerDownOutsideEvent,
 } from 'reka-ui'
 import { X } from 'lucide-vue-next'
 import UiButton from './UiButton.vue'
@@ -56,6 +58,12 @@ function handleOpenChange(value: boolean) {
   else void requestClose()
 }
 
+function handleInteractOutside(event: FocusOutsideEvent | PointerDownOutsideEvent) {
+  const target = event.detail.originalEvent.target
+  const isElementPlusPopup = target instanceof Element && Boolean(target.closest('.el-popper'))
+  if (props.busy || isElementPlusPopup) event.preventDefault()
+}
+
 watch(() => props.open, async (open) => {
   if (open) {
     await nextTick()
@@ -74,7 +82,7 @@ watch(() => props.open, async (open) => {
         class="ui-surface ui-sheet"
         :class="`ui-sheet--${size}`"
         @escape-key-down="busy && $event.preventDefault()"
-        @pointer-down-outside="busy && $event.preventDefault()"
+        @interact-outside="handleInteractOutside"
       >
         <header class="ui-surface__header">
           <div class="ui-surface__heading">

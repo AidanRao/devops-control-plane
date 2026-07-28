@@ -142,11 +142,11 @@ if [[ -d "frontend" ]]; then
       log "Installing frontend dependencies ..."
       npm install --no-audit --no-fund --loglevel=error
     fi
-    log "Building frontend to app/static ..."
+    log "Building console and documentation sites ..."
     npm run build
     popd >/dev/null
   else
-    log "npm not found, skip frontend build (将使用 app/static 下已有的构建产物)"
+    log "npm not found, skip frontend build (将使用已有的控制台和文档站构建产物)"
   fi
 fi
 
@@ -154,6 +154,6 @@ log "Cleaning up previous API and task worker processes ..."
 cleanup_previous_processes
 
 printf '%s\n' "$$" > "$PID_FILE"
-log "Starting API and task worker on http://127.0.0.1:${PORT}/ui"
+log "Starting API and task worker on http://127.0.0.1:${PORT}/"
 export UVICORN_RELOAD=1
 exec python -m app.process_manager
