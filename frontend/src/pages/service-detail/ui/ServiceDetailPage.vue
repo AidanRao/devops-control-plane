@@ -54,6 +54,7 @@ import {
   createVolumeRow,
   serviceConfigFormToEnvironmentPayload,
   serviceConfigFormToDefinitionPayload,
+  serviceConfigToForm,
   type ServiceConfigSectionKey,
 } from '@/features/services/config/model/serviceConfigForm'
 import type { EnvRowInput } from '@/features/services/config/model/serviceConfigForm'
@@ -151,9 +152,25 @@ function firstAgentId() {
 }
 
 function startEditSection(section: ServiceConfigSectionKey) {
-  const source = environmentScopedSections.has(section) ? selectedServiceEnvironment.value : service.value
-  applyServiceCreateForm(configForm, source, firstAgentId())
-  if (environmentScopedSections.has(section) && selectedServiceEnvironment.value) {
+  if (section === 'basic') {
+    // “基本信息”同时包含服务级字段（服务名称、镜像仓库）与环境级字段（基础容器名），
+    // 需分别加载再合并，避免单侧数据被默认值覆盖
+    const environmentForm = serviceConfigToForm(selectedServiceEnvironment.value, firstAgentId())
+    applyServiceCreateForm(configForm, service.value, firstAgentId())
+    configForm.agentId = environmentForm.agentId
+    configForm.containerBaseName = environmentForm.containerBaseName
+    configForm.remark = environmentForm.remark
+    configForm.memoryLimitMb = environmentForm.memoryLimitMb
+    configForm.cpuLimit = environmentForm.cpuLimit
+    configForm.restartPolicy = environmentForm.restartPolicy
+    configForm.ports = environmentForm.ports
+    configForm.env = environmentForm.env
+    configForm.volumes = environmentForm.volumes
+  } else {
+    const source = environmentScopedSections.has(section) ? selectedServiceEnvironment.value : service.value
+    applyServiceCreateForm(configForm, source, firstAgentId())
+  }
+  if ((environmentScopedSections.has(section) || section === 'basic') && selectedServiceEnvironment.value) {
     configForm.branchTrackingEnabled = selectedServiceEnvironment.value.branch_tracking.enabled
     configForm.branchMatchOperator = selectedServiceEnvironment.value.branch_tracking.operator
     configForm.branchMatchValues = [...selectedServiceEnvironment.value.branch_tracking.branches]
@@ -212,6 +229,17 @@ async function submitConfigUpdate() {
   try {
     savingService.value = true
     if (editingSection.value && environmentScopedSections.has(editingSection.value)) {
+      const environmentPayload = serviceConfigFormToEnvironmentPayload(configForm)
+      await updateServiceEnvironment(
+        props.projectId,
+        props.serviceId,
+        selectedEnvironmentName.value,
+        environmentPayload,
+      )
+      service.value = await fetchService(props.projectId, props.serviceId)
+    } else if (editingSection.value === 'basic') {
+      const payload = serviceConfigFormToDefinitionPayload(configForm)
+      await updateService(props.projectId, props.serviceId, payload)
       const environmentPayload = serviceConfigFormToEnvironmentPayload(configForm)
       await updateServiceEnvironment(
         props.projectId,

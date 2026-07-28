@@ -116,7 +116,7 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(configTabSource).toContain('config-module-sidebar')
     expect(configTabSource).toContain('General')
     expect(configTabSource).toContain('Environment')
-    expect(configTabSource).toContain("label: '网络'")
+    expect(configTabSource).toContain("label: 'Network'")
     expect(configTabSource).toContain('Build and Deployment')
     expect(configTabSource).toContain('Create Environment')
     expect(configTabSource).toContain('All Environments')

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ImageRegistryCatalogItem } from '@/entities/image-registry'
 import {
+  filterNamespaceRows,
   filterRepositoryRows,
   flattenRepositories,
   healthStatusLabel,
@@ -101,6 +102,16 @@ it('combines case-insensitive repository-name and namespace filters', () => {
     .toEqual(['API-Service'])
   expect(filterRepositoryRows(rows, 'API', '').map(row => row.name))
     .toEqual(['API-Service', 'api-console'])
+})
+
+it('filters namespaces by a case-insensitive name keyword', () => {
+  const selected = registry('first', [1, 1])
+
+  expect(filterNamespaceRows(selected.namespaces, '').map(row => row.name))
+    .toEqual(['namespace-0', 'namespace-1'])
+  expect(filterNamespaceRows(selected.namespaces, 'NAMESPACE-1').map(row => row.name))
+    .toEqual(['namespace-1'])
+  expect(filterNamespaceRows(selected.namespaces, 'missing')).toEqual([])
 })
 
 it('labels Tencent registry type and credentials', () => {

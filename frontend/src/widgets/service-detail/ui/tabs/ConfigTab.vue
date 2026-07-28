@@ -5,8 +5,9 @@ import type { ProjectNetwork } from '@/entities/project-network'
 import type { ProjectEnvironment } from '@/entities/project'
 import type { AgentInfo } from '@/entities/agent'
 import { ElButton, ElOption, ElSelect, ElSwitch, ElTag } from 'element-plus'
-import { ArrowLeft, ChevronRight, CircleArrowUp, Copy, Layers3, Network, Plus, Server } from 'lucide-vue-next'
+import { ArrowLeft, ChevronRight, CircleArrowUp, Copy, Layers3, Plus, Server } from 'lucide-vue-next'
 import BasicInfoSection from '@/features/services/config/ui/BasicInfoSection.vue'
+import BuildEnabledSection from '@/features/services/config/ui/BuildEnabledSection.vue'
 import BuildMachineSection from '@/features/services/config/ui/BuildMachineSection.vue'
 import BuildSettingsSection from '@/features/services/config/ui/BuildSettingsSection.vue'
 import BranchTrackingSection from '@/features/services/config/ui/BranchTrackingSection.vue'
@@ -73,31 +74,11 @@ const activeModule = ref<'general' | 'environment' | 'network' | 'health-check' 
 const createEnvironmentInitial = ref('')
 
 const settingModules = [
-  {
-    key: 'general',
-    label: 'General',
-    description: '基础信息与通用服务设置',
-  },
-  {
-    key: 'environment',
-    label: 'Environment',
-    description: '项目环境与当前环境配置',
-  },
-  {
-    key: 'network',
-    label: '网络',
-    description: '服务间 Docker 通信',
-  },
-  {
-    key: 'health-check',
-    label: '健康检查',
-    description: '容器可用性检测',
-  },
-  {
-    key: 'build-and-deployment',
-    label: 'Build and Deployment',
-    description: '构建、镜像与部署触发设置',
-  },
+  { key: 'general', label: 'General' },
+  { key: 'environment', label: 'Environments' },
+  { key: 'network', label: 'Network' },
+  { key: 'health-check', label: 'Health Check' },
+  { key: 'build-and-deployment', label: 'Build and Deployment' },
 ] as const
 
 const selectedEnvironment = computed(() => {
@@ -164,7 +145,12 @@ function openCreateEnvironmentDialog() {
   createEnvironmentVisible.value = true
 }
 
+const rootEl = ref<HTMLElement | null>(null)
+
 function selectModule(module: typeof settingModules[number]['key']) {
+  // 各模块高度不同且共用一个滚动容器，切换前先复位滚动位置，
+  // 避免浏览器回卷 scrollTop 导致侧栏与内容视觉跳动
+  rootEl.value?.closest('.el-tab-pane')?.scrollTo({ top: 0 })
   activeModule.value = module
   if (module === 'environment') {
     environmentView.value = 'list'
@@ -202,7 +188,7 @@ async function removeCurrentEnvironment() {
 </script>
 
 <template>
-  <div v-if="service && environmentService" class="settings-config-content">
+  <div v-if="service && environmentService" ref="rootEl" class="settings-config-content">
     <aside class="config-module-sidebar" aria-label="Settings modules">
       <button
         v-for="module in settingModules"
@@ -212,8 +198,7 @@ async function removeCurrentEnvironment() {
         :class="{ 'is-active': activeModule === module.key }"
         @click="selectModule(module.key)"
       >
-        <strong>{{ module.label }}</strong>
-        <span>{{ module.description }}</span>
+        {{ module.label }}
       </button>
     </aside>
 
@@ -224,11 +209,14 @@ async function removeCurrentEnvironment() {
         data-settings-module="general"
       >
         <div class="config-group-head">
-          <h3>General</h3>
-          <span>服务名称与镜像仓库</span>
+          <div class="config-group-head-copy">
+            <h3>General</h3>
+            <p>服务名称、镜像仓库与基础容器名</p>
+          </div>
         </div>
         <BasicInfoSection
           :service="service"
+          :environment-service="environmentService"
           :editing="editingSection === 'basic'"
           :saving="saving"
           :form="configForm"
@@ -244,8 +232,8 @@ async function removeCurrentEnvironment() {
         data-settings-module="environment"
       >
         <template v-if="environmentView === 'list'">
-          <div class="environment-list-heading">
-            <div>
+          <div class="config-group-head">
+            <div class="config-group-head-copy">
               <h3>Environments</h3>
               <p>环境用于隔离服务在不同部署阶段的运行配置。</p>
             </div>
@@ -333,8 +321,8 @@ async function removeCurrentEnvironment() {
             </ElSelect>
           </div>
 
-          <div class="environment-detail-heading">
-            <div>
+          <div class="config-group-head">
+            <div class="config-group-head-copy">
               <h3>{{ environmentName }}</h3>
               <p>{{ selectedEnvironment?.remark || `当前服务在 ${environmentName} 环境中的运行配置。` }}</p>
             </div>
@@ -415,10 +403,9 @@ async function removeCurrentEnvironment() {
         class="config-group"
         data-settings-module="network"
       >
-        <div class="network-module-heading">
-          <div>
-            <span class="network-module-eyebrow"><Network :size="14" /> Project Network</span>
-            <h3>网络</h3>
+        <div class="config-group-head">
+          <div class="config-group-head-copy">
+            <h3>Network</h3>
             <p>选择服务需要加入的逻辑网络。配置一次后，会自动应用到当前及未来的所有环境。</p>
           </div>
           <span class="network-module-count">{{ service.networks.length }} 条连接</span>
@@ -450,8 +437,10 @@ async function removeCurrentEnvironment() {
         data-settings-module="health-check"
       >
         <div class="config-group-head">
-          <h3>健康检查</h3>
-          <span>配置服务级容器可用性检测</span>
+          <div class="config-group-head-copy">
+            <h3>Health Check</h3>
+            <p>配置服务级容器可用性检测</p>
+          </div>
         </div>
         <HealthCheckSection
           :service="service"
@@ -470,34 +459,47 @@ async function removeCurrentEnvironment() {
         data-settings-module="build-and-deployment"
       >
         <div class="config-group-head">
-          <h3>Build and Deployment</h3>
-          <span>构建和部署相关设置</span>
+          <div class="config-group-head-copy">
+            <h3>Build and Deployment</h3>
+            <p>构建和部署相关设置</p>
+          </div>
         </div>
-        <BuildMachineSection
+        <template v-if="service.build.enabled">
+          <BuildMachineSection
+            :service="service"
+            :agents="agents"
+            :editing="editingSection === 'build-machine'"
+            :saving="saving"
+            :form="configForm"
+            @edit="emit('startEdit', 'build-machine')"
+            @cancel="emit('cancelEdit')"
+            @save="emit('save')"
+          />
+          <GitRepositorySection
+            :service="service"
+            :editing="editingSection === 'git-repository'"
+            :saving="saving"
+            :form="configForm"
+            @edit="emit('startEdit', 'git-repository')"
+            @cancel="emit('cancelEdit')"
+            @save="emit('save')"
+          />
+          <BuildSettingsSection
+            :service="service"
+            :editing="editingSection === 'build-settings'"
+            :saving="saving"
+            :form="configForm"
+            @edit="emit('startEdit', 'build-settings')"
+            @cancel="emit('cancelEdit')"
+            @save="emit('save')"
+          />
+        </template>
+        <BuildEnabledSection
           :service="service"
-          :agents="agents"
-          :editing="editingSection === 'build-machine'"
+          :editing="editingSection === 'build-enabled'"
           :saving="saving"
           :form="configForm"
-          @edit="emit('startEdit', 'build-machine')"
-          @cancel="emit('cancelEdit')"
-          @save="emit('save')"
-        />
-        <GitRepositorySection
-          :service="service"
-          :editing="editingSection === 'git-repository'"
-          :saving="saving"
-          :form="configForm"
-          @edit="emit('startEdit', 'git-repository')"
-          @cancel="emit('cancelEdit')"
-          @save="emit('save')"
-        />
-        <BuildSettingsSection
-          :service="service"
-          :editing="editingSection === 'build-settings'"
-          :saving="saving"
-          :form="configForm"
-          @edit="emit('startEdit', 'build-settings')"
+          @edit="emit('startEdit', 'build-enabled')"
           @cancel="emit('cancelEdit')"
           @save="emit('save')"
         />
@@ -591,12 +593,23 @@ async function removeCurrentEnvironment() {
 
 <style scoped>
 .settings-config-content {
+  position: relative;
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
   align-items: start;
-  gap: 28px;
-  width: min(1180px, 100%);
-  margin: 0 auto;
+  gap: 32px;
+  width: 100%;
+  min-height: 100%;
+}
+
+.settings-config-content::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 224px;
+  width: 1px;
+  background: #e4e4e7;
+  content: '';
 }
 
 .config-module-sidebar {
@@ -604,58 +617,47 @@ async function removeCurrentEnvironment() {
   top: 8px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 6px;
   min-width: 0;
   padding: 4px 16px 4px 0;
 }
 
 .config-module-nav-item {
   display: flex;
+  overflow: hidden;
   width: 100%;
-  min-height: 52px;
-  flex-direction: column;
-  gap: 4px;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 9px 12px;
+  min-height: 32px;
+  align-items: center;
+  padding: 6px 12px;
   font: inherit;
-  color: #334155;
+  font-size: 14px;
+  line-height: 20px;
+  color: #52525b;
   text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   cursor: pointer;
   background: transparent;
   border: 0;
-  border-radius: 9px;
+  border-radius: 6px;
 }
 
-.config-module-nav-item strong {
-  font-size: 13px;
-  line-height: 1.2;
-  color: inherit;
-}
-
-.config-module-nav-item span {
-  overflow: hidden;
-  max-width: 100%;
-  font-size: 12px;
-  line-height: 1.3;
-  color: #64748b;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.config-module-nav-item:hover,
-.config-module-nav-item.is-active {
+.config-module-nav-item:hover {
   color: #18181b;
   background: #ededed;
 }
 
-.config-module-nav-item.is-active strong {
-  font-weight: 700;
+.config-module-nav-item.is-active {
+  color: #18181b;
+  font-weight: 500;
+  background: #ededed;
 }
 
 .config-module-panel {
+  width: 100%;
   min-width: 0;
   max-width: 900px;
+  margin: 0 auto;
 }
 
 .config-group {
@@ -666,10 +668,14 @@ async function removeCurrentEnvironment() {
 
 .config-group-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 16px;
   padding: 2px 0 4px;
+}
+
+.config-group-head-copy {
+  min-width: 0;
 }
 
 .config-group-head h3 {
@@ -680,8 +686,10 @@ async function removeCurrentEnvironment() {
   letter-spacing: -0.02em;
 }
 
-.config-group-head span {
+.config-group-head p {
+  margin: 6px 0 0;
   font-size: 13px;
+  line-height: 1.5;
   color: #71717a;
 }
 
@@ -691,43 +699,6 @@ async function removeCurrentEnvironment() {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-}
-
-.network-module-heading {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 2px 0 4px;
-}
-
-.network-module-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 9px;
-  color: #2563eb;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
-
-.network-module-heading h3 {
-  margin: 0;
-  color: #18181b;
-  font-size: 28px;
-  font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -.035em;
-}
-
-.network-module-heading p {
-  max-width: 620px;
-  margin: 9px 0 0;
-  color: #52525b;
-  font-size: 14px;
-  line-height: 1.55;
 }
 
 .network-module-count {
@@ -803,33 +774,6 @@ async function removeCurrentEnvironment() {
 .settings-config-content :deep(.el-select__wrapper:hover),
 .settings-config-content :deep(.el-input-number:hover) {
   box-shadow: 0 0 0 1px #d4d4d8 inset;
-}
-
-.environment-list-heading,
-.environment-detail-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 2px 0 12px;
-}
-
-.environment-list-heading h3,
-.environment-detail-heading h3 {
-  margin: 0;
-  font-size: 28px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: #18181b;
-  letter-spacing: -0.035em;
-}
-
-.environment-list-heading p,
-.environment-detail-heading p {
-  margin: 9px 0 0;
-  font-size: 14px;
-  line-height: 1.55;
-  color: #52525b;
 }
 
 .settings-config-content :deep(.environment-create-button.el-button) {
@@ -1028,11 +972,6 @@ code.environment-table-value {
   width: min(320px, 55%);
 }
 
-.environment-detail-heading {
-  align-items: center;
-  padding-bottom: 16px;
-}
-
 .settings-config-content :deep(.environment-delete-button) {
   flex: 0 0 auto;
 }
@@ -1140,11 +1079,19 @@ code.environment-table-value {
     grid-template-columns: 180px minmax(0, 1fr);
     gap: 16px;
   }
+
+  .settings-config-content::before {
+    left: 184px;
+  }
 }
 
 @media (max-width: 640px) {
   .settings-config-content {
     grid-template-columns: 1fr;
+  }
+
+  .settings-config-content::before {
+    display: none;
   }
 
   .config-module-sidebar {
@@ -1157,12 +1104,10 @@ code.environment-table-value {
   }
 
   .config-module-nav-item {
-    min-height: 48px;
+    min-height: 40px;
   }
 
-  .config-group-head,
-  .environment-list-heading,
-  .environment-detail-heading {
+  .config-group-head {
     align-items: stretch;
     flex-direction: column;
   }

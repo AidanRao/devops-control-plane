@@ -1,5 +1,6 @@
 import type {
   HealthStatus,
+  ImageNamespace,
   ImageRegistryCatalogItem,
   ImageRepository,
   RegistryType,
@@ -51,6 +52,16 @@ export function filterRepositoryRows(
   return rows.filter(row =>
     (!keyword || row.name.toLocaleLowerCase().includes(keyword))
     && (!namespaceId || row.namespace_id === namespaceId),
+  )
+}
+
+export function filterNamespaceRows(
+  namespaces: ImageNamespace[],
+  namespaceName: string,
+) {
+  const keyword = namespaceName.trim().toLocaleLowerCase()
+  return namespaces.filter(namespace =>
+    !keyword || namespace.name.toLocaleLowerCase().includes(keyword),
   )
 }
 

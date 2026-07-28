@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElOption, ElSwitch } from 'element-plus'
+import { ElOption } from 'element-plus'
 import type { AgentInfo } from '@/entities/agent'
 import type { DockerService } from '@/entities/service'
 import type { ServiceDefinitionForm } from '../model/serviceConfigForm'
@@ -35,16 +35,12 @@ const emit = defineEmits<{
     @save="emit('save')"
   >
     <div v-if="!editing" class="build-machine-grid">
-      <SettingsField label="构建启用" :value="service.build.enabled ? '是' : '否'" />
       <SettingsField
         label="构建 Agent"
         :value="agents.find(agent => agent.device_id === service.build.agent_id)?.remark || service.build.agent_id"
       />
     </div>
     <div v-else class="build-machine-grid">
-      <SettingsFormField label="启用构建">
-        <ElSwitch v-model="form.buildEnabled" />
-      </SettingsFormField>
       <SettingsFormField label="构建 Agent">
         <UiSelect v-model="form.buildAgentId" filterable clearable placeholder="选择构建 Agent">
           <ElOption

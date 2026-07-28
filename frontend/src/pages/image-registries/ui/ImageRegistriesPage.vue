@@ -23,6 +23,7 @@ import {
   type ImageRepository,
 } from '@/entities/image-registry'
 import {
+  filterNamespaceRows,
   filterRepositoryRows,
   flattenRepositories,
   healthStatusClass,
@@ -56,6 +57,7 @@ const selectedRegistryId = ref('')
 const activeTab = ref<'repositories' | 'namespaces'>('repositories')
 const repositoryQuery = ref('')
 const namespaceFilterId = ref('')
+const namespaceQuery = ref('')
 
 const registryDialogVisible = ref(false)
 const namespaceDialogVisible = ref(false)
@@ -113,6 +115,11 @@ const filteredRepositories = computed(() =>
     namespaceFilterId.value,
   ),
 )
+const filteredNamespaces = computed(() =>
+  selectedRegistry.value
+    ? filterNamespaceRows(selectedRegistry.value.namespaces, namespaceQuery.value)
+    : [],
+)
 const registryDirty = computed(() => JSON.stringify(registryForm) !== registryInitial.value)
 const namespaceDirty = computed(() => JSON.stringify(namespaceForm) !== namespaceInitial.value)
 const repositoryDirty = computed(() => JSON.stringify(repositoryForm) !== repositoryInitial.value)
@@ -120,6 +127,7 @@ const repositoryDirty = computed(() => JSON.stringify(repositoryForm) !== reposi
 watch(selectedRegistryId, () => {
   repositoryQuery.value = ''
   namespaceFilterId.value = ''
+  namespaceQuery.value = ''
 })
 
 function errorMessage(error: any, fallback: string) {
@@ -458,6 +466,12 @@ onMounted(() => loadCatalog())
               <el-table-column label="状态" width="110">
                 <template #default="{ row }">
                   <span :class="['health-status', healthStatusClass(row.health_status)]">
+                    <el-icon
+                      v-if="row.health_status === 'ok'"
+                      class="health-status-icon"
+                    >
+                      <Check />
+                    </el-icon>
                     {{ healthStatusLabel(row.health_status) }}
                   </span>
                 </template>
@@ -514,24 +528,33 @@ onMounted(() => loadCatalog())
             </template>
 
             <div class="tab-toolbar namespace-toolbar">
+              <el-input
+                v-model="namespaceQuery"
+                :prefix-icon="Search"
+                clearable
+                placeholder="输入命名空间筛选"
+              />
               <el-button type="primary" :icon="Plus" @click="openNamespaceDialog()">
                 新增命名空间
               </el-button>
             </div>
 
             <el-table
-              v-if="selectedRegistry.namespaces.length"
-              :data="selectedRegistry.namespaces"
+              v-if="filteredNamespaces.length"
+              :data="filteredNamespaces"
               row-key="id"
             >
               <el-table-column prop="name" label="命名空间" min-width="220" />
-              <el-table-column prop="username" label="用户名" min-width="180">
-                <template #default="{ row }">{{ row.username || '—' }}</template>
-              </el-table-column>
               <el-table-column prop="repository_count" label="仓库数" width="110" />
               <el-table-column label="状态" width="110">
                 <template #default="{ row }">
                   <span :class="['health-status', healthStatusClass(row.health_status)]">
+                    <el-icon
+                      v-if="row.health_status === 'ok'"
+                      class="health-status-icon"
+                    >
+                      <Check />
+                    </el-icon>
                     {{ healthStatusLabel(row.health_status) }}
                   </span>
                 </template>
@@ -576,8 +599,17 @@ onMounted(() => loadCatalog())
               </el-table-column>
             </el-table>
 
-            <el-empty v-else description="暂无命名空间">
-              <el-button type="primary" @click="openNamespaceDialog()">
+            <el-empty
+              v-else
+              :description="selectedRegistry.namespaces.length
+                ? '没有匹配的命名空间'
+                : '暂无命名空间'"
+            >
+              <el-button
+                v-if="!selectedRegistry.namespaces.length"
+                type="primary"
+                @click="openNamespaceDialog()"
+              >
                 新增命名空间
               </el-button>
             </el-empty>
@@ -913,14 +945,20 @@ h1 {
   width: 220px;
 }
 
+.repository-toolbar :deep(.el-select__wrapper) {
+  min-height: var(--el-component-size);
+}
+
 .repository-toolbar .el-button {
   margin-left: auto;
 }
 
-.namespace-toolbar {
-  justify-content: space-between;
-  color: #718096;
-  font-size: 13px;
+.namespace-toolbar .el-input {
+  max-width: 360px;
+}
+
+.namespace-toolbar .el-button {
+  margin-left: auto;
 }
 
 .repository-name {
@@ -950,16 +988,13 @@ h1 {
 .health-status {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   color: #059669;
 }
 
-.health-status::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #22c55e;
+.health-status-icon {
+  color: #22c55e;
+  font-size: 14px;
 }
 
 .health-status.unhealthy {
@@ -967,6 +1002,10 @@ h1 {
 }
 
 .health-status.unhealthy::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
   background: #ef4444;
 }
 
@@ -975,6 +1014,10 @@ h1 {
 }
 
 .health-status.unknown::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
   background: #94a3b8;
 }
 
@@ -1081,6 +1124,15 @@ h1 {
   .namespace-toolbar {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .namespace-toolbar .el-input {
+    width: 100%;
+    max-width: none;
+  }
+
+  .namespace-toolbar .el-button {
+    margin-left: 0;
   }
 
   .workspace-card {

@@ -5,7 +5,7 @@ import type { AgentInfo } from '@/entities/agent'
 import type { ServiceEnvironment } from '@/entities/service'
 import SettingsCard from './SettingsCard.vue'
 import SettingsFormField from './SettingsFormField.vue'
-import { UiInput, UiSelect } from '@/shared/ui'
+import { UiSelect } from '@/shared/ui'
 
 defineProps<{
   service: ServiceEnvironment
@@ -14,8 +14,6 @@ defineProps<{
   saving: boolean
   form: {
     agentId: string
-    containerBaseName: string
-    remark: string
     memoryLimitMb: number
     cpuLimit: number
     restartPolicy: string
@@ -50,26 +48,6 @@ const emit = defineEmits<{
           </template>
           <div v-else class="env-machine-value">
             {{ agents.find(a => a.device_id === service.agent_id)?.remark || service.agent_id }}
-          </div>
-        </SettingsFormField>
-      </div>
-      <div class="env-machine-row env-machine-row--vertical">
-        <SettingsFormField label="容器基础名" wide>
-          <template v-if="editing">
-            <UiInput v-model="form.containerBaseName" maxlength="200" placeholder="例如 billing-api" />
-          </template>
-          <div v-else class="env-machine-value env-machine-value--mono">
-            {{ service.container_base_name }}
-          </div>
-        </SettingsFormField>
-      </div>
-      <div class="env-machine-row env-machine-row--vertical">
-        <SettingsFormField label="备注" wide>
-          <template v-if="editing">
-            <UiInput v-model="form.remark" maxlength="100" placeholder="可选的环境说明" />
-          </template>
-          <div v-else class="env-machine-value">
-            {{ service.remark || '-' }}
           </div>
         </SettingsFormField>
       </div>

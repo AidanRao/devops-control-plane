@@ -20,6 +20,7 @@ export type ServiceConfigSectionKey =
   | 'env'
   | 'volumes'
   | 'network'
+  | 'build-enabled'
   | 'build-machine'
   | 'git-repository'
   | 'build-settings'

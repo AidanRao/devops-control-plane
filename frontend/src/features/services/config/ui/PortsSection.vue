@@ -191,7 +191,6 @@ watch(() => props.editing, (editing) => {
     <UiModal
       v-model:open="createDialogVisible"
       title="添加端口映射"
-      description="端口映射会在服务下一次部署后生效。"
       :busy="saving"
       :dirty="Boolean(createRow?.host || createRow?.container)"
       confirm-text="添加映射"

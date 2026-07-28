@@ -329,7 +329,6 @@ watch(() => props.editing, (editing) => {
       v-model:open="createDialogVisible"
       title="添加环境变量"
       size="lg"
-      description="变量会在服务下一次部署时注入容器。"
       :busy="saving"
       :dirty="createRows.length > 0"
       confirm-text="保存变量"
