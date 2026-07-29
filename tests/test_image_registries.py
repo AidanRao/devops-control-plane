@@ -1124,6 +1124,59 @@ class ImageRegistryRepositoryTests(unittest.TestCase):
         with self.assertRaisesRegex(KeyError, "image repository not found"):
             self.repository.replace_tags("missing", [])
 
+    def test_persists_repository_and_namespace_remarks(self) -> None:
+        registry = self.repository.save_registry(
+            ImageRegistry(
+                id="registry-remark",
+                name="Aliyun",
+                registry_type="aliyun_acr",
+                registry_url="crpi.example.com",
+            )
+        )
+        namespace = self.repository.save_namespace(
+            ImageNamespace(
+                id="namespace-remark",
+                registry_id=registry.id,
+                name="personal_demos",
+                remark="团队共用命名空间",
+            )
+        )
+        image_repository = self.repository.save_repository(
+            namespace.id,
+            "api",
+            remark="生产镜像仓库",
+        )
+
+        self.assertEqual(
+            self.repository.get_repository(image_repository.id).remark,
+            "生产镜像仓库",
+        )
+        self.assertEqual(
+            self.repository.get_namespace(namespace.id).remark,
+            "团队共用命名空间",
+        )
+
+    def test_remark_defaults_to_empty_string_when_not_set(self) -> None:
+        registry = self.repository.save_registry(
+            ImageRegistry(
+                id="registry-default",
+                name="Aliyun",
+                registry_type="aliyun_acr",
+                registry_url="crpi.example-2.com",
+            )
+        )
+        namespace = self.repository.save_namespace(
+            ImageNamespace(
+                id="namespace-default",
+                registry_id=registry.id,
+                name="default_ns",
+            )
+        )
+        image_repository = self.repository.save_repository(namespace.id, "api")
+
+        self.assertEqual(self.repository.get_namespace(namespace.id).remark, "")
+        self.assertEqual(self.repository.get_repository(image_repository.id).remark, "")
+
     def test_replace_tags_rejects_duplicate_tag_metadata(self) -> None:
         registry = self.repository.save_registry(
             ImageRegistry(
@@ -1502,22 +1555,48 @@ class ImageRegistryServiceTests(unittest.TestCase):
         self.assertFalse(self.service.get_namespace(namespace.id).is_healthy)
         self.assertFalse(self.service.get_repository(image_repository.id).is_healthy)
 
-    def test_update_repository_changes_namespace_and_name_without_changing_id(self) -> None:
+    def test_update_repository_changes_name_and_remark_without_changing_namespace(self) -> None:
+        registry = self.service.create_registry("Aliyun", "aliyun_acr", "crpi.example.com")
+        namespace = self.service.create_namespace(registry.id, "personal_demos")
+        image_repository = self.service.create_repository(
+            namespace.id,
+            "api",
+            remark="旧备注",
+        )
+
+        updated = self.service.update_repository(
+            image_repository.id,
+            namespace.id,
+            "worker",
+            remark="新备注",
+        )
+
+        self.assertEqual(updated.id, image_repository.id)
+        self.assertEqual(updated.namespace_id, namespace.id)
+        self.assertEqual(updated.namespace, "personal_demos")
+        self.assertEqual(updated.name, "worker")
+        self.assertEqual(updated.remark, "新备注")
+        self.assertEqual(updated.full_name, "crpi.example.com/personal_demos/worker")
+
+    def test_update_repository_rejects_namespace_change(self) -> None:
         registry = self.service.create_registry("Aliyun", "aliyun_acr", "crpi.example.com")
         first_namespace = self.service.create_namespace(registry.id, "personal_demos")
         second_namespace = self.service.create_namespace(registry.id, "personal_tools")
         image_repository = self.service.create_repository(first_namespace.id, "api")
 
-        updated = self.service.update_repository(
-            image_repository.id,
-            second_namespace.id,
-            "worker",
-        )
+        with self.assertRaisesRegex(
+            ValueError,
+            "image repository namespace cannot be changed",
+        ):
+            self.service.update_repository(
+                image_repository.id,
+                second_namespace.id,
+                "worker",
+            )
 
-        self.assertEqual(updated.id, image_repository.id)
-        self.assertEqual(updated.namespace, "personal_tools")
-        self.assertEqual(updated.name, "worker")
-        self.assertEqual(updated.full_name, "crpi.example.com/personal_tools/worker")
+        unchanged = self.service.get_repository(image_repository.id)
+        self.assertEqual(unchanged.namespace_id, first_namespace.id)
+        self.assertEqual(unchanged.name, "api")
 
     def test_update_repository_requires_existing_repository(self) -> None:
         registry = self.service.create_registry("Aliyun", "aliyun_acr", "crpi.example.com")
@@ -1561,6 +1640,64 @@ class ImageRegistryServiceTests(unittest.TestCase):
             updated.auth_config,
             {"realm": "https://new.example.com/token"},
         )
+
+    def test_repository_and_namespace_persist_and_update_remark(self) -> None:
+        registry = self.service.create_registry(
+            "Aliyun",
+            "aliyun_acr",
+            "crpi.example.com",
+        )
+        namespace = self.service.create_namespace(
+            registry.id,
+            "billing",
+            remark="计费团队命名空间",
+        )
+        self.assertEqual(namespace.remark, "计费团队命名空间")
+
+        image_repository = self.service.create_repository(
+            namespace.id,
+            "api",
+            remark="生产镜像仓库",
+        )
+        self.assertEqual(image_repository.remark, "生产镜像仓库")
+
+        updated_namespace = self.service.update_namespace(
+            namespace.id,
+            registry.id,
+            "billing",
+            username="user",
+            password="secret",
+            remark="计费团队命名空间-更新",
+        )
+        self.assertEqual(updated_namespace.remark, "计费团队命名空间-更新")
+
+        updated_repository = self.service.update_repository(
+            image_repository.id,
+            namespace.id,
+            "api",
+            remark="生产镜像仓库-更新",
+        )
+        self.assertEqual(updated_repository.remark, "生产镜像仓库-更新")
+
+    def test_repository_remark_exceeding_100_characters_is_rejected(self) -> None:
+        registry = self.service.create_registry("Aliyun", "aliyun_acr", "crpi.example.com")
+        namespace = self.service.create_namespace(registry.id, "billing")
+
+        with self.assertRaisesRegex(ValueError, "remark must not exceed 100 characters"):
+            self.service.create_repository(
+                namespace.id,
+                "api",
+                remark="x" * 101,
+            )
+
+    def test_namespace_remark_is_stripped_before_persisting(self) -> None:
+        registry = self.service.create_registry("Aliyun", "aliyun_acr", "crpi.example.com")
+        namespace = self.service.create_namespace(
+            registry.id,
+            "billing",
+            remark="  带空格的备注  ",
+        )
+        self.assertEqual(namespace.remark, "带空格的备注")
 
 
 class ImageRegistrySyncSchedulerTests(unittest.IsolatedAsyncioTestCase):

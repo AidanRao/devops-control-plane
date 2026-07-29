@@ -130,7 +130,7 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(configTabSource).toContain('importVariablesFromEnvironmentName')
     expect(configTabSource).toContain('Running Agent')
     expect(configTabSource).toContain("environmentName !== 'production'")
-    expect(configTabSource).toContain('CircleArrowUp')
+    expect(configTabSource).toContain('UiEnvironmentBadge')
     expect(configTabSource).toContain('删除当前环境')
     expect(configTabSource).toContain('BranchTrackingSection')
     expect(branchTrackingSource).toContain('Branch is not')

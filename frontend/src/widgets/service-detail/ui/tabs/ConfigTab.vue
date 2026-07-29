@@ -5,7 +5,7 @@ import type { ProjectNetwork } from '@/entities/project-network'
 import type { ProjectEnvironment } from '@/entities/project'
 import type { AgentInfo } from '@/entities/agent'
 import { ElButton, ElOption, ElSelect, ElSwitch, ElTag } from 'element-plus'
-import { ArrowLeft, ChevronRight, CircleArrowUp, Copy, Layers3, Plus, Server } from 'lucide-vue-next'
+import { ArrowLeft, ChevronRight, Copy, Layers3, Plus, Server } from 'lucide-vue-next'
 import BasicInfoSection from '@/features/services/config/ui/BasicInfoSection.vue'
 import BuildEnabledSection from '@/features/services/config/ui/BuildEnabledSection.vue'
 import BuildMachineSection from '@/features/services/config/ui/BuildMachineSection.vue'
@@ -23,7 +23,7 @@ import type {
   ServiceCreateForm,
   ServiceConfigSectionKey,
 } from '@/features/services/config/model/serviceConfigForm'
-import { UiModal } from '@/shared/ui'
+import { UiEnvironmentBadge, UiModal } from '@/shared/ui'
 import { confirm } from '@/shared/lib/uiFeedback'
 
 const props = defineProps<{
@@ -263,16 +263,9 @@ async function removeCurrentEnvironment() {
                 @click="openEnvironment(environment.environment_name)"
               >
                 <span class="environment-name-cell">
-                  <span
-                    class="environment-row-icon"
-                    :class="{ 'is-production': environment.environment_name === 'production' }"
-                  >
-                    <CircleArrowUp v-if="environment.environment_name === 'production'" :size="18" />
-                    <Layers3 v-else :size="16" />
-                  </span>
                   <span class="environment-name-copy">
                     <span>
-                      <strong>{{ environment.environment_name }}</strong>
+                      <UiEnvironmentBadge :name="environment.environment_name" />
                       <ElTag
                         v-if="environment.environment_name === 'production'"
                         size="small"
@@ -857,36 +850,10 @@ async function removeCurrentEnvironment() {
   gap: 8px;
 }
 
-.environment-row-icon {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  color: #52525b;
-  border: 1px solid #e4e4e7;
-  border-radius: 50%;
-}
-
-.environment-row-icon.is-production {
-  color: #18181b;
-  border-color: #a1a1aa;
-}
-
 .environment-name-copy {
   align-items: flex-start;
   flex-direction: column;
   gap: 3px;
-}
-
-.environment-name-copy strong {
-  overflow: hidden;
-  font-size: 14px;
-  font-weight: 600;
-  color: #27272a;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .environment-name-copy small {

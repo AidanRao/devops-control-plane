@@ -102,6 +102,7 @@ class ImageRegistryService:
         password: str = "",
         api_client_id: str = "",
         api_client_secret: str = "",
+        remark: str = "",
     ) -> ImageNamespace:
         registry = self._require_registry(registry_id)
         checked_at = utcnow()
@@ -113,6 +114,7 @@ class ImageRegistryService:
             password=str(password or ""),
             api_client_id=str(api_client_id or "").strip(),
             api_client_secret=str(api_client_secret or ""),
+            remark=self._clean_remark(remark),
             is_healthy=True,
             last_checked_at=checked_at,
         )
@@ -128,6 +130,7 @@ class ImageRegistryService:
         password: str = "",
         api_client_id: str = "",
         api_client_secret: str = "",
+        remark: str = "",
     ) -> ImageNamespace:
         namespace = self._require_namespace(namespace_id)
         registry = self._require_registry(registry_id)
@@ -141,6 +144,7 @@ class ImageRegistryService:
             api_client_secret=(
                 str(api_client_secret) if api_client_secret else namespace.api_client_secret
             ),
+            remark=self._clean_remark(remark),
             is_healthy=True,
             last_checked_at=utcnow(),
             created_at=namespace.created_at,
@@ -152,6 +156,7 @@ class ImageRegistryService:
         namespace.password = candidate.password
         namespace.api_client_id = candidate.api_client_id
         namespace.api_client_secret = candidate.api_client_secret
+        namespace.remark = candidate.remark
         namespace.is_healthy = candidate.is_healthy
         namespace.last_checked_at = candidate.last_checked_at
         return self.repository.save_namespace(namespace)
@@ -166,7 +171,12 @@ class ImageRegistryService:
             raise NamespaceNotEmptyError("image namespace contains repositories")
         return self.repository.delete_namespace(namespace_id)
 
-    def create_repository(self, namespace_id: str, name: str) -> ImageRepository:
+    def create_repository(
+        self,
+        namespace_id: str,
+        name: str,
+        remark: str = "",
+    ) -> ImageRepository:
         namespace = self._require_namespace(namespace_id)
         registry = self._require_registry(namespace.registry_id)
         checked_at = utcnow()
@@ -177,6 +187,7 @@ class ImageRegistryService:
             namespace=namespace.name,
             name=self._require_clean_string(name, "repository name is required"),
             registry_url=registry.registry_url,
+            remark=self._clean_remark(remark),
             is_healthy=True,
             last_checked_at=checked_at,
         )
@@ -189,6 +200,7 @@ class ImageRegistryService:
             namespace_id,
             candidate.name,
             repository_id=candidate.id,
+            remark=candidate.remark,
             is_healthy=True,
             last_checked_at=checked_at,
         )
@@ -200,9 +212,12 @@ class ImageRegistryService:
         repository_id: str,
         namespace_id: str,
         name: str,
+        remark: str = "",
     ) -> ImageRepository:
         existing = self._require_repository(repository_id)
-        namespace = self._require_namespace(namespace_id)
+        if namespace_id != existing.namespace_id:
+            raise ValueError("image repository namespace cannot be changed")
+        namespace = self._require_namespace(existing.namespace_id)
         registry = self._require_registry(namespace.registry_id)
         checked_at = utcnow()
         candidate = ImageRepository(
@@ -212,6 +227,7 @@ class ImageRegistryService:
             namespace=namespace.name,
             name=self._require_clean_string(name, "repository name is required"),
             registry_url=registry.registry_url,
+            remark=self._clean_remark(remark),
             is_healthy=True,
             last_checked_at=checked_at,
             last_synced_at=existing.last_synced_at,
@@ -223,9 +239,10 @@ class ImageRegistryService:
             candidate,
         )
         return self.repository.save_repository(
-            namespace_id,
+            existing.namespace_id,
             candidate.name,
             repository_id=repository_id,
+            remark=candidate.remark,
             is_healthy=True,
             last_checked_at=checked_at,
         )
@@ -488,4 +505,11 @@ class ImageRegistryService:
         clean_value = str(value or "").strip()
         if not clean_value:
             raise ValueError(message)
+        return clean_value
+
+    @staticmethod
+    def _clean_remark(value: str) -> str:
+        clean_value = str(value or "").strip()
+        if len(clean_value) > 100:
+            raise ValueError("remark must not exceed 100 characters")
         return clean_value

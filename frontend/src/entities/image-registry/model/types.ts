@@ -26,6 +26,7 @@ export interface ImageNamespace {
   has_password: boolean
   api_client_id: string
   has_api_client_secret: boolean
+  remark: string
   is_healthy: boolean
   health_status: HealthStatus
   last_checked_at: string
@@ -41,6 +42,7 @@ export interface ImageNamespacePayload {
   password: string
   api_client_id: string
   api_client_secret: string
+  remark: string
 }
 
 export interface ImageRepository {
@@ -51,6 +53,7 @@ export interface ImageRepository {
   name: string
   registry_url: string
   full_name: string
+  remark: string
   is_healthy: boolean
   health_status: HealthStatus
   last_checked_at: string
@@ -62,6 +65,7 @@ export interface ImageRepository {
 export interface ImageRepositoryPayload {
   namespace_id: string
   name: string
+  remark: string
 }
 
 export interface RemoteRepositoryCheckResponse {

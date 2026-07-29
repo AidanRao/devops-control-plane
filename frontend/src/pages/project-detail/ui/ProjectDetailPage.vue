@@ -24,7 +24,7 @@ import {
 } from '@/entities/project'
 import { fetchServices, type DockerService } from '@/entities/service'
 import ProjectNetworkTopology from '@/widgets/project-network/ui/ProjectNetworkTopology.vue'
-import { UiFormField, UiInput, UiModal } from '@/shared/ui'
+import { UiEnvironmentBadge, UiFormField, UiInput, UiModal } from '@/shared/ui'
 import { confirm, notify } from '@/shared/lib/uiFeedback'
 
 const props = defineProps<{ projectId: string }>()
@@ -219,14 +219,7 @@ watch(() => props.projectId, load)
       <div v-if="environments.length" class="environment-list">
         <div v-for="environment in environments" :key="environment.id" class="environment-row">
           <div class="environment-main">
-            <span
-              class="environment-icon"
-              :class="{ 'is-production': environment.name === 'production' }"
-            >
-              <CircleArrowUp v-if="environment.name === 'production'" :size="17" />
-              <Layers3 v-else :size="16" />
-            </span>
-            <strong>{{ environment.name }}</strong>
+            <UiEnvironmentBadge :name="environment.name" />
             <el-tag v-if="environment.is_default" size="small" type="success">默认</el-tag>
           </div>
           <div class="environment-actions">
@@ -467,28 +460,6 @@ h1 {
   align-items: center;
   min-width: 0;
   gap: 8px;
-}
-.environment-icon {
-  display: inline-flex;
-  flex: 0 0 auto;
-  width: 30px;
-  height: 30px;
-  align-items: center;
-  justify-content: center;
-  color: #64748b;
-  border: 1px solid #e5e7eb;
-  border-radius: 50%;
-}
-.environment-icon.is-production {
-  color: #18181b;
-  border-color: #a1a1aa;
-}
-.environment-main strong {
-  overflow: hidden;
-  font-size: 14px;
-  color: #0f172a;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .network-main {
   display: flex;

@@ -45,6 +45,7 @@ import {
   UiMenu,
   UiMenuItem,
   UiModal,
+  UiRemarkTooltip,
   UiSelect,
   UiSheet,
 } from '@/shared/ui'
@@ -85,10 +86,12 @@ const namespaceForm = reactive({
   password: '',
   api_client_id: '',
   api_client_secret: '',
+  remark: '',
 })
 const repositoryForm = reactive({
   namespace_id: '',
   name: '',
+  remark: '',
 })
 
 const selectedRegistry = computed(() =>
@@ -191,6 +194,7 @@ function openNamespaceDialog(namespace?: ImageNamespace) {
     password: '',
     api_client_id: namespace?.api_client_id ?? '',
     api_client_secret: '',
+    remark: namespace?.remark ?? '',
   })
   namespaceInitial.value = JSON.stringify(namespaceForm)
   namespaceDialogVisible.value = true
@@ -209,6 +213,7 @@ function openRepositoryDialog(repository?: ImageRepository) {
       || namespaceFilterId.value
       || selectedRegistry.value.namespaces[0].id,
     name: repository?.name ?? '',
+    remark: repository?.remark ?? '',
   })
   repositoryInitial.value = JSON.stringify(repositoryForm)
   repositoryDialogVisible.value = true
@@ -446,12 +451,19 @@ onMounted(() => loadCatalog())
             >
               <el-table-column prop="name" label="仓库名称" min-width="180">
                 <template #default="{ row }">
-                  <button
-                    class="repository-name"
-                    @click="openRepositoryDetail(row.id)"
-                  >
-                    {{ row.name }}
-                  </button>
+                  <span class="repository-name-cell">
+                    <button
+                      class="repository-name"
+                      @click="openRepositoryDetail(row.id)"
+                    >
+                      {{ row.name }}
+                    </button>
+                    <UiRemarkTooltip
+                      v-if="row.remark"
+                      :content="row.remark"
+                      placement="top"
+                    />
+                  </span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -540,7 +552,18 @@ onMounted(() => loadCatalog())
               :data="filteredNamespaces"
               row-key="id"
             >
-              <el-table-column prop="name" label="命名空间" min-width="220" />
+              <el-table-column prop="name" label="命名空间" min-width="220">
+                <template #default="{ row }">
+                  <span class="namespace-name-cell">
+                    {{ row.name }}
+                    <UiRemarkTooltip
+                      v-if="row.remark"
+                      :content="row.remark"
+                      placement="top"
+                    />
+                  </span>
+                </template>
+              </el-table-column>
               <el-table-column prop="repository_count" label="仓库数" width="110" />
               <el-table-column label="状态" width="110">
                 <template #default="{ row }">
@@ -695,6 +718,16 @@ onMounted(() => loadCatalog())
             show-password
           />
         </UiFormField>
+        <UiFormField label="备注">
+          <UiInput
+            v-model="namespaceForm.remark"
+            type="textarea"
+            :maxlength="100"
+            show-word-limit
+            :autosize="{ minRows: 2, maxRows: 4 }"
+            placeholder="可选，不超过 100 字"
+          />
+        </UiFormField>
       </div>
     </component>
 
@@ -712,11 +745,22 @@ onMounted(() => loadCatalog())
           <UiSelect
             v-model="repositoryForm.namespace_id"
             filterable
+            :disabled="Boolean(editingRepositoryId)"
             :options="selectedNamespaceOptions"
           />
         </UiFormField>
         <UiFormField label="仓库名称" required>
           <UiInput v-model="repositoryForm.name" />
+        </UiFormField>
+        <UiFormField label="备注">
+          <UiInput
+            v-model="repositoryForm.remark"
+            type="textarea"
+            :maxlength="100"
+            show-word-limit
+            :autosize="{ minRows: 2, maxRows: 4 }"
+            placeholder="可选，不超过 100 字"
+          />
         </UiFormField>
       </div>
     </component>
@@ -825,6 +869,12 @@ h1 {
 
 .selection-icon {
   width: 16px;
+}
+
+.namespace-name-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .registry-overview {
@@ -953,6 +1003,7 @@ h1 {
 
 .repository-name {
   overflow: hidden;
+  min-width: 0;
   max-width: 100%;
   padding: 0;
   border: 0;
@@ -963,6 +1014,14 @@ h1 {
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.repository-name-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  vertical-align: middle;
 }
 
 .repository-name:hover {

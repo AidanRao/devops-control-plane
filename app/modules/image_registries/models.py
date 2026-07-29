@@ -39,6 +39,7 @@ image_namespaces = Table(
     Column("password", String(1000), nullable=False, default=""),
     Column("api_client_id", String(300), nullable=False, default=""),
     Column("api_client_secret", String(1000), nullable=False, default=""),
+    Column("remark", String(100), nullable=False, default=""),
     Column("is_healthy", Boolean, nullable=False),
     Column("last_checked_at", DateTime(timezone=True), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
@@ -52,6 +53,7 @@ image_repositories = Table(
     Column("id", String(64), primary_key=True),
     Column("namespace_id", String(64), ForeignKey("image_namespaces.id", ondelete="CASCADE"), nullable=False, index=True),
     Column("name", String(300), nullable=False),
+    Column("remark", String(100), nullable=False, default=""),
     Column("is_healthy", Boolean, nullable=False),
     Column("last_checked_at", DateTime(timezone=True), nullable=False),
     Column("last_synced_at", DateTime(timezone=True), nullable=True),
@@ -70,4 +72,3 @@ image_tags = Table(
     Column("synced_at", DateTime(timezone=True), nullable=False),
     UniqueConstraint("repository_id", "tag"),
 )
-

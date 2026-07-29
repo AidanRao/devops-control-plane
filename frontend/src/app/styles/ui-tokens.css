@@ -64,3 +64,17 @@
   z-index: var(--ui-z-element-popper) !important;
   pointer-events: auto;
 }
+
+.ui-remark-tooltip-popper.el-popper.is-dark {
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 16px 18px;
+  color: var(--ui-text);
+  background: var(--ui-bg);
+  border: 0;
+  border-radius: 16px;
+  box-shadow: 0 10px 30px rgb(15 23 42 / 12%), 0 2px 8px rgb(15 23 42 / 6%);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: normal;
+}

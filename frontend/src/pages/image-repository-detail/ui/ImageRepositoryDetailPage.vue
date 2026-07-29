@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { notify } from '@/shared/lib/uiFeedback'
 import { ArrowLeft, CopyDocument, Refresh } from '@element-plus/icons-vue'
+import { Info } from 'lucide-vue-next'
 import {
   fetchImageRepositoryDetail,
   fetchImageTags,
@@ -17,6 +18,7 @@ import {
 } from '@/features/image-registries/repository-detail/model/tagRows'
 import { useCopyText } from '@/shared/lib/clipboard'
 import { formatAbsoluteTime } from '@/shared/lib/time'
+import { UiRemarkTooltip } from '@/shared/ui'
 
 const props = defineProps<{ repositoryId: string }>()
 const router = useRouter()
@@ -121,10 +123,23 @@ watch(() => props.repositoryId, loadPage)
       <section class="repository-hero">
         <div class="repository-title">
           <div class="breadcrumb">
-            <span>{{ detail.registry.name }}</span><i>/</i><span>{{ detail.namespace.name }}</span>
+            <span>{{ detail.registry.name }}</span>
+            <i>/</i>
+            <span class="breadcrumb-name">
+              {{ detail.namespace.name }}
+              <UiRemarkTooltip
+                v-if="detail.namespace.remark"
+                :content="detail.namespace.remark"
+                placement="top"
+              />
+            </span>
           </div>
           <h1>{{ detail.repository.name }}</h1>
           <code>{{ detail.repository.full_name }}</code>
+          <p v-if="detail.repository.remark" class="repository-remark">
+            <Info :size="16" :stroke-width="1.5" />
+            <span>{{ detail.repository.remark }}</span>
+          </p>
         </div>
         <div class="repository-stats">
           <div><strong>{{ tags.length }}</strong><span>镜像 Tag</span></div>
@@ -245,8 +260,11 @@ watch(() => props.repositoryId, loadPage)
 .repository-title { min-width: 0; }
 .breadcrumb { display: flex; align-items: center; gap: 7px; margin-bottom: 7px; color: #71717a; font-size: 12px; }
 .breadcrumb i { color: #a1a1aa; font-style: normal; }
+.breadcrumb-name { display: inline-flex; align-items: center; gap: 4px; }
 h1 { margin: 0 0 9px; color: #18181b; font-size: 24px; font-weight: 600; line-height: 1.2; letter-spacing: -.025em; }
 code { display: block; overflow: hidden; color: #52525b; font-family: var(--app-font-mono); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.repository-remark { display: flex; align-items: flex-start; gap: 6px; margin: 10px 0 0; color: #71717a; font-size: 13px; line-height: 1.5; }
+.repository-remark > svg { flex: 0 0 auto; margin-top: 3px; color: #a1a1aa; }
 .repository-stats { display: flex; align-items: stretch; }
 .repository-stats > div { min-width: 86px; display: flex; flex-direction: column; justify-content: center; gap: 5px; padding: 3px 18px; }
 .repository-stats > div + div { border-left: 1px solid #e4e4e7; }

@@ -40,6 +40,7 @@ class ImageNamespace:
     password: str = ""
     api_client_id: str = ""
     api_client_secret: str = ""
+    remark: str = ""
     is_healthy: bool = True
     last_checked_at: datetime = field(default_factory=utcnow)
     created_at: datetime = field(default_factory=utcnow)
@@ -54,6 +55,7 @@ class ImageRepository:
     namespace: str
     name: str
     registry_url: str
+    remark: str = ""
     is_healthy: bool = True
     last_checked_at: datetime = field(default_factory=utcnow)
     last_synced_at: Optional[datetime] = None

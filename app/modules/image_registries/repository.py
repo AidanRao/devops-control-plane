@@ -41,6 +41,7 @@ class ImageRegistryRepository(Protocol):
         namespace_id: str,
         name: str,
         repository_id: str | None = None,
+        remark: str | None = None,
         is_healthy: bool = True,
         last_checked_at: datetime | None = None,
     ) -> ImageRepository: ...
@@ -157,6 +158,7 @@ class PostgresImageRegistryRepository:
                 "password": namespace.password,
                 "api_client_id": namespace.api_client_id,
                 "api_client_secret": namespace.api_client_secret,
+                "remark": namespace.remark,
                 "is_healthy": namespace.is_healthy,
                 "last_checked_at": namespace.last_checked_at,
                 "updated_at": namespace.updated_at,
@@ -222,6 +224,7 @@ class PostgresImageRegistryRepository:
         namespace_id: str,
         name: str,
         repository_id: str | None = None,
+        remark: str | None = None,
         is_healthy: bool = True,
         last_checked_at: datetime | None = None,
     ) -> ImageRepository:
@@ -253,6 +256,11 @@ class PostgresImageRegistryRepository:
             ).mappings().first()
             now = utcnow()
             checked_at = last_checked_at or now
+            resolved_remark = (
+                str(remark or "")
+                if remark is not None
+                else (existing["remark"] if existing else "")
+            )
             image_repository = ImageRepository(
                 id=resolved_id,
                 registry_id=namespace["registry_id"],
@@ -260,6 +268,7 @@ class PostgresImageRegistryRepository:
                 namespace=namespace["name"],
                 name=repository_name,
                 registry_url=registry["registry_url"],
+                remark=resolved_remark,
                 is_healthy=is_healthy,
                 last_checked_at=checked_at,
                 last_synced_at=existing["last_synced_at"] if existing else None,
@@ -269,6 +278,7 @@ class PostgresImageRegistryRepository:
             values = {
                 "namespace_id": namespace_id,
                 "name": repository_name,
+                "remark": resolved_remark,
                 "is_healthy": is_healthy,
                 "last_checked_at": checked_at,
                 "updated_at": now,
@@ -411,6 +421,7 @@ class PostgresImageRegistryRepository:
                 image_repositories.c.namespace_id,
                 image_namespaces.c.name.label("namespace"),
                 image_repositories.c.name,
+                image_repositories.c.remark,
                 image_registries.c.registry_url,
                 image_repositories.c.is_healthy,
                 image_repositories.c.last_checked_at,
@@ -447,6 +458,7 @@ class PostgresImageRegistryRepository:
             password=row["password"] or "",
             api_client_id=row["api_client_id"] or "",
             api_client_secret=row["api_client_secret"] or "",
+            remark=row["remark"] or "",
             is_healthy=bool(row["is_healthy"]),
             last_checked_at=PostgresImageRegistryRepository._aware_datetime(
                 row["last_checked_at"]
@@ -464,6 +476,7 @@ class PostgresImageRegistryRepository:
             namespace=row["namespace"],
             name=row["name"],
             registry_url=row["registry_url"],
+            remark=row["remark"] or "",
             is_healthy=bool(row["is_healthy"]),
             last_checked_at=PostgresImageRegistryRepository._aware_datetime(
                 row["last_checked_at"]

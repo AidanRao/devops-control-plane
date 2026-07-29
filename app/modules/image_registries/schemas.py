@@ -32,6 +32,7 @@ class ImageNamespacePayload(BaseModel):
     password: str = Field(default="", max_length=1000)
     api_client_id: str = Field(default="", max_length=300)
     api_client_secret: str = Field(default="", max_length=1000)
+    remark: str = Field(default="", max_length=100)
 
 
 class ImageNamespaceView(BaseModel):
@@ -42,6 +43,7 @@ class ImageNamespaceView(BaseModel):
     has_password: bool = False
     api_client_id: str = ""
     has_api_client_secret: bool = False
+    remark: str = ""
     is_healthy: bool
     health_status: str = "unknown"
     last_checked_at: datetime
@@ -53,6 +55,7 @@ class ImageNamespaceView(BaseModel):
 class ImageRepositoryPayload(BaseModel):
     namespace_id: str = Field(..., max_length=64)
     name: str = Field(..., max_length=300)
+    remark: str = Field(default="", max_length=100)
 
 
 class ImageRepositoryView(BaseModel):
@@ -63,6 +66,7 @@ class ImageRepositoryView(BaseModel):
     name: str
     registry_url: str
     full_name: str
+    remark: str = ""
     is_healthy: bool
     health_status: str = "unknown"
     last_checked_at: datetime
