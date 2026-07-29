@@ -41,3 +41,11 @@ Index(
     container_resource_samples.c.sampled_at,
 )
 
+container_runtime_snapshots = Table(
+    "container_runtime_snapshots",
+    metadata,
+    Column("agent_id", String(200), primary_key=True),
+    Column("container_name", String(300), primary_key=True),
+    Column("sampled_at", DateTime(timezone=True), nullable=False, index=True),
+    Column("payload", JSON, nullable=False),
+)

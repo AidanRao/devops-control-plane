@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 import re
 from typing import TYPE_CHECKING, Callable, Dict, List, Mapping, Optional
@@ -66,13 +67,30 @@ class ImageBuildService:
     def get_build(self, build_id: str) -> Optional[ImageBuild]:
         return self.repository.get_build(build_id)
 
-    async def list_remote_branches(self, project_id: str, service_id: str) -> List[ImageBuildBranch]:
-        service = self._require_buildable_service(project_id, service_id)
-        if not self.agent_online(service.build_agent_id):
-            raise ValueError("agent is offline")
-        credential = self._issue_github_credential(service)
-        return await self.runner.list_remote_branches(
-            service.build_agent_id, credential.clone_url, credential.token
+    async def list_repository_branches(
+        self,
+        project_id: str,
+        service_id: str,
+    ) -> List[ImageBuildBranch]:
+        service = self._require_github_repository(project_id, service_id)
+        if self.github_credentials is None:
+            raise RuntimeError("GitHub App credential provider is not configured")
+        branches = await asyncio.to_thread(
+            self.github_credentials.list_repository_branches,
+            service.github_installation_id,
+            service.github_repository_id,
+            service.github_repository_full_name,
+        )
+        return sorted(
+            (
+                ImageBuildBranch(
+                    name=item.name,
+                    commit_sha=item.commit_sha,
+                    short_commit=item.commit_sha[:7],
+                )
+                for item in branches
+            ),
+            key=lambda item: item.name.casefold(),
         )
 
     def start_build(
@@ -254,6 +272,14 @@ class ImageBuildService:
         return build
 
     def _require_buildable_service(self, project_id: str, service_id: str) -> DockerService:
+        service = self._require_github_repository(project_id, service_id)
+        if not service.build_agent_id:
+            raise ValueError("build agent is required")
+        if not service.build_context_dir:
+            raise ValueError("build context directory is required")
+        return service
+
+    def _require_github_repository(self, project_id: str, service_id: str) -> DockerService:
         if self.project_repository.get_project(project_id) is None:
             raise KeyError("project not found")
         service = self.service_repository.get_service(service_id)
@@ -261,24 +287,11 @@ class ImageBuildService:
             raise KeyError("service not found")
         if not service.build_enabled:
             raise ValueError("image build is not enabled")
-        if not service.build_agent_id:
-            raise ValueError("build agent is required")
         if not service.github_installation_id:
             raise ValueError("GitHub App installation is required")
         if not service.github_repository_id or not service.github_repository_full_name:
             raise ValueError("GitHub repository binding is required")
-        if not service.build_context_dir:
-            raise ValueError("build context directory is required")
         return service
-
-    def _issue_github_credential(self, service: DockerService):
-        if self.github_credentials is None:
-            raise RuntimeError("GitHub App credential provider is not configured")
-        return self.github_credentials.issue_repository_credential(
-            service.github_installation_id,
-            service.github_repository_id,
-            service.github_repository_full_name,
-        )
 
     def _issue_build_credential(
         self,

@@ -59,6 +59,16 @@ def upgrade() -> None:
         batch_op.create_index(batch_op.f('ix_container_resource_samples_container_name'), ['container_name'], unique=False)
         batch_op.create_index(batch_op.f('ix_container_resource_samples_sampled_at'), ['sampled_at'], unique=False)
 
+    op.create_table('container_runtime_snapshots',
+    sa.Column('agent_id', sa.String(length=200), nullable=False),
+    sa.Column('container_name', sa.String(length=300), nullable=False),
+    sa.Column('sampled_at', sa.DateTime(timezone=True), nullable=False),
+    sa.Column('payload', sa.JSON(), nullable=False),
+    sa.PrimaryKeyConstraint('agent_id', 'container_name', name=op.f('pk_container_runtime_snapshots'))
+    )
+    with op.batch_alter_table('container_runtime_snapshots', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_container_runtime_snapshots_sampled_at'), ['sampled_at'], unique=False)
+
     op.create_table('image_registries',
     sa.Column('id', sa.String(length=64), nullable=False),
     sa.Column('name', sa.String(length=100), nullable=False),
@@ -587,6 +597,10 @@ def downgrade() -> None:
     op.drop_table('tasks')
     op.drop_table('projects')
     op.drop_table('image_registries')
+    with op.batch_alter_table('container_runtime_snapshots', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_container_runtime_snapshots_sampled_at'))
+
+    op.drop_table('container_runtime_snapshots')
     with op.batch_alter_table('container_resource_samples', schema=None) as batch_op:
         batch_op.drop_index(batch_op.f('ix_container_resource_samples_sampled_at'))
         batch_op.drop_index(batch_op.f('ix_container_resource_samples_container_name'))

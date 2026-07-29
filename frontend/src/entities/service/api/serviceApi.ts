@@ -77,6 +77,19 @@ export async function fetchContainerStatus(
   return data
 }
 
+export async function refreshContainerStatus(
+  projectId: string,
+  serviceId: string,
+  environmentName?: string,
+): Promise<ContainerStatus> {
+  const { data } = await http.post<ContainerStatus>(
+    `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/container/refresh`,
+    undefined,
+    envOptions(environmentName),
+  )
+  return data
+}
+
 export async function fetchContainerResourceHistory(
   projectId: string,
   serviceId: string,

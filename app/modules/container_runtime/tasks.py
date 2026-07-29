@@ -10,5 +10,4 @@ from .service import ContainerRuntimeService
 def sample_container_resources(
     container_runtime_service: FromDishka[ContainerRuntimeService],
 ) -> None:
-    asyncio.run(container_runtime_service.sample_all_running_containers())
-
+    asyncio.run(container_runtime_service.sample_all_containers())

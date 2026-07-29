@@ -84,5 +84,6 @@ def test_database_table_names_remain_stable() -> None:
             "deployments", "deployment_steps", "image_builds", "image_build_steps",
             "delivery_runs", "delivery_targets",
             "tasks", "agent_commands", "container_resource_samples",
+            "container_runtime_snapshots",
     }
     assert set(metadata.tables) == expected

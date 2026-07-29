@@ -8,6 +8,13 @@ const componentSource = readFileSync(resolve(currentDir, 'RuntimeTab.vue'), 'utf
 const stylesSource = readFileSync(resolve(currentDir, '../../styles/serviceDetail.css'), 'utf8')
 
 describe('RuntimeTab container overview card', () => {
+  it('shows snapshot freshness and stale-state feedback', () => {
+    expect(componentSource).toContain('数据更新于')
+    expect(componentSource).toContain('数据已过期')
+    expect(componentSource).toContain("containerStatus.data_source === 'live'")
+    expect(componentSource).toContain('containerStatus.is_stale')
+  })
+
   it('moves resource charts behind the monitor dialog', () => {
     expect(componentSource).toContain('monitorDialogVisible')
     expect(componentSource).toContain('monitorDialogOpened')

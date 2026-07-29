@@ -91,6 +91,7 @@ const portLabel = computed(() => {
 
 const startedAtLabel = computed(() => formatDateTime(props.containerStatus?.started_at || ''))
 const uptimeLabel = computed(() => formatDurationSince(props.containerStatus?.started_at || ''))
+const sampledAtLabel = computed(() => formatDateTime(props.containerStatus?.sampled_at || ''))
 
 const cpuLabel = computed(() => {
   const value = props.containerStatus?.resources?.cpu_percent
@@ -183,6 +184,11 @@ function formatDurationSince(value: string) {
             :value="environment.environment_name"
           />
         </ElSelect>
+        <div v-if="containerStatus?.sampled_at" class="runtime-snapshot-meta">
+          <span>数据更新于 {{ sampledAtLabel }}</span>
+          <ElTag v-if="containerStatus.is_stale" size="small" type="warning">数据已过期</ElTag>
+          <ElTag v-else-if="containerStatus.data_source === 'live'" size="small" type="success">实时</ElTag>
+        </div>
       </div>
       <div class="runtime-actions">
         <ElButton @click="emit('refreshRuntime')">刷新</ElButton>

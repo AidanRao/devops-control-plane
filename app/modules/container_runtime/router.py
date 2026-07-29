@@ -1,28 +1,21 @@
-from fastapi import Depends
-from .dependencies import (
-    ContainerRuntimeDependencies as ApiDependencies,
-    get_container_runtime_dependencies as get_api_dependencies,
-)
-from ...bootstrap.presenters import *
+from fastapi import APIRouter, Depends
+
 from ...bootstrap.presenters import (
     _container_action_response,
     _container_logs_view,
     _container_resource_history_view,
     _container_status_view,
-    _deployment_view,
-    _image_build_view,
-    _image_namespace_view,
-    _image_registry_catalog_response,
-    _image_registry_view,
-    _image_repository_detail_view,
-    _image_repository_view,
-    _image_tag_view,
     _map_domain_error,
-    _map_registry_client_error,
-    _project_environment_view,
-    _project_network_view,
-    _project_view,
-    _service_view,
+)
+from .dependencies import (
+    ContainerRuntimeDependencies as ApiDependencies,
+    get_container_runtime_dependencies as get_api_dependencies,
+)
+from .schemas import (
+    ContainerActionResponse,
+    ContainerLogsView,
+    ContainerResourceHistoryView,
+    ContainerStatusView,
 )
 
 router = APIRouter()
@@ -42,7 +35,25 @@ async def get_container_status_endpoint(
             await deps.container_runtime_service.get_status(project_id, service_id, env)
         )
     except (KeyError, ValueError) as exc:
-        raise _map_domain_error(exc)
+        raise _map_domain_error(exc) from exc
+
+
+@router.post(
+    "/projects/{project_id}/services/{service_id}/container/refresh",
+    response_model=ContainerStatusView,
+)
+async def refresh_container_status_endpoint(
+    project_id: str,
+    service_id: str,
+    env: str | None = None,
+    deps: ApiDependencies = Depends(get_api_dependencies),
+) -> ContainerStatusView:
+    try:
+        return _container_status_view(
+            await deps.container_runtime_service.refresh_status(project_id, service_id, env)
+        )
+    except (KeyError, ValueError) as exc:
+        raise _map_domain_error(exc) from exc
 
 
 @router.get(
@@ -60,7 +71,7 @@ async def get_container_resource_history_endpoint(
             await deps.container_runtime_service.get_resource_history(project_id, service_id, env)
         )
     except (KeyError, ValueError) as exc:
-        raise _map_domain_error(exc)
+        raise _map_domain_error(exc) from exc
 
 
 @router.get(
@@ -78,7 +89,7 @@ async def get_container_logs_endpoint(
             await deps.container_runtime_service.get_logs(project_id, service_id, env)
         )
     except (KeyError, ValueError) as exc:
-        raise _map_domain_error(exc)
+        raise _map_domain_error(exc) from exc
 
 
 @router.post(
@@ -96,7 +107,7 @@ async def stop_container_endpoint(
             await deps.container_runtime_service.stop(project_id, service_id, env)
         )
     except (KeyError, ValueError) as exc:
-        raise _map_domain_error(exc)
+        raise _map_domain_error(exc) from exc
 
 
 @router.post(
@@ -114,7 +125,7 @@ async def start_container_endpoint(
             await deps.container_runtime_service.start(project_id, service_id, env)
         )
     except (KeyError, ValueError) as exc:
-        raise _map_domain_error(exc)
+        raise _map_domain_error(exc) from exc
 
 
 @router.post(
@@ -132,7 +143,7 @@ async def restart_container_endpoint(
             await deps.container_runtime_service.restart(project_id, service_id, env)
         )
     except (KeyError, ValueError) as exc:
-        raise _map_domain_error(exc)
+        raise _map_domain_error(exc) from exc
 
 
 @router.post(
@@ -150,12 +161,5 @@ async def delete_container_endpoint(
             await deps.container_runtime_service.delete(project_id, service_id, env)
         )
     except (KeyError, ValueError) as exc:
-        raise _map_domain_error(exc)
-
-
-
-
-
-
-
+        raise _map_domain_error(exc) from exc
 

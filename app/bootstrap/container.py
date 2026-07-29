@@ -17,7 +17,9 @@ from ..modules.agents.runtime_operations import (
 from ..modules.tasks.commands import DurableAgentCommandStore
 from ..modules.tasks.repository import PostgresTaskRepository
 from ..modules.tasks.service import TaskService
-from ..modules.container_runtime.service import ContainerRuntimeService, PostgresContainerResourceHistoryStore
+from ..modules.container_runtime.history import PostgresContainerResourceHistoryStore
+from ..modules.container_runtime.service import ContainerRuntimeService
+from ..modules.container_runtime.snapshots import PostgresContainerRuntimeSnapshotStore
 from ..infrastructure.github import GitHubAppClient
 from ..modules.image_builds.prechecks import BuildPrecheckService, InMemoryBuildPrecheckStore
 from ..infrastructure.redis import BuildNumberStore, RedisBuildNumberStore, UnavailableBuildNumberStore
@@ -127,6 +129,12 @@ class ApplicationProvider(Provider):
         self, factory: sessionmaker
     ) -> PostgresContainerResourceHistoryStore:
         return PostgresContainerResourceHistoryStore(factory)
+
+    @provide
+    def container_runtime_snapshot_store(
+        self, factory: sessionmaker
+    ) -> PostgresContainerRuntimeSnapshotStore:
+        return PostgresContainerRuntimeSnapshotStore(factory)
 
     @provide
     def precheck_store(self) -> InMemoryBuildPrecheckStore:
@@ -252,19 +260,19 @@ class ApplicationProvider(Provider):
         service_repository: PostgresServiceRepository,
         project_repository: PostgresProjectRepository,
         service_environment_repository: PostgresServiceEnvironmentRepository,
-        project_environment_repository: PostgresProjectEnvironmentRepository,
         executor: DurableAgentCommandExecutor,
         history_store: PostgresContainerResourceHistoryStore,
+        snapshot_store: PostgresContainerRuntimeSnapshotStore,
         session_factory: sessionmaker,
     ) -> ContainerRuntimeService:
         return ContainerRuntimeService(
             service_repository,
             project_repository,
             service_environment_repository,
-            project_environment_repository,
             executor,
             agent_online=self._agent_online(session_factory),
             history_store=history_store,
+            snapshot_store=snapshot_store,
         )
 
     @provide

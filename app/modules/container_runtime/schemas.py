@@ -62,6 +62,9 @@ class ContainerStatusView(BaseModel):
     ports: List[ContainerPortView] = Field(default_factory=list)
     resources: Optional[ContainerResourceUsageView] = None
     image_build: Optional[ContainerImageBuildMetadataView] = None
+    sampled_at: Optional[datetime] = None
+    data_source: Literal["snapshot", "live"] = "live"
+    is_stale: bool = False
 
 
 class ContainerLogsView(BaseModel):
@@ -76,4 +79,3 @@ class ContainerActionResponse(BaseModel):
     container_name: str
     ok: bool
     message: str = ""
-

@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { ElOption, ElSwitch } from 'element-plus'
 import { GitBranch } from 'lucide-vue-next'
 import type { BranchMatchOperator, DockerService, ServiceEnvironment } from '@/entities/service'
-import { fetchImageBuildBranches } from '@/entities/image-build'
 import type { ServiceEnvironmentForm } from '../model/serviceConfigForm'
 import SettingsCard from './SettingsCard.vue'
 import { UiSelect } from '@/shared/ui'
@@ -17,9 +16,6 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{ edit: []; cancel: []; save: [] }>()
-const branchOptions = ref<string[]>([])
-const loading = ref(false)
-
 const operatorLabels: Record<BranchMatchOperator, string> = {
   is: 'Branch is',
   is_not: 'Branch is not',
@@ -44,22 +40,10 @@ const singleBranch = computed({
 const previewBranches = computed(() => activeTracking.value.branches.length
   ? activeTracking.value.branches
   : ['No branch selected'])
-
-async function loadBranches() {
-  if (!props.service.build.enabled || loading.value) return
-  loading.value = true
-  try {
-    const items = await fetchImageBuildBranches(props.service.project_id, props.service.id)
-    branchOptions.value = items.map((item) => item.name)
-  } finally {
-    loading.value = false
-  }
-}
-
-function startEdit() {
-  emit('edit')
-  void loadBranches()
-}
+const branchOptions = computed(() => Array.from(new Set([
+  ...props.environment.branch_tracking.branches,
+  ...props.form.branchMatchValues,
+])))
 
 watch(() => props.form.branchMatchOperator, () => {
   if (!isMultiple.value) props.form.branchMatchValues = props.form.branchMatchValues.slice(0, 1)
@@ -74,7 +58,7 @@ watch(() => props.form.branchMatchOperator, () => {
     :editing="editing"
     :saving="saving"
     :editable="service.build.enabled"
-    @edit="startEdit"
+    @edit="emit('edit')"
     @cancel="emit('cancel')"
     @save="emit('save')"
   >
@@ -119,7 +103,6 @@ watch(() => props.form.branchMatchOperator, () => {
             filterable
             allow-create
             default-first-option
-            :loading="loading"
             :disabled="!form.branchTrackingEnabled"
             placeholder="Select or enter branches"
             class="branch-rule__values"
@@ -132,7 +115,6 @@ watch(() => props.form.branchMatchOperator, () => {
             filterable
             allow-create
             default-first-option
-            :loading="loading"
             :disabled="!form.branchTrackingEnabled"
             placeholder="Select or enter a branch"
             class="branch-rule__values"

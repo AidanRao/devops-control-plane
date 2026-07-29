@@ -43,6 +43,8 @@ function runtime(
     restart_count: 0,
     env: {},
     ports: [],
+    data_source: 'snapshot',
+    is_stale: false,
     image_build: {
       git_branch: 'main',
       commit_sha: commitSha,

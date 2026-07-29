@@ -5,6 +5,7 @@ import { ElButton, ElInput, ElTabPane, ElTabs } from 'element-plus'
 import {
   fetchContainerLogs,
   fetchContainerStatus,
+  refreshContainerStatus as refreshContainerStatusLive,
   fetchService,
   deleteServiceEnvironment,
   createServiceEnvironment,
@@ -82,6 +83,9 @@ const imageBuilds = ref<ImageBuild[]>([])
 const imageBuildPage = ref(1)
 const imageBuildTotal = ref(0)
 const imageBuildBranches = ref<ImageBuildBranch[]>([])
+const branchesLoaded = ref(false)
+const configMetadataProjectId = ref('')
+const configMetadataLoadingProjectId = ref('')
 const agents = ref<AgentInfo[]>([])
 const networks = ref<ProjectNetwork[]>([])
 const loading = ref(false)
@@ -291,41 +295,60 @@ const deliveryEnvironmentStatuses = computed<Record<string, ContainerStatus | nu
 async function load() {
   loading.value = true
   try {
-    const [projectData, environmentData, serviceData, imageBuildData, agentData, networkData] = await Promise.all([
+    const [projectData, serviceData, imageBuildData, deploymentData] = await Promise.all([
       fetchProject(props.projectId),
-      fetchProjectEnvironments(props.projectId),
       fetchService(props.projectId, props.serviceId),
       fetchImageBuilds(props.projectId, props.serviceId, imageBuildPage.value, IMAGE_BUILD_PAGE_SIZE),
-      fetchAgents(),
-      fetchProjectNetworks(props.projectId),
+      fetchDeployments(props.projectId, props.serviceId),
     ])
     project.value = projectData
-    projectEnvironments.value = environmentData
     service.value = serviceData
     deployEnvironmentName.value = selectedEnvironmentName.value
     buildBranch.value = productionBranch(serviceData)
-    deployments.value = await fetchDeployments(props.projectId, props.serviceId)
+    imageBuildBranches.value = []
+    branchesLoaded.value = false
+    deployments.value = deploymentData
     imageBuilds.value = imageBuildData.items
     imageBuildPage.value = imageBuildData.page
     imageBuildTotal.value = imageBuildData.total
-    agents.value = agentData
-    networks.value = networkData
-
-    let branchesTask: Promise<void>
-    if (serviceData.build.enabled) {
-      branchesTask = loadImageBuildBranches(false)
-    } else {
-      imageBuildBranches.value = []
-      branchesTask = Promise.resolve()
-    }
 
     await Promise.all([
-      branchesTask,
       refreshAllEnvironmentStatuses(),
-      refreshRuntime(false),
+      activeTab.value === 'builds' ? ensureImageBuildBranches() : Promise.resolve(),
+      activeTab.value === 'config' ? ensureConfigMetadata() : Promise.resolve(),
+      activeTab.value === 'runtime' ? refreshContainerLogs(false) : Promise.resolve(),
     ])
   } finally {
     loading.value = false
+  }
+}
+
+async function ensureConfigMetadata() {
+  if (
+    configMetadataProjectId.value === props.projectId
+    || configMetadataLoadingProjectId.value === props.projectId
+  ) return
+  const projectId = props.projectId
+  configMetadataLoadingProjectId.value = projectId
+  try {
+    const [environmentData, agentData, networkData] = await Promise.all([
+      fetchProjectEnvironments(projectId),
+      fetchAgents(),
+      fetchProjectNetworks(projectId),
+    ])
+    if (projectId !== props.projectId) return
+    projectEnvironments.value = environmentData
+    agents.value = agentData
+    networks.value = networkData
+    configMetadataProjectId.value = projectId
+  } catch (error: any) {
+    if (projectId === props.projectId) {
+      notify.error(error?.response?.data?.detail || '读取服务配置依赖数据失败')
+    }
+  } finally {
+    if (configMetadataLoadingProjectId.value === projectId) {
+      configMetadataLoadingProjectId.value = ''
+    }
   }
 }
 
@@ -339,7 +362,11 @@ async function loadImageBuilds(page = imageBuildPage.value) {
 async function refreshEnvironmentData(showMessage = false) {
   if (!service.value) return
   deployEnvironmentName.value = selectedEnvironmentName.value
-  await refreshRuntime(showMessage)
+  containerLogs.value = null
+  await Promise.all([
+    refreshContainerStatus(showMessage, false),
+    activeTab.value === 'runtime' ? refreshContainerLogs(false) : Promise.resolve(),
+  ])
 }
 
 async function refreshAllEnvironmentStatuses() {
@@ -355,16 +382,28 @@ async function refreshAllEnvironmentStatuses() {
     }),
   )
   environmentStatuses.value = Object.fromEntries(entries)
+  containerStatus.value = environmentStatuses.value[selectedEnvironmentName.value] ?? null
 }
 
-async function refreshContainerStatus(showMessage = true) {
+async function refreshContainerStatus(
+  showMessage = true,
+  force = false,
+  environmentName = selectedEnvironmentName.value,
+) {
   containerLoading.value = true
   try {
-    containerStatus.value = await fetchContainerStatus(props.projectId, props.serviceId, selectedEnvironmentName.value)
+    const status = force
+      ? await refreshContainerStatusLive(props.projectId, props.serviceId, environmentName)
+      : await fetchContainerStatus(props.projectId, props.serviceId, environmentName)
+    environmentStatuses.value = {
+      ...environmentStatuses.value,
+      [environmentName]: status,
+    }
+    if (environmentName === selectedEnvironmentName.value) containerStatus.value = status
     containerError.value = ''
     if (showMessage) notify.success('容器状态已刷新')
   } catch (e: any) {
-    containerStatus.value = null
+    if (!force && environmentName === selectedEnvironmentName.value) containerStatus.value = null
     containerError.value = e?.response?.data?.detail || '读取容器状态失败'
     if (showMessage) notify.error(containerError.value)
   } finally {
@@ -389,7 +428,7 @@ async function refreshContainerLogs(showMessage = true) {
 
 async function refreshRuntime(showMessage = true) {
   await Promise.all([
-    refreshContainerStatus(false),
+    refreshContainerStatus(false, true),
     refreshContainerLogs(false),
   ])
   if (showMessage && !containerError.value && !logsError.value) {
@@ -397,13 +436,19 @@ async function refreshRuntime(showMessage = true) {
   }
 }
 
+async function refreshAfterContainerAction(environmentName: string) {
+  await refreshContainerStatus(false, true, environmentName)
+  if (activeTab.value === 'runtime' && environmentName === selectedEnvironmentName.value) {
+    await refreshContainerLogs(false)
+  }
+}
+
 async function stopContainer(environmentName = selectedEnvironmentName.value) {
-  selectedEnvironmentName.value = environmentName
   stopping.value = true
   try {
     await stopServiceContainer(props.projectId, props.serviceId, environmentName)
     notify.success('停止命令已执行')
-    await refreshRuntime(false)
+    await refreshAfterContainerAction(environmentName)
   } catch (e: any) {
     notify.error(e?.response?.data?.detail || '停止容器失败')
   } finally {
@@ -412,12 +457,11 @@ async function stopContainer(environmentName = selectedEnvironmentName.value) {
 }
 
 async function restartContainer(environmentName = selectedEnvironmentName.value) {
-  selectedEnvironmentName.value = environmentName
   restarting.value = true
   try {
     await restartServiceContainer(props.projectId, props.serviceId, environmentName)
     notify.success('重启命令已执行')
-    await refreshRuntime(false)
+    await refreshAfterContainerAction(environmentName)
   } catch (e: any) {
     notify.error(e?.response?.data?.detail || '重启容器失败')
   } finally {
@@ -426,19 +470,16 @@ async function restartContainer(environmentName = selectedEnvironmentName.value)
 }
 
 function openEnvironmentLogs(environmentName: string) {
-  selectedEnvironmentName.value = environmentName
-  activeTab.value = 'runtime'
+  router.replace({ query: { ...route.query, env: environmentName, tab: 'runtime' } })
 }
 
 function openEnvironmentDeployments(environmentName: string) {
   deployEnvironmentName.value = environmentName
-  selectedEnvironmentName.value = environmentName
-  activeTab.value = 'deploy'
+  router.replace({ query: { ...route.query, env: environmentName, tab: 'deploy' } })
 }
 
 function openEnvironmentConfig(environmentName: string) {
-  selectedEnvironmentName.value = environmentName
-  activeTab.value = 'config'
+  router.replace({ query: { ...route.query, env: environmentName, tab: 'config' } })
 }
 
 async function enableEnvironment(payload: CreateServiceEnvironmentPayload) {
@@ -514,6 +555,7 @@ async function loadImageBuildBranches(showMessage = true) {
   branchesLoading.value = true
   try {
     imageBuildBranches.value = await fetchImageBuildBranches(props.projectId, props.serviceId)
+    branchesLoaded.value = true
     buildBranch.value = resolveBuildBranch(
       imageBuildBranches.value,
       productionBranch(service.value) || buildBranch.value,
@@ -521,10 +563,21 @@ async function loadImageBuildBranches(showMessage = true) {
     if (showMessage) notify.success('分支列表已刷新')
   } catch (e: any) {
     imageBuildBranches.value = []
-    if (showMessage) notify.error(e?.response?.data?.detail || '读取分支列表失败')
+    notify.error(e?.response?.data?.detail || '读取分支列表失败')
   } finally {
     branchesLoading.value = false
   }
+}
+
+async function ensureImageBuildBranches() {
+  if (
+    !service.value?.build.enabled
+    || branchesLoading.value
+    || branchesLoaded.value
+  ) {
+    return
+  }
+  await loadImageBuildBranches(false)
 }
 
 async function submitImageBuild() {
@@ -612,6 +665,17 @@ watch(() => [props.projectId, props.serviceId], () => {
 watch(() => route.query.env, () => {
   editingSection.value = ''
   refreshEnvironmentData(false)
+})
+watch(activeTab, (tab) => {
+  if (tab === 'builds') {
+    ensureImageBuildBranches()
+  }
+  if (tab === 'config') {
+    ensureConfigMetadata()
+  }
+  if (tab === 'runtime' && !containerLogs.value && !logsLoading.value) {
+    refreshContainerLogs(false)
+  }
 })
 </script>
 

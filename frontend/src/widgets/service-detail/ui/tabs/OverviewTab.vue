@@ -75,6 +75,10 @@ function displayStatus(environment: ServiceEnvironment) {
   return status.exists ? status.status : 'Not Found'
 }
 
+function sampledAtLabel(environment: ServiceEnvironment) {
+  return formatMinuteTime(environmentStatus(environment)?.sampled_at)
+}
+
 function displayImage(environment: ServiceEnvironment) {
   const status = environmentStatus(environment)
   const deployment = latestDeploymentFor(environment)
@@ -229,9 +233,21 @@ function openBuild(build: ImageBuild) {
               <strong>{{ environment.environment_name }}</strong>
               <span v-if="environment.remark" class="environment-remark">{{ environment.remark }}</span>
             </div>
-            <ElTag size="small" :type="statusType(displayStatus(environment))">
-              {{ displayStatus(environment) }}
-            </ElTag>
+            <div class="environment-status-meta">
+              <span v-if="sampledAtLabel(environment) !== '-'">
+                更新于 {{ sampledAtLabel(environment) }}
+              </span>
+              <ElTag
+                v-if="environmentStatus(environment)?.is_stale"
+                size="small"
+                type="warning"
+              >
+                数据已过期
+              </ElTag>
+              <ElTag size="small" :type="statusType(displayStatus(environment))">
+                {{ displayStatus(environment) }}
+              </ElTag>
+            </div>
           </div>
           <div class="environment-card-primary">
             <div class="environment-info-cell">

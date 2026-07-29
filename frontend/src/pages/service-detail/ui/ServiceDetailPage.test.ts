@@ -5,6 +5,10 @@ import { fileURLToPath } from 'node:url'
 
 const currentDir = dirname(fileURLToPath(import.meta.url))
 const componentSource = readFileSync(resolve(currentDir, 'ServiceDetailPage.vue'), 'utf8')
+const serviceApiSource = readFileSync(
+  resolve(currentDir, '../../../entities/service/api/serviceApi.ts'),
+  'utf8',
+)
 const overviewTabSource = readFileSync(
   resolve(currentDir, '../../../widgets/service-detail/ui/tabs/OverviewTab.vue'),
   'utf8',
@@ -59,6 +63,54 @@ const githubRepositoryPickerSource = readFileSync(
 )
 
 describe('ServiceDetailPage tab information architecture', () => {
+  it('uses cache-first loading and a dedicated live refresh endpoint', () => {
+    expect(serviceApiSource).toContain('/container/refresh')
+    expect(serviceApiSource).toContain('http.post<ContainerStatus>')
+    expect(componentSource).toContain('refreshContainerStatus(false, true)')
+    expect(componentSource).toContain('refreshContainerStatusLive')
+    expect(componentSource).toContain(
+      'if (!force && environmentName === selectedEnvironmentName.value) containerStatus.value = null',
+    )
+    expect(componentSource).toContain('refreshContainerStatus(false, true, environmentName)')
+    expect(componentSource).toContain("activeTab.value === 'runtime'")
+    expect(componentSource).toContain(
+      'containerStatus.value = environmentStatuses.value[selectedEnvironmentName.value] ?? null',
+    )
+  })
+
+  it('loads image build branches only after opening the builds tab', () => {
+    const loadStart = componentSource.indexOf('async function load()')
+    const loadEnd = componentSource.indexOf('async function loadImageBuilds', loadStart)
+    const loadSource = componentSource.slice(loadStart, loadEnd)
+    const tabWatcherStart = componentSource.indexOf('watch(activeTab')
+    const tabWatcherEnd = componentSource.indexOf('</script>', tabWatcherStart)
+    const tabWatcherSource = componentSource.slice(tabWatcherStart, tabWatcherEnd)
+
+    expect(loadSource).not.toContain('loadImageBuildBranches(')
+    expect(loadSource).not.toContain('fetchImageBuildBranches(')
+    expect(loadSource).toContain(
+      "activeTab.value === 'builds' ? ensureImageBuildBranches()",
+    )
+    expect(tabWatcherSource).toContain("if (tab === 'builds')")
+    expect(tabWatcherSource).toContain('ensureImageBuildBranches()')
+    expect(componentSource).toContain(
+      'imageBuildBranches.value = await fetchImageBuildBranches(props.projectId, props.serviceId)',
+    )
+    expect(branchTrackingSource).not.toContain('fetchImageBuildBranches')
+  })
+
+  it('defers config-only metadata on overview', () => {
+    const loadStart = componentSource.indexOf('async function load()')
+    const loadEnd = componentSource.indexOf('async function ensureConfigMetadata', loadStart)
+    const loadSource = componentSource.slice(loadStart, loadEnd)
+
+    expect(loadSource).not.toContain('fetchProjectEnvironments(')
+    expect(loadSource).not.toContain('fetchAgents(')
+    expect(loadSource).not.toContain('fetchProjectNetworks(')
+    expect(componentSource).toContain("activeTab.value === 'config' ? ensureConfigMetadata()")
+    expect(componentSource).toContain("if (tab === 'config')")
+  })
+
   it('keeps the existing tabs and adds delivery history', () => {
     expect(componentSource).toContain('<ElTabPane label="概览" name="overview">')
     expect(componentSource).toContain('<ElTabPane label="发布" name="deploy">')

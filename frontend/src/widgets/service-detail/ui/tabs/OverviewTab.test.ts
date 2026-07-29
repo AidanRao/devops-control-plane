@@ -30,4 +30,12 @@ describe('OverviewTab environment source metadata', () => {
     expect(stylesSource).toContain('.environment-source-pill')
     expect(stylesSource).toContain('.environment-source-message')
   })
+
+  it('marks stale snapshots and shows their sample time', () => {
+    expect(componentSource).toContain('sampledAtLabel')
+    expect(componentSource).toContain('更新于')
+    expect(componentSource).toContain('数据已过期')
+    expect(componentSource).toContain('is_stale')
+    expect(stylesSource).toContain('.environment-status-meta')
+  })
 })

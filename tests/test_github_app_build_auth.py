@@ -1,7 +1,13 @@
 import unittest
 import base64
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
-from app.infrastructure.github import GitHubAppClient
+from app.infrastructure.github import (
+    GitHubAppClient,
+    GitHubRepositoryBranch,
+    GitHubRepositoryCredential,
+)
 from app.modules.agents.domain import CommandExecutionResult
 from app.modules.image_builds.domain import ImageBuild
 from app.modules.image_builds.runner import DockerImageBuildRunner
@@ -31,6 +37,102 @@ class GitHubAppBuildAuthTests(unittest.IsolatedAsyncioTestCase):
             "-----BEGIN PRIVATE KEY-----\\nbody\\n-----END PRIVATE KEY-----",
         )
         self.assertIn("\nbody\n", client.private_key)
+
+    def test_repository_branches_are_loaded_through_github_api(self):
+        client = GitHubAppClient("123", "unused")
+        client.issue_repository_credential = lambda *_args: GitHubRepositoryCredential(
+            clone_url="https://github.com/acme/api.git",
+            token="installation-token",
+            expires_at="",
+        )
+        requests = []
+
+        def request(method, path, body=None, *, authorization):
+            requests.append((method, path, authorization))
+            return [
+                {"name": "main", "commit": {"sha": "5b71117234567890"}},
+                {"name": "release/1.0", "commit": {"sha": "a1b2c3d4e5f67890"}},
+            ]
+
+        client._request = request
+
+        branches = client.list_repository_branches(101, 202, "acme/api")
+
+        self.assertEqual(
+            branches,
+            [
+                GitHubRepositoryBranch("main", "5b71117234567890"),
+                GitHubRepositoryBranch("release/1.0", "a1b2c3d4e5f67890"),
+            ],
+        )
+        self.assertEqual(
+            requests,
+            [
+                (
+                    "GET",
+                    "/repos/acme/api/branches?per_page=100&page=1",
+                    "Bearer installation-token",
+                )
+            ],
+        )
+
+    def test_repository_credential_is_reused_until_close_to_expiry(self):
+        client = GitHubAppClient("123", "unused")
+        credential = GitHubRepositoryCredential(
+            clone_url="https://github.com/acme/api.git",
+            token="cached-token",
+            expires_at=(
+                datetime.now(timezone.utc) + timedelta(minutes=10)
+            ).isoformat(),
+        )
+        client._credential_cache[(101, 202, "acme/api")] = credential
+        client._app_jwt = lambda: self.fail("cached credential should be reused")
+
+        loaded = client.issue_repository_credential(101, 202, "acme/api")
+
+        self.assertIs(loaded, credential)
+
+    async def test_branch_service_does_not_require_an_online_agent(self):
+        from app.modules.image_builds.service import ImageBuildService
+
+        service = SimpleNamespace(
+            id="service-1",
+            project_id="project-1",
+            build_enabled=True,
+            github_installation_id=101,
+            github_repository_id=202,
+            github_repository_full_name="acme/api",
+        )
+        calls = []
+
+        def list_repository_branches(*args):
+            calls.append(args)
+            return [
+                GitHubRepositoryBranch("release/1.0", "a1b2c3d4e5f67890"),
+                GitHubRepositoryBranch("main", "5b71117234567890"),
+            ]
+
+        image_build_service = ImageBuildService(
+            repository=SimpleNamespace(),
+            service_repository=SimpleNamespace(get_service=lambda _id: service),
+            project_repository=SimpleNamespace(
+                get_project=lambda _id: SimpleNamespace(id="project-1")
+            ),
+            runner=SimpleNamespace(),
+            agent_online=lambda _id: False,
+            image_registry_service=SimpleNamespace(),
+            github_credentials=SimpleNamespace(
+                list_repository_branches=list_repository_branches
+            ),
+        )
+
+        branches = await image_build_service.list_repository_branches(
+            "project-1",
+            "service-1",
+        )
+
+        self.assertEqual(calls, [(101, 202, "acme/api")])
+        self.assertEqual([branch.name for branch in branches], ["main", "release/1.0"])
 
     async def test_installation_token_is_sent_but_not_stored_in_build_steps(self):
         executor = RecordingExecutor()

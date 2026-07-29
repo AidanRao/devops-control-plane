@@ -171,6 +171,9 @@ export interface ContainerStatus {
   ports: ContainerPort[]
   resources?: ContainerResourceUsage | null
   image_build?: ContainerImageBuildMetadata | null
+  sampled_at?: string | null
+  data_source: 'snapshot' | 'live'
+  is_stale: boolean
 }
 
 export interface ContainerLogs {

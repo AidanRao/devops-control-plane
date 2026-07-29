@@ -12,29 +12,12 @@ logger = logging.getLogger(__name__)
 
 from ...infrastructure.agent_execution import CommandExecutor
 from ..agents.domain import CommandExecutionResult
-from .domain import ImageBuild, ImageBuildBranch, ImageBuildStep
+from .domain import ImageBuild, ImageBuildStep
 from ...shared.utils import utcnow
 
 class DockerImageBuildRunner:
     def __init__(self, executor: CommandExecutor) -> None:
         self.executor = executor
-
-    async def list_remote_branches(
-        self, agent_id: str, git_repository: str, git_token: str
-    ) -> list[ImageBuildBranch]:
-        auth = self._git_auth_prefix(git_token)
-        kwargs = {"timeout_seconds": 60}
-        if getattr(self.executor, "supports_display_commands", False):
-            kwargs["display_command"] = "git ls-remote --heads <github-app-repository>"
-        result = await self.executor.execute(
-            agent_id,
-            f"{auth} ls-remote --heads {shlex.quote(git_repository)}",
-            **kwargs,
-        )
-        if result.exit_code != 0:
-            message = result.stderr.strip() or result.stdout.strip() or "git ls-remote failed"
-            raise ValueError(message)
-        return self._parse_remote_branches(result.stdout)
 
     async def run(
         self,
@@ -187,25 +170,6 @@ class DockerImageBuildRunner:
         basic_auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
         header = shlex.quote(f"Authorization: Basic {basic_auth}")
         return f"git -c http.https://github.com/.extraheader={header}"
-
-    def _parse_remote_branches(self, output: str) -> list[ImageBuildBranch]:
-        branches: list[ImageBuildBranch] = []
-        prefix = "refs/heads/"
-        for line in output.splitlines():
-            commit, separator, ref = line.strip().partition("\t")
-            if not separator or not ref.startswith(prefix):
-                continue
-            branch = ref[len(prefix):].strip()
-            commit_sha = commit.strip()
-            if branch and commit_sha:
-                branches.append(
-                    ImageBuildBranch(
-                        name=branch,
-                        commit_sha=commit_sha,
-                        short_commit=commit_sha[:7],
-                    )
-                )
-        return branches
 
     async def _execute_step(
         self,

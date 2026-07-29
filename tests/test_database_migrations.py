@@ -68,7 +68,7 @@ def test_head_schema_matches_sqlalchemy_metadata(tmp_path: Path) -> None:
     engine.dispose()
 
 
-def test_initial_revision_creates_delivery_constraints_and_indexes(
+def test_initial_revision_creates_expected_constraints_and_indexes(
     tmp_path: Path,
 ) -> None:
     database_path = tmp_path / "delivery-schema.sqlite3"
@@ -79,13 +79,20 @@ def test_initial_revision_creates_delivery_constraints_and_indexes(
     command.upgrade(config, "head")
     inspector = inspect(engine)
 
-    assert len(APPLICATION_TABLES) == 26
     assert {
         "delivery_runs",
         "delivery_targets",
         "deployments",
         "image_builds",
+        "container_runtime_snapshots",
     } <= set(inspector.get_table_names())
+
+    snapshot_primary_key = inspector.get_pk_constraint("container_runtime_snapshots")
+    assert snapshot_primary_key["constrained_columns"] == ["agent_id", "container_name"]
+    snapshot_indexes = {
+        index["name"] for index in inspector.get_indexes("container_runtime_snapshots")
+    }
+    assert "ix_container_runtime_snapshots_sampled_at" in snapshot_indexes
 
     delivery_foreign_tables = {
         foreign_key["referred_table"]

@@ -22,6 +22,7 @@ from ..modules.tasks.schemas import *
 from ..modules.terminal_sessions.schemas import *
 from ..modules.services.service import parse_compose_service_config
 from ..modules.image_registries.domain import NamespaceNotEmptyError, RepositoryInUseError
+from ..modules.container_runtime.domain import ContainerStatusCollectionError
 from ..infrastructure.registry import (
     RegistryAuthenticationError,
     RegistryClientError,
@@ -420,6 +421,9 @@ def _container_status_view(status) -> ContainerStatusView:
             if status.image_build
             else None
         ),
+        sampled_at=status.sampled_at,
+        data_source=status.data_source,
+        is_stale=status.is_stale,
     )
 
 
@@ -464,6 +468,8 @@ def _container_action_response(result) -> ContainerActionResponse:
 
 def _map_domain_error(exc: Exception) -> HTTPException:
     message = str(exc)
+    if isinstance(exc, ContainerStatusCollectionError):
+        return HTTPException(status_code=503, detail=message)
     if isinstance(exc, KeyError):
         return HTTPException(status_code=404, detail=message.strip("'"))
     if isinstance(exc, RepositoryInUseError):

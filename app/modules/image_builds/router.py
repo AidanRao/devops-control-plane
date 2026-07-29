@@ -80,24 +80,20 @@ async def list_image_build_branches_endpoint(
 ) -> ImageBuildBranchesResponse:
     try:
         return ImageBuildBranchesResponse(
-            items=await deps.image_build_service.list_remote_branches(project_id, service_id)
+            items=await deps.image_build_service.list_repository_branches(project_id, service_id)
         )
     except (KeyError, ValueError) as exc:
-        raise _map_domain_error(exc)
+        raise _map_domain_error(exc) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.get("/image-builds/{build_id}", response_model=ImageBuildView)
-async def get_image_build_endpoint(build_id: str,
+async def get_image_build_endpoint(
+    build_id: str,
     deps: ImageBuildDependencies = Depends(get_image_build_dependencies),
 ) -> ImageBuildView:
     build = deps.image_build_service.get_build(build_id)
     if build is None:
         raise HTTPException(status_code=404, detail="image build not found")
     return _image_build_view(build)
-
-
-
-
-
-
-
