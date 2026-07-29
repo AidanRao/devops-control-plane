@@ -1,7 +1,21 @@
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import datetime, timezone
 
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+
+from ...bootstrap.presenters import _deployment_view, _image_build_view
+from ...shared.deployment_snapshots import DeploymentSnapshotCodec
+from ..tasks.schemas import CreateTaskResponse
 from .dependencies import DeliveryDependencies, get_delivery_dependencies
-from .schemas import DeliveryRunsResponse, DeliveryRunView
+from .schemas import (
+    DeliveryRecordDetailView,
+    DeliveryRecordFacets,
+    DeliveryRecordsResponse,
+    DeliveryRecordView,
+    DeliveryRunsResponse,
+    DeliveryRunView,
+    RedeployDeliveryRecordRequest,
+)
+from .service import DeliveryRecordActive
 
 
 router = APIRouter()
@@ -15,6 +29,11 @@ def delivery_view(run) -> DeliveryRunView:
         github_delivery_id=run.github_delivery_id,
         git_branch=run.git_branch,
         commit_sha=run.commit_sha,
+        commit_message=run.commit_message,
+        github_username=run.github_username,
+        github_avatar_url=run.github_avatar_url,
+        github_profile_url=run.github_profile_url,
+        pushed_at=run.pushed_at,
         status=run.status,
         image_build_id=run.image_build_id,
         trigger_payload=run.trigger_payload,
@@ -53,3 +72,219 @@ async def get_delivery_run(
     if run is None:
         raise HTTPException(status_code=404, detail="delivery run not found")
     return delivery_view(run)
+
+
+def _duration_seconds(record, deployment=None) -> int | None:
+    started_at = record.run.started_at
+    if started_at is None:
+        return None
+    terminal = record.public_status in {"Ready", "Error", "Canceled"}
+    ended_at = (
+        deployment.finished_at
+        if deployment is not None and deployment.finished_at is not None
+        else record.run.finished_at
+        if terminal
+        else datetime.now(timezone.utc)
+    )
+    if ended_at is None:
+        return None
+    normalized_start = (
+        started_at.replace(tzinfo=timezone.utc)
+        if started_at.tzinfo is None
+        else started_at
+    )
+    normalized_end = (
+        ended_at.replace(tzinfo=timezone.utc)
+        if ended_at.tzinfo is None
+        else ended_at
+    )
+    return max(0, int((normalized_end - normalized_start).total_seconds()))
+
+
+def _record_view(record, delivery_service) -> DeliveryRecordView:
+    deployment = (
+        delivery_service.deployment_service.get_deployment(
+            record.target.deployment_id
+        )
+        if record.target.deployment_id
+        else None
+    )
+    return DeliveryRecordView(
+        id=record.target.id,
+        delivery_run_id=record.run.id,
+        deployment_id=record.target.deployment_id,
+        image_build_id=record.run.image_build_id,
+        project_id=record.run.project_id,
+        service_id=record.run.service_id,
+        environment=record.target.environment_name,
+        status=record.public_status,
+        duration_seconds=_duration_seconds(record, deployment),
+        git_branch=record.run.git_branch,
+        commit_sha=record.run.commit_sha,
+        commit_message=record.run.commit_message,
+        github_username=record.run.github_username,
+        github_avatar_url=record.run.github_avatar_url,
+        github_profile_url=record.run.github_profile_url,
+        pushed_at=record.run.pushed_at,
+        error_message=record.target.error_message or record.run.error_message,
+    )
+
+
+@router.get(
+    "/projects/{project_id}/services/{service_id}/delivery-records",
+    response_model=DeliveryRecordsResponse,
+)
+async def list_delivery_records(
+    project_id: str,
+    service_id: str,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=100),
+    branch: list[str] = Query(default=[]),
+    environment: list[str] = Query(default=[]),
+    status: list[str] = Query(default=[]),
+    pushed_from: datetime | None = None,
+    pushed_to: datetime | None = None,
+    deps: DeliveryDependencies = Depends(get_delivery_dependencies),
+) -> DeliveryRecordsResponse:
+    allowed_statuses = {"Ready", "Error", "Running", "Pending", "Canceled"}
+    invalid = set(status) - allowed_statuses
+    if invalid:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unsupported delivery status: {sorted(invalid)[0]}",
+        )
+    result = deps.delivery_service.list_records(
+        project_id,
+        service_id,
+        page=page,
+        page_size=page_size,
+        branches=branch,
+        environments=environment,
+        statuses=status,
+        pushed_from=pushed_from,
+        pushed_to=pushed_to,
+    )
+    return DeliveryRecordsResponse(
+        items=[
+            _record_view(record, deps.delivery_service) for record in result.items
+        ],
+        total=result.total,
+        page=result.page,
+        page_size=result.page_size,
+        facets=DeliveryRecordFacets(
+            branches=result.branches,
+            environments=result.environments,
+        ),
+    )
+
+
+@router.get(
+    "/delivery-records/{delivery_target_id}",
+    response_model=DeliveryRecordDetailView,
+)
+async def get_delivery_record(
+    delivery_target_id: str,
+    deps: DeliveryDependencies = Depends(get_delivery_dependencies),
+) -> DeliveryRecordDetailView:
+    record = deps.delivery_service.get_record(delivery_target_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="delivery record not found")
+    build = (
+        deps.delivery_service.image_build_service.get_build(
+            record.run.image_build_id
+        )
+        if record.run.image_build_id
+        else None
+    )
+    deployment = (
+        deps.delivery_service.deployment_service.get_deployment(
+            record.target.deployment_id
+        )
+        if record.target.deployment_id
+        else None
+    )
+    base = _record_view(record, deps.delivery_service)
+    snapshot = DeploymentSnapshotCodec.public_snapshot(
+        record.run.service_config_snapshot,
+        record.target.environment_config_snapshot,
+    )
+    if deployment is not None:
+        deployment_waiting_reason = ""
+    elif record.public_status == "Error":
+        deployment_waiting_reason = "Deployment was not started because the build failed."
+    elif record.public_status == "Canceled":
+        deployment_waiting_reason = "Deployment was canceled before it started."
+    else:
+        deployment_waiting_reason = "Waiting for the image build to complete."
+    return DeliveryRecordDetailView(
+        **base.model_dump(),
+        github_delivery_id=record.run.github_delivery_id,
+        snapshot=snapshot,
+        build=_image_build_view(build) if build else None,
+        deployment=_deployment_view(deployment) if deployment else None,
+        build_reused=(
+            isinstance(record.run.trigger_payload.get("redeploy"), dict)
+            and record.run.trigger_payload["redeploy"].get("image_strategy")
+            == "reuse_existing"
+        ),
+        actions_locked=(
+            record.public_status in {"Pending", "Running"}
+            or record.run.status in {"Queued", "Running"}
+        ),
+        build_waiting_reason="" if build else "Waiting for the image build to start.",
+        deployment_waiting_reason=deployment_waiting_reason,
+    )
+
+
+@router.post(
+    "/delivery-records/{delivery_target_id}/redeploy",
+    response_model=CreateTaskResponse,
+)
+async def redeploy_delivery_record(
+    delivery_target_id: str,
+    body: RedeployDeliveryRecordRequest,
+    deps: DeliveryDependencies = Depends(get_delivery_dependencies),
+) -> CreateTaskResponse:
+    try:
+        run = deps.delivery_service.redeploy_record(
+            delivery_target_id,
+            image_strategy=body.image_strategy,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+    except DeliveryRecordActive as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    task = deps.task_service.submit(
+        celery_task_name="devops.run_delivery",
+        task_type="delivery",
+        resource_type="delivery-run",
+        resource_id=run.id,
+        payload={
+            "project_id": run.project_id,
+            "service_id": run.service_id,
+            "trigger": "redeploy",
+            "source_delivery_target_id": delivery_target_id,
+            "image_strategy": body.image_strategy,
+        },
+    )
+    return CreateTaskResponse(id=run.targets[0].id, taskId=task.id)
+
+
+@router.delete(
+    "/delivery-records/{delivery_target_id}",
+    status_code=204,
+)
+async def delete_delivery_record(
+    delivery_target_id: str,
+    deps: DeliveryDependencies = Depends(get_delivery_dependencies),
+) -> Response:
+    try:
+        deps.delivery_service.delete_record(delivery_target_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+    except DeliveryRecordActive as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return Response(status_code=204)

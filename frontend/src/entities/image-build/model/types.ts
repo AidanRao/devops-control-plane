@@ -26,6 +26,7 @@ export interface ImageBuild {
   agent_id: string
   git_repository: string
   git_branch: string
+  dockerfile_path: string
   build_context_dir: string
   image_tag: string
   resolved_image: string

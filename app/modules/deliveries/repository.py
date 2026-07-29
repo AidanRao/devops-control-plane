@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import case, delete, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from ...shared.utils import utcnow
-from .domain import DeliveryRun, DeliveryTarget
+from ..deployments.models import deployment_steps, deployments
+from .domain import DeliveryRecord, DeliveryRecordPage, DeliveryRun, DeliveryTarget
 from .models import delivery_runs, delivery_targets
 
 
@@ -51,7 +53,16 @@ class DeliveryRepository:
         commit_sha: str,
         trigger_payload: dict,
         environment_names: list[str],
+        commit_message: str = "",
+        github_username: str = "",
+        github_avatar_url: str = "",
+        github_profile_url: str = "",
+        pushed_at: datetime | None = None,
+        service_config_snapshot: dict | None = None,
+        environment_snapshots: dict[str, dict] | None = None,
     ) -> tuple[DeliveryRun, bool]:
+        captured_at = pushed_at or utcnow()
+        snapshots = environment_snapshots or {}
         run = DeliveryRun(
             id=str(uuid.uuid4()),
             project_id=project_id,
@@ -59,12 +70,20 @@ class DeliveryRepository:
             github_delivery_id=github_delivery_id,
             git_branch=git_branch,
             commit_sha=commit_sha,
+            commit_message=commit_message,
+            github_username=github_username,
+            github_avatar_url=github_avatar_url,
+            github_profile_url=github_profile_url,
+            pushed_at=captured_at,
+            service_config_snapshot=dict(service_config_snapshot or {}),
             trigger_payload=dict(trigger_payload),
             targets=[
                 DeliveryTarget(
                     id=str(uuid.uuid4()),
                     delivery_run_id="",
                     environment_name=name,
+                    environment_config_snapshot=dict(snapshots.get(name) or {}),
+                    snapshot_captured_at=captured_at if snapshots.get(name) else None,
                 )
                 for name in dict.fromkeys(environment_names)
             ],
@@ -87,6 +106,12 @@ class DeliveryRepository:
             "github_delivery_id": run.github_delivery_id,
             "git_branch": run.git_branch,
             "commit_sha": run.commit_sha,
+            "commit_message": run.commit_message,
+            "github_username": run.github_username,
+            "github_avatar_url": run.github_avatar_url,
+            "github_profile_url": run.github_profile_url,
+            "pushed_at": run.pushed_at,
+            "service_config_snapshot": dict(run.service_config_snapshot),
             "trigger_payload": dict(run.trigger_payload),
             "status": run.status,
             "image_build_id": run.image_build_id,
@@ -105,6 +130,174 @@ class DeliveryRepository:
             for target in run.targets:
                 session.execute(delivery_targets.insert().values(**vars(target)))
         return run
+
+    def list_records(
+        self,
+        project_id: str,
+        service_id: str,
+        *,
+        page: int = 1,
+        page_size: int = 10,
+        branches: list[str] | None = None,
+        environments: list[str] | None = None,
+        statuses: list[str] | None = None,
+        pushed_from: datetime | None = None,
+        pushed_to: datetime | None = None,
+    ) -> DeliveryRecordPage:
+        public_status = self._public_status_expression()
+        statement = (
+            select(
+                delivery_targets.c.id.label("target_id"),
+                public_status.label("public_status"),
+            )
+            .select_from(
+                delivery_targets.join(
+                    delivery_runs,
+                    delivery_targets.c.delivery_run_id == delivery_runs.c.id,
+                ).outerjoin(
+                    deployments,
+                    delivery_targets.c.deployment_id == deployments.c.id,
+                )
+            )
+            .where(delivery_runs.c.project_id == project_id)
+            .where(delivery_runs.c.service_id == service_id)
+        )
+        if branches:
+            statement = statement.where(delivery_runs.c.git_branch.in_(branches))
+        if environments:
+            statement = statement.where(
+                delivery_targets.c.environment_name.in_(environments)
+            )
+        if statuses:
+            statement = statement.where(public_status.in_(statuses))
+        if pushed_from:
+            statement = statement.where(delivery_runs.c.pushed_at >= pushed_from)
+        if pushed_to:
+            statement = statement.where(delivery_runs.c.pushed_at <= pushed_to)
+
+        normalized_page = max(1, page)
+        normalized_page_size = min(100, max(1, page_size))
+        ordered = statement.order_by(
+            delivery_runs.c.pushed_at.desc(),
+            delivery_targets.c.id.desc(),
+        )
+        with self.session_factory() as session:
+            total = int(
+                session.execute(
+                    select(func.count()).select_from(statement.subquery())
+                ).scalar_one()
+            )
+            rows = session.execute(
+                ordered.offset((normalized_page - 1) * normalized_page_size).limit(
+                    normalized_page_size
+                )
+            ).mappings().all()
+            items = [
+                self._record_from_target_id(
+                    session,
+                    row["target_id"],
+                    row["public_status"],
+                )
+                for row in rows
+            ]
+            branches_facet = list(
+                session.scalars(
+                    select(delivery_runs.c.git_branch)
+                    .where(delivery_runs.c.project_id == project_id)
+                    .where(delivery_runs.c.service_id == service_id)
+                    .distinct()
+                    .order_by(delivery_runs.c.git_branch)
+                )
+            )
+            environments_facet = list(
+                session.scalars(
+                    select(delivery_targets.c.environment_name)
+                    .select_from(
+                        delivery_targets.join(
+                            delivery_runs,
+                            delivery_targets.c.delivery_run_id == delivery_runs.c.id,
+                        )
+                    )
+                    .where(delivery_runs.c.project_id == project_id)
+                    .where(delivery_runs.c.service_id == service_id)
+                    .distinct()
+                    .order_by(delivery_targets.c.environment_name)
+                )
+            )
+        return DeliveryRecordPage(
+            items=items,
+            total=total,
+            page=normalized_page,
+            page_size=normalized_page_size,
+            branches=branches_facet,
+            environments=environments_facet,
+        )
+
+    def get_record(self, target_id: str) -> DeliveryRecord | None:
+        public_status = self._public_status_expression()
+        with self.session_factory() as session:
+            row = session.execute(
+                select(
+                    delivery_targets.c.id.label("target_id"),
+                    public_status.label("public_status"),
+                )
+                .select_from(
+                    delivery_targets.join(
+                        delivery_runs,
+                        delivery_targets.c.delivery_run_id == delivery_runs.c.id,
+                    ).outerjoin(
+                        deployments,
+                        delivery_targets.c.deployment_id == deployments.c.id,
+                    )
+                )
+                .where(delivery_targets.c.id == target_id)
+            ).mappings().first()
+            if row is None:
+                return None
+            return self._record_from_target_id(
+                session,
+                row["target_id"],
+                row["public_status"],
+            )
+
+    def delete_record(self, target_id: str) -> bool:
+        with self.session_factory.begin() as session:
+            target = session.execute(
+                select(
+                    delivery_targets.c.delivery_run_id,
+                    delivery_targets.c.deployment_id,
+                ).where(delivery_targets.c.id == target_id)
+            ).mappings().first()
+            if target is None:
+                return False
+
+            deployment_id = target["deployment_id"]
+            if deployment_id:
+                session.execute(
+                    delete(deployment_steps).where(
+                        deployment_steps.c.deployment_id == deployment_id
+                    )
+                )
+                session.execute(
+                    delete(deployments).where(deployments.c.id == deployment_id)
+                )
+
+            delivery_run_id = target["delivery_run_id"]
+            session.execute(
+                delete(delivery_targets).where(delivery_targets.c.id == target_id)
+            )
+            remaining_targets = session.scalar(
+                select(func.count())
+                .select_from(delivery_targets)
+                .where(delivery_targets.c.delivery_run_id == delivery_run_id)
+            )
+            if not remaining_targets:
+                session.execute(
+                    delete(delivery_runs).where(
+                        delivery_runs.c.id == delivery_run_id
+                    )
+                )
+            return True
 
     def supersede_queued(
         self,
@@ -167,10 +360,64 @@ class DeliveryRepository:
         return DeliveryRun(
             id=row["id"], project_id=row["project_id"], service_id=row["service_id"],
             github_delivery_id=row["github_delivery_id"], git_branch=row["git_branch"],
-            commit_sha=row["commit_sha"], trigger_payload=dict(row["trigger_payload"] or {}),
+            commit_sha=row["commit_sha"],
+            commit_message=row.get("commit_message") or "",
+            github_username=row.get("github_username") or "",
+            github_avatar_url=row.get("github_avatar_url") or "",
+            github_profile_url=row.get("github_profile_url") or "",
+            pushed_at=row.get("pushed_at") or row["created_at"],
+            service_config_snapshot=dict(row.get("service_config_snapshot") or {}),
+            trigger_payload=dict(row["trigger_payload"] or {}),
             status=row["status"], image_build_id=row["image_build_id"],
             error_message=row["error_message"] or "",
             targets=[DeliveryTarget(**dict(target)) for target in targets],
             created_at=row["created_at"], updated_at=row["updated_at"],
             started_at=row["started_at"], finished_at=row["finished_at"],
         )
+
+    @staticmethod
+    def _public_status_expression():
+        return case(
+            (delivery_targets.c.status == "Succeeded", "Ready"),
+            (
+                or_(
+                    delivery_targets.c.status == "Failed",
+                    delivery_runs.c.status == "Failed",
+                ),
+                "Error",
+            ),
+            (
+                or_(
+                    delivery_targets.c.status == "Skipped",
+                    delivery_runs.c.status == "Superseded",
+                ),
+                "Canceled",
+            ),
+            (
+                or_(
+                    delivery_targets.c.status == "Running",
+                    deployments.c.status == "Running",
+                    delivery_runs.c.status == "Running",
+                ),
+                "Running",
+            ),
+            else_="Pending",
+        )
+
+    def _record_from_target_id(
+        self,
+        session,
+        target_id: str,
+        public_status: str,
+    ) -> DeliveryRecord:
+        target_row = session.execute(
+            select(delivery_targets).where(delivery_targets.c.id == target_id)
+        ).mappings().one()
+        run_row = session.execute(
+            select(delivery_runs).where(
+                delivery_runs.c.id == target_row["delivery_run_id"]
+            )
+        ).mappings().one()
+        run = self._from_row(session, run_row)
+        target = next(item for item in run.targets if item.id == target_id)
+        return DeliveryRecord(run=run, target=target, public_status=public_status)

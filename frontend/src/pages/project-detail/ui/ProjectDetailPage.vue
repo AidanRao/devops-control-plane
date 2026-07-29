@@ -310,7 +310,7 @@ watch(() => props.projectId, load)
 
           <div class="service-meta">
             <div class="meta-item">
-              <span class="meta-label">默认 Agent</span>
+              <span class="meta-label">默认运行机器</span>
               <span class="meta-value">{{ productionEnvironment(service)?.agent_id || '-' }}</span>
             </div>
             <div class="meta-item">

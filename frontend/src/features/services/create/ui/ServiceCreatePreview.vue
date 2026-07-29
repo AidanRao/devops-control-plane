@@ -29,7 +29,7 @@ async function copyCompose() {
       <dl class="service-preview-summary">
         <div><dt>服务名称</dt><dd>{{ form.name || '-' }}</dd></div>
         <div><dt>容器名称</dt><dd>{{ form.containerBaseName || '-' }}</dd></div>
-        <div><dt>默认 Agent</dt><dd>{{ agentName || '-' }}</dd></div>
+        <div><dt>默认运行机器</dt><dd>{{ agentName || '-' }}</dd></div>
         <div><dt>镜像仓库</dt><dd>{{ form.imageRepositoryName || '-' }}</dd></div>
         <div><dt>构建方式</dt><dd>{{ form.buildEnabled ? '从 Git 构建' : '使用已有镜像' }}</dd></div>
         <div><dt>端口</dt><dd>{{ form.ports.filter(row => row.host && row.container).map(row => `${row.host}:${row.container}`).join(', ') || '-' }}</dd></div>

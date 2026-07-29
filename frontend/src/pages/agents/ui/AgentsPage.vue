@@ -6,7 +6,7 @@ import AgentTable from '@/entities/agent/ui/AgentTable.vue'
   <div class="agent-list">
     <main class="agent-list-body">
       <section class="panel">
-        <div class="panel-title">在线 Agent</div>
+        <div class="panel-title">在线机器</div>
         <AgentTable />
       </section>
     </main>

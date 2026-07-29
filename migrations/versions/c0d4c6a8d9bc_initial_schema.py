@@ -304,6 +304,12 @@ def upgrade() -> None:
     sa.Column('github_delivery_id', sa.String(length=100), nullable=False),
     sa.Column('git_branch', sa.String(length=300), nullable=False),
     sa.Column('commit_sha', sa.String(length=80), nullable=False),
+    sa.Column('commit_message', sa.Text(), nullable=False),
+    sa.Column('github_username', sa.String(length=200), nullable=False),
+    sa.Column('github_avatar_url', sa.Text(), nullable=False),
+    sa.Column('github_profile_url', sa.Text(), nullable=False),
+    sa.Column('pushed_at', sa.DateTime(timezone=True), nullable=False),
+    sa.Column('service_config_snapshot', sa.JSON(), nullable=False),
     sa.Column('trigger_payload', sa.JSON(), nullable=False),
     sa.Column('status', sa.String(length=40), nullable=False),
     sa.Column('image_build_id', sa.String(length=64), nullable=True),
@@ -322,6 +328,7 @@ def upgrade() -> None:
         batch_op.create_index(batch_op.f('ix_delivery_runs_service_id'), ['service_id'], unique=False)
         batch_op.create_index(batch_op.f('ix_delivery_runs_status'), ['status'], unique=False)
         batch_op.create_index('ix_delivery_service_branch_status', ['service_id', 'git_branch', 'status'], unique=False)
+        batch_op.create_index('ix_delivery_service_pushed_at', ['service_id', 'pushed_at'], unique=False)
 
     op.create_table('service_environments',
     sa.Column('id', sa.String(length=64), nullable=False),
@@ -367,6 +374,8 @@ def upgrade() -> None:
     sa.Column('environment_name', sa.String(length=80), nullable=False),
     sa.Column('status', sa.String(length=40), nullable=False),
     sa.Column('deployment_id', sa.String(length=64), nullable=True),
+    sa.Column('environment_config_snapshot', sa.JSON(), nullable=False),
+    sa.Column('snapshot_captured_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('error_message', sa.Text(), nullable=False),
     sa.ForeignKeyConstraint(['delivery_run_id'], ['delivery_runs.id'], name=op.f('fk_delivery_targets_delivery_run_id_delivery_runs'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_delivery_targets')),
@@ -385,6 +394,8 @@ def upgrade() -> None:
     sa.Column('image_tag', sa.String(length=200), nullable=False),
     sa.Column('resolved_image', sa.String(length=700), nullable=False),
     sa.Column('delivery_run_id', sa.String(length=64), nullable=True),
+    sa.Column('service_config_snapshot', sa.JSON(), nullable=False),
+    sa.Column('environment_config_snapshot', sa.JSON(), nullable=False),
     sa.Column('status', sa.String(length=40), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
@@ -407,7 +418,12 @@ def upgrade() -> None:
     sa.Column('agent_id', sa.String(length=200), nullable=False),
     sa.Column('git_repository', sa.Text(), nullable=False),
     sa.Column('git_branch', sa.String(length=300), nullable=False),
+    sa.Column('dockerfile_path', sa.Text(), nullable=False),
     sa.Column('build_context_dir', sa.Text(), nullable=False),
+    sa.Column('github_installation_id', sa.Integer(), nullable=False),
+    sa.Column('github_repository_id', sa.Integer(), nullable=False),
+    sa.Column('github_repository_full_name', sa.String(length=300), nullable=False),
+    sa.Column('image_repository_id', sa.String(length=64), nullable=False),
     sa.Column('image_tag', sa.String(length=200), nullable=False),
     sa.Column('resolved_image', sa.String(length=700), nullable=False),
     sa.Column('multi_platform_build_enabled', sa.Boolean(), nullable=False),
@@ -519,6 +535,7 @@ def downgrade() -> None:
 
     op.drop_table('service_environments')
     with op.batch_alter_table('delivery_runs', schema=None) as batch_op:
+        batch_op.drop_index('ix_delivery_service_pushed_at')
         batch_op.drop_index('ix_delivery_service_branch_status')
         batch_op.drop_index(batch_op.f('ix_delivery_runs_status'))
         batch_op.drop_index(batch_op.f('ix_delivery_runs_service_id'))

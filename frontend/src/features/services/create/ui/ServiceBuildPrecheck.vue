@@ -12,15 +12,15 @@ defineProps<{
 const emit = defineEmits<{ check: [] }>()
 
 const groupLabels: Record<string, string> = {
-  agent: 'Agent 检查',
+  agent: '机器检查',
   git: 'Git 检查',
   build: '构建检查',
 }
 const itemLabels: Record<string, string> = {
-  agent_online: 'Agent 是否在线',
-  docker_available: 'Agent Docker 是否可用',
+  agent_online: '机器是否在线',
+  docker_available: '机器 Docker 是否可用',
   buildx_available: '是否支持 buildx',
-  git_accessible: 'Git 仓库是否可被构建 Agent 访问',
+  git_accessible: 'Git 仓库是否可被构建机器访问',
   git_ref_exists: '分支 / Tag 是否存在',
   git_checkout: '代码是否可以正常拉取',
   dockerfile_exists: 'Dockerfile 是否存在',

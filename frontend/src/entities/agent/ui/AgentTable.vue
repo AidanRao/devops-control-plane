@@ -153,7 +153,7 @@ function formatHeartbeat(iso?: string | null) {
       empty-text=" "
     >
       <template #empty>
-        <el-empty v-if="!loading" description="暂无在线 Agent" :image-size="64" />
+        <el-empty v-if="!loading" description="暂无在线机器" :image-size="64" />
       </template>
       <el-table-column width="56" align="center">
         <template #header>

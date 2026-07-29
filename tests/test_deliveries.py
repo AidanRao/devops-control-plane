@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import unittest
+import base64
 from types import SimpleNamespace
 
 import pytest
+from nacl.secret import SecretBox
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -13,8 +15,9 @@ from app.modules.deliveries.repository import DeliveryRepository
 from app.modules.deliveries.service import DeliveryService
 from app.modules.deployments.domain import Deployment
 from app.modules.image_builds.domain import ImageBuild
-from app.modules.services.domain import BranchTracking
+from app.modules.services.domain import BranchTracking, DockerService, ServiceEnvironment
 from app.modules.services.schemas import BranchTrackingPayload
+from app.shared.deployment_snapshots import DeploymentSnapshotCodec
 
 
 @pytest.mark.parametrize(
@@ -76,6 +79,8 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
     def make_service(self, *, build_status="Succeeded", failed_environment=""):
         builds = {}
         deployments = {}
+        build_overrides = []
+        deployment_options = []
 
         class BuildRepository:
             def find_active(self, *_args): return None
@@ -85,7 +90,17 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             repository = BuildRepository()
             service_repository = SimpleNamespace(get_service=lambda _id: SimpleNamespace(id="service-1", build_agent_id="builder"))
             def get_build(self, build_id): return builds.get(build_id)
-            def start_auto_build_from_commit(self, project_id, service_id, git_ref, commit_sha, trigger_payload, delivery_run_id=None):
+            def start_auto_build_from_commit(
+                self,
+                project_id,
+                service_id,
+                git_ref,
+                commit_sha,
+                trigger_payload,
+                delivery_run_id=None,
+                service_override=None,
+            ):
+                build_overrides.append(service_override)
                 build = ImageBuild(
                     id="build-1", project_id=project_id, service_id=service_id,
                     agent_id="builder", git_repository="repo", git_branch=git_ref.removeprefix("refs/heads/"),
@@ -104,7 +119,16 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         class DeployService:
             repository = DeploymentRepository()
             def get_deployment(self, deployment_id): return deployments.get(deployment_id)
-            def start_deployment(self, project_id, service_id, environment_name, image_tag, delivery_run_id=None):
+            def start_deployment(
+                self,
+                project_id,
+                service_id,
+                environment_name,
+                image_tag,
+                delivery_run_id=None,
+                **options,
+            ):
+                deployment_options.append(options)
                 deployment = Deployment(
                     id=f"deploy-{environment_name}", project_id=project_id, service_id=service_id,
                     environment_name=environment_name, target_agent_id=environment_name,
@@ -121,9 +145,12 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         environment_repository = SimpleNamespace(
             get_environment=lambda _service_id, name: self.environments.get(name)
         )
-        return DeliveryService(
+        delivery_service = DeliveryService(
             self.repository, ImageService(), DeployService(), environment_repository
-        ), builds, deployments
+        )
+        delivery_service.test_build_overrides = build_overrides
+        delivery_service.test_deployment_options = deployment_options
+        return delivery_service, builds, deployments
 
     async def test_successful_build_fans_out_to_all_environments(self):
         service, builds, deployments = self.make_service()
@@ -172,3 +199,82 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         first = self.enqueue(service)
         duplicate = self.enqueue(service)
         self.assertEqual(duplicate.id, first.id)
+
+    async def test_snapshot_configuration_drives_queued_build_and_deployment(self):
+        from app.core.config import settings
+
+        encoded_key = base64.b64encode(b"k" * SecretBox.KEY_SIZE).decode("ascii")
+        previous_key = settings.DEPLOYMENT_SNAPSHOT_ENCRYPTION_KEY
+        settings.DEPLOYMENT_SNAPSHOT_ENCRYPTION_KEY = encoded_key
+        try:
+            codec = DeploymentSnapshotCodec(encoded_key)
+            snapshotted_service = DockerService(
+                id="service-1",
+                project_id="project-1",
+                name="api",
+                image_repository_id="repository-1",
+                image_repository="registry.example/acme/api",
+                build_enabled=True,
+                build_agent_id="snapshot-builder",
+                github_installation_id=10,
+                github_repository_id=20,
+                github_repository_full_name="acme/api",
+            )
+            snapshotted_environment = ServiceEnvironment(
+                id="environment-1",
+                project_id="project-1",
+                service_id="service-1",
+                environment_name="production",
+                agent_id="snapshot-agent",
+                container_base_name="api",
+                container_name="project_production_api",
+                env=[
+                    {
+                        "key": "TOKEN",
+                        "value": "snapshot-secret",
+                        "sensitive": True,
+                    }
+                ],
+                branch_tracking=BranchTracking(
+                    enabled=True,
+                    operator="is",
+                    branches=["main"],
+                ),
+            )
+            service_snapshot = codec.service_snapshot(
+                snapshotted_service,
+                image_repository=snapshotted_service.image_repository,
+            )
+            environment_snapshot = codec.environment_snapshot(
+                snapshotted_environment
+            )
+            service, _builds, _deployments = self.make_service()
+            run = service.enqueue_github_delivery(
+                project_id="project-1",
+                service_id="service-1",
+                github_delivery_id="snapshot-delivery",
+                git_branch="main",
+                commit_sha="abc123456",
+                trigger_payload={},
+                environment_names=["production"],
+                service_config_snapshot=service_snapshot,
+                environment_snapshots={"production": environment_snapshot},
+            )
+
+            completed = await service.run(run.id)
+
+            self.assertEqual(completed.status, "Succeeded")
+            self.assertEqual(
+                service.test_build_overrides[0].build_agent_id,
+                "snapshot-builder",
+            )
+            self.assertEqual(
+                service.test_deployment_options[0]["service_config_snapshot"],
+                service_snapshot,
+            )
+            self.assertEqual(
+                service.test_deployment_options[0]["environment_config_snapshot"],
+                environment_snapshot,
+            )
+        finally:
+            settings.DEPLOYMENT_SNAPSHOT_ENCRYPTION_KEY = previous_key

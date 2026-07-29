@@ -33,7 +33,7 @@ describe('service creation wizard', () => {
     const form = createServiceCreateForm()
     expect(validateWizardStep(form, 0)).toBe('请填写服务名称')
     Object.assign(form, { name: 'api', containerBaseName: 'api', imageRepositoryId: 'repo-1' })
-    expect(validateWizardStep(form, 0)).toBe('请选择 production 运行 Agent')
+    expect(validateWizardStep(form, 0)).toBe('请选择 production 运行机器')
     form.agentId = 'agent-1'
     expect(validateWizardStep(form, 0)).toBe('')
   })

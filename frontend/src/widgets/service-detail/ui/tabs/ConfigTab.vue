@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, provide, ref, toRef } from 'vue'
+import { computed, provide, ref, toRef, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import type { DockerService, ServiceEnvironment } from '@/entities/service'
 import type { ProjectNetwork } from '@/entities/project-network'
 import type { ProjectEnvironment } from '@/entities/project'
@@ -39,6 +40,7 @@ const props = defineProps<{
   configForm: ServiceCreateForm
   configDirty: boolean
 }>()
+const route = useRoute()
 
 provide('service-config-dirty', toRef(props, 'configDirty'))
 
@@ -80,6 +82,21 @@ const settingModules = [
   { key: 'health-check', label: 'Health Check' },
   { key: 'build-and-deployment', label: 'Build and Deployment' },
 ] as const
+type SettingModuleKey = typeof settingModules[number]['key']
+
+function routeSettingModule(): SettingModuleKey | null {
+  const requested = typeof route.query.settings === 'string' ? route.query.settings : ''
+  return settingModules.some(module => module.key === requested)
+    ? requested as SettingModuleKey
+    : null
+}
+
+const requestedModule = routeSettingModule()
+if (requestedModule) activeModule.value = requestedModule
+watch(() => route.query.settings, () => {
+  const module = routeSettingModule()
+  if (module) selectModule(module)
+})
 
 const selectedEnvironment = computed(() => {
   return props.serviceEnvironments.find((environment) => environment.environment_name === props.environmentName) ?? null
@@ -250,7 +267,7 @@ async function removeCurrentEnvironment() {
           <div class="environment-management">
             <div class="environment-table-head environment-table-grid">
               <span>Name</span>
-              <span>Running Agent</span>
+              <span>Running Machine</span>
               <span>Container</span>
               <span />
             </div>
@@ -503,7 +520,7 @@ async function removeCurrentEnvironment() {
       v-model:open="createEnvironmentVisible"
       title="创建预发布环境"
       size="lg"
-      description="为当前服务添加一个项目已有的预发布环境，并配置运行 Agent。"
+      description="为当前服务添加一个项目已有的预发布环境，并配置运行机器。"
       :dirty="createEnvironmentDirty"
       confirm-text="创建环境"
       :confirm-disabled="!canCreateEnvironment"
@@ -511,7 +528,7 @@ async function removeCurrentEnvironment() {
     >
       <div class="environment-create-dialog">
         <p class="environment-create-intro">
-          为当前服务添加一个项目已有的预发布环境，并配置它的运行 Agent。
+          为当前服务添加一个项目已有的预发布环境，并配置它的运行机器。
         </p>
 
         <label class="environment-create-label">Environment Name</label>
@@ -560,15 +577,15 @@ async function removeCurrentEnvironment() {
           <div class="environment-create-option environment-agent-option">
             <span class="environment-create-option-icon"><Server :size="18" /></span>
             <div class="environment-create-option-copy">
-              <strong>Running Agent</strong>
-              <span>选择负责运行该环境容器的 Agent。</span>
+              <strong>Running Machine</strong>
+              <span>选择负责运行该环境容器的机器。</span>
             </div>
           </div>
           <div class="environment-create-option-select">
             <ElSelect
               v-model="selectedEnvironmentAgentId"
               filterable
-              placeholder="选择运行 Agent"
+              placeholder="选择运行机器"
             >
               <ElOption
                 v-for="agent in agents"

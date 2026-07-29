@@ -60,7 +60,7 @@ class DockerImageBuildRunner:
             ).format(
                 repo=repo_dir,
                 platforms=shlex.quote(platforms),
-                dockerfile=shlex.quote(service.dockerfile_path),
+                dockerfile=shlex.quote(build.dockerfile_path),
                 image=shlex.quote(build.resolved_image),
                 labels=label_args,
                 context=shlex.quote(build.build_context_dir),
@@ -70,7 +70,7 @@ class DockerImageBuildRunner:
                 "cd {repo} && docker build -f {dockerfile} -t {image} {labels} {context}"
             ).format(
                 repo=repo_dir,
-                dockerfile=shlex.quote(service.dockerfile_path),
+                dockerfile=shlex.quote(build.dockerfile_path),
                 image=shlex.quote(build.resolved_image),
                 labels=label_args,
                 context=shlex.quote(build.build_context_dir),
@@ -88,23 +88,47 @@ class DockerImageBuildRunner:
                 ),
                 "sync GitHub App repository",
             ),
-            (
-                "Checkout branch",
-                "cd {repo} && git checkout {branch}".format(
-                    repo=repo_dir,
-                    branch=shlex.quote(build.git_branch),
-                ),
-            ),
-            (
-                "Pull branch",
-                "cd {repo} && {git_auth} pull --ff-only origin {branch}".format(
-                    repo=repo_dir,
-                    git_auth=git_auth,
-                    branch=shlex.quote(build.git_branch),
-                ),
-                "pull branch with GitHub App credential",
-            ),
         ]
+        if build.trigger_type == "GithubWebhook" and build.commit_sha:
+            commands.extend(
+                [
+                    (
+                        "Checkout commit",
+                        "cd {repo} && git checkout --detach {commit}".format(
+                            repo=repo_dir,
+                            commit=shlex.quote(build.commit_sha),
+                        ),
+                    ),
+                    (
+                        "Verify commit",
+                        "cd {repo} && test \"$(git rev-parse HEAD)\" = {commit}".format(
+                            repo=repo_dir,
+                            commit=shlex.quote(build.commit_sha),
+                        ),
+                    ),
+                ]
+            )
+        else:
+            commands.extend(
+                [
+                    (
+                        "Checkout branch",
+                        "cd {repo} && git checkout {branch}".format(
+                            repo=repo_dir,
+                            branch=shlex.quote(build.git_branch),
+                        ),
+                    ),
+                    (
+                        "Pull branch",
+                        "cd {repo} && {git_auth} pull --ff-only origin {branch}".format(
+                            repo=repo_dir,
+                            git_auth=git_auth,
+                            branch=shlex.quote(build.git_branch),
+                        ),
+                        "pull branch with GitHub App credential",
+                    ),
+                ]
+            )
         if registry_auth:
             commands.append(
                 (
@@ -261,4 +285,3 @@ class DockerImageBuildRunner:
         step.stderr = result.stderr or ""
         step.exit_code = result.exit_code
         step.finished_at = utcnow()
-

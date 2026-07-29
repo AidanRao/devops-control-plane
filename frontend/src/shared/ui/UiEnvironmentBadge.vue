@@ -1,15 +1,24 @@
 <script setup lang="ts">
 import { CircleArrowUp, Layers3 } from 'lucide-vue-next'
 
-defineProps<{
+withDefaults(defineProps<{
   name: string
-}>()
+  current?: boolean
+}>(), {
+  current: false,
+})
 </script>
 
 <template>
   <span
     class="ui-environment-badge"
-    :class="{ 'ui-environment-badge--production': name === 'production' }"
+    :class="{
+      'ui-environment-badge--production': name === 'production',
+      'ui-environment-badge--current': current,
+    }"
+    :aria-label="current ? `${name}, current deployment` : undefined"
+    :data-current-deployment="current || undefined"
+    :title="current ? `Currently running in ${name}` : undefined"
   >
     <CircleArrowUp v-if="name === 'production'" :size="18" aria-hidden="true" />
     <Layers3 v-else :size="16" aria-hidden="true" />
@@ -38,6 +47,13 @@ defineProps<{
 .ui-environment-badge--production {
   color: #18181b;
   border-color: #d4d4d8;
+}
+
+.ui-environment-badge--current {
+  color: #fff;
+  background: #0070f3;
+  border-color: #0070f3;
+  box-shadow: 0 1px 2px rgb(0 112 243 / 24%);
 }
 
 .ui-environment-badge > svg {

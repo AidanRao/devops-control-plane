@@ -29,6 +29,8 @@ deployments = Table(
     Column("image_tag", String(200), nullable=False),
     Column("resolved_image", String(700), nullable=False),
     Column("delivery_run_id", String(64), ForeignKey("delivery_runs.id", ondelete="SET NULL"), nullable=True, index=True),
+    Column("service_config_snapshot", JSON, nullable=False, default=dict),
+    Column("environment_config_snapshot", JSON, nullable=False, default=dict),
     Column("status", String(40), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),

@@ -36,6 +36,8 @@ class Deployment:
     resolved_image: str
     environment_name: str = "production"
     delivery_run_id: Optional[str] = None
+    service_config_snapshot: Dict[str, object] = field(default_factory=dict)
+    environment_config_snapshot: Dict[str, object] = field(default_factory=dict)
     status: str = "Pending"
     steps: List[DeploymentStep] = field(default_factory=list)
     created_at: datetime = field(default_factory=utcnow)

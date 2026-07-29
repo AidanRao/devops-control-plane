@@ -48,6 +48,10 @@ class Settings:
     GITHUB_APP_PRIVATE_KEY: str = os.getenv("GITHUB_APP_PRIVATE_KEY", "")
     GITHUB_APP_WEBHOOK_SECRET: str = os.getenv("GITHUB_APP_WEBHOOK_SECRET", "")
     GITHUB_API_URL: str = os.getenv("GITHUB_API_URL", "https://api.github.com")
+    DEPLOYMENT_SNAPSHOT_ENCRYPTION_KEY: str = os.getenv(
+        "DEPLOYMENT_SNAPSHOT_ENCRYPTION_KEY",
+        "",
+    )
 
     # 浏览器访问本系统的公开根地址，用于 SSO 退出后的 redirect。
     APP_PUBLIC_BASE_URL: str = os.getenv("APP_PUBLIC_BASE_URL", "").rstrip("/")

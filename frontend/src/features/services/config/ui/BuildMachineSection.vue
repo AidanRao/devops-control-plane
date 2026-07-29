@@ -26,7 +26,7 @@ const emit = defineEmits<{
 <template>
   <SettingsCard
     title="Build Machine"
-    description="选择负责拉取代码并执行镜像构建的 Agent。"
+    description="选择负责拉取代码并执行镜像构建的机器。"
     footer-text="构建配置可以在启用前预先完成"
     :editing="editing"
     :saving="saving"
@@ -36,13 +36,13 @@ const emit = defineEmits<{
   >
     <div v-if="!editing" class="build-machine-grid">
       <SettingsField
-        label="构建 Agent"
+        label="构建机器"
         :value="agents.find(agent => agent.device_id === service.build.agent_id)?.remark || service.build.agent_id"
       />
     </div>
     <div v-else class="build-machine-grid">
-      <SettingsFormField label="构建 Agent">
-        <UiSelect v-model="form.buildAgentId" filterable clearable placeholder="选择构建 Agent">
+      <SettingsFormField label="构建机器">
+        <UiSelect v-model="form.buildAgentId" filterable clearable placeholder="选择构建机器">
           <ElOption
             v-for="agent in agents"
             :key="agent.device_id"

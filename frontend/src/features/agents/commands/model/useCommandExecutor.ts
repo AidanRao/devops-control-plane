@@ -189,7 +189,7 @@ export function useCommandExecutor(options: UseCommandExecutorOptions) {
     if (!running.value) return
     lines.value.push({
       kind: 'hint',
-      text: '^C  — tracking stopped. command may still be running on the agent.',
+      text: '^C  — tracking stopped. command may still be running on the machine.',
     })
     finishTracking('[tracking cancelled]', false)
   }

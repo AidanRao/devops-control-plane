@@ -1,17 +1,25 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
+from datetime import datetime
 from typing import Optional
 
+from ...core.config import settings
 from ...shared.utils import utcnow
 from ..deployments.service import DeploymentService
 from ..image_builds.service import ImageBuildService
 from ..services.repository import ServiceEnvironmentRepository
 from .domain import DeliveryRun, DeliveryTarget
 from .repository import DeliveryRepository
+from ...shared.deployment_snapshots import DeploymentSnapshotCodec
 
 
 class DeliveryBusy(RuntimeError):
+    pass
+
+
+class DeliveryRecordActive(RuntimeError):
     pass
 
 
@@ -34,6 +42,126 @@ class DeliveryService:
     def get_run(self, delivery_run_id: str) -> Optional[DeliveryRun]:
         return self.repository.get(delivery_run_id)
 
+    def list_records(
+        self,
+        project_id: str,
+        service_id: str,
+        **filters,
+    ):
+        return self.repository.list_records(project_id, service_id, **filters)
+
+    def get_record(self, target_id: str):
+        return self.repository.get_record(target_id)
+
+    def redeploy_record(
+        self,
+        target_id: str,
+        *,
+        image_strategy: str,
+    ) -> DeliveryRun:
+        record = self.repository.get_record(target_id)
+        if record is None:
+            raise KeyError("delivery record not found")
+        if (
+            record.public_status in {"Pending", "Running"}
+            or record.run.status in {"Queued", "Running"}
+        ):
+            raise DeliveryRecordActive(
+                "pending or running delivery records cannot be redeployed"
+            )
+        if image_strategy not in {"rebuild", "reuse_existing"}:
+            raise ValueError("unsupported redeploy image strategy")
+
+        service = self.image_build_service.service_repository.get_service(
+            record.run.service_id
+        )
+        if service is None or service.project_id != record.run.project_id:
+            raise KeyError("service not found")
+        environment = self.service_environment_repository.get_environment(
+            record.run.service_id,
+            record.target.environment_name,
+        )
+        if environment is None:
+            raise ValueError("service environment does not exist")
+
+        existing_build = None
+        if image_strategy == "reuse_existing":
+            existing_build = (
+                self.image_build_service.get_build(record.run.image_build_id)
+                if record.run.image_build_id
+                else None
+            )
+            if existing_build is None or existing_build.status != "Succeeded":
+                raise ValueError(
+                    "an existing successful image build is required for this redeploy"
+                )
+
+        service_snapshot, environment_snapshots, captured_at = (
+            self.capture_configuration(service, [environment])
+        )
+        trigger_payload = dict(record.run.trigger_payload)
+        trigger_payload["redeploy"] = {
+            "source_delivery_target_id": record.target.id,
+            "source_delivery_run_id": record.run.id,
+            "image_strategy": image_strategy,
+        }
+        run, _created = self.repository.create(
+            project_id=record.run.project_id,
+            service_id=record.run.service_id,
+            github_delivery_id=f"redeploy:{uuid.uuid4()}",
+            git_branch=record.run.git_branch,
+            commit_sha=record.run.commit_sha,
+            trigger_payload=trigger_payload,
+            environment_names=[record.target.environment_name],
+            commit_message=record.run.commit_message,
+            github_username=record.run.github_username,
+            github_avatar_url=record.run.github_avatar_url,
+            github_profile_url=record.run.github_profile_url,
+            pushed_at=captured_at,
+            service_config_snapshot=service_snapshot,
+            environment_snapshots=environment_snapshots,
+        )
+        if existing_build is not None:
+            run.image_build_id = existing_build.id
+            self.repository.save(run)
+        return run
+
+    def delete_record(self, target_id: str) -> None:
+        record = self.repository.get_record(target_id)
+        if record is None:
+            raise KeyError("delivery record not found")
+        if (
+            record.public_status in {"Pending", "Running"}
+            or record.run.status in {"Queued", "Running"}
+        ):
+            raise DeliveryRecordActive(
+                "pending or running delivery records cannot be deleted"
+            )
+        if not self.repository.delete_record(target_id):
+            raise KeyError("delivery record not found")
+
+    def capture_configuration(self, service, environments) -> tuple[dict, dict[str, dict], datetime]:
+        codec = self._snapshot_codec()
+        captured_at = utcnow()
+        image_repository = (
+            self.image_build_service.image_registry_service.resolve_repository_full_name(
+                service.image_repository_id
+            )
+        )
+        service_snapshot = codec.service_snapshot(
+            service,
+            image_repository=image_repository,
+            captured_at=captured_at,
+        )
+        environment_snapshots = {
+            environment.environment_name: codec.environment_snapshot(
+                environment,
+                captured_at=captured_at,
+            )
+            for environment in environments
+        }
+        return service_snapshot, environment_snapshots, captured_at
+
     def enqueue_github_delivery(
         self,
         *,
@@ -44,6 +172,13 @@ class DeliveryService:
         commit_sha: str,
         trigger_payload: dict,
         environment_names: list[str],
+        commit_message: str = "",
+        github_username: str = "",
+        github_avatar_url: str = "",
+        github_profile_url: str = "",
+        pushed_at: datetime | None = None,
+        service_config_snapshot: dict | None = None,
+        environment_snapshots: dict[str, dict] | None = None,
     ) -> DeliveryRun:
         existing = self.repository.find_by_github_delivery(github_delivery_id, service_id)
         if existing is not None:
@@ -56,6 +191,13 @@ class DeliveryService:
             commit_sha=commit_sha,
             trigger_payload=trigger_payload,
             environment_names=environment_names,
+            commit_message=commit_message,
+            github_username=github_username,
+            github_avatar_url=github_avatar_url,
+            github_profile_url=github_profile_url,
+            pushed_at=pushed_at,
+            service_config_snapshot=service_config_snapshot,
+            environment_snapshots=environment_snapshots,
         )
         if created:
             self.repository.supersede_queued(
@@ -71,11 +213,26 @@ class DeliveryService:
             raise KeyError("delivery run not found")
         if run.status in {"Succeeded", "PartiallyFailed", "Failed", "Superseded"}:
             return run
+        service = (
+            self._snapshot_codec().restore_service(run.service_config_snapshot)
+            if run.service_config_snapshot
+            else self.image_build_service.service_repository.get_service(run.service_id)
+        )
+        if service is None:
+            raise KeyError("service not found")
         if run.status == "Queued":
-            service = self.image_build_service.service_repository.get_service(run.service_id)
-            if service is None:
-                raise KeyError("service not found")
-            if self.image_build_service.repository.find_active(service.build_agent_id, service.id):
+            redeploy_metadata = run.trigger_payload.get("redeploy")
+            build_reused = (
+                isinstance(redeploy_metadata, dict)
+                and redeploy_metadata.get("image_strategy") == "reuse_existing"
+            )
+            if (
+                not build_reused
+                and self.image_build_service.repository.find_active(
+                    service.build_agent_id,
+                    service.id,
+                )
+            ):
                 raise DeliveryBusy("another image build is active")
             if not self.repository.try_start(run.id, run.service_id):
                 current = self.repository.get(run.id)
@@ -92,6 +249,11 @@ class DeliveryService:
                 if build is None:
                     raise ValueError("delivery image build not found")
             else:
+                build_options = (
+                    {"service_override": service}
+                    if run.service_config_snapshot
+                    else {}
+                )
                 build = self.image_build_service.start_auto_build_from_commit(
                     run.project_id,
                     run.service_id,
@@ -99,6 +261,7 @@ class DeliveryService:
                     run.commit_sha,
                     run.trigger_payload,
                     delivery_run_id=run.id,
+                    **build_options,
                 )
                 run.image_build_id = build.id
                 self.repository.save(run)
@@ -136,16 +299,21 @@ class DeliveryService:
         for target in run.targets:
             if target.status in {"Succeeded", "Failed", "Skipped"}:
                 continue
-            environment = self.service_environment_repository.get_environment(
-                run.service_id, target.environment_name
-            )
-            if (
-                environment is None
-                or not environment.branch_tracking.matches(run.git_branch)
-            ):
-                target.status = "Skipped"
-                target.error_message = "branch tracking no longer matches"
-                continue
+            if target.environment_config_snapshot:
+                environment = self._snapshot_codec().restore_environment(
+                    target.environment_config_snapshot
+                )
+            else:
+                environment = self.service_environment_repository.get_environment(
+                    run.service_id, target.environment_name
+                )
+                if (
+                    environment is None
+                    or not environment.branch_tracking.matches(run.git_branch)
+                ):
+                    target.status = "Skipped"
+                    target.error_message = "branch tracking no longer matches"
+                    continue
             try:
                 deployment = (
                     self.deployment_service.get_deployment(target.deployment_id)
@@ -153,12 +321,24 @@ class DeliveryService:
                     else None
                 )
                 if deployment is None:
+                    deployment_options = (
+                        {
+                            "service_config_snapshot": run.service_config_snapshot,
+                            "environment_config_snapshot": (
+                                target.environment_config_snapshot
+                            ),
+                        }
+                        if run.service_config_snapshot
+                        and target.environment_config_snapshot
+                        else {}
+                    )
                     deployment = self.deployment_service.start_deployment(
                         run.project_id,
                         run.service_id,
                         target.environment_name,
                         build.image_tag,
                         delivery_run_id=run.id,
+                        **deployment_options,
                     )
                     target.deployment_id = deployment.id
                     self.repository.save(run)
@@ -210,6 +390,10 @@ class DeliveryService:
         run.error_message = "" if run.status == "Succeeded" else self._error_summary(run.targets)
         run.finished_at = utcnow()
         return self.repository.save(run)
+
+    @staticmethod
+    def _snapshot_codec() -> DeploymentSnapshotCodec:
+        return DeploymentSnapshotCodec(settings.DEPLOYMENT_SNAPSHOT_ENCRYPTION_KEY)
 
     @staticmethod
     def _error_summary(targets: list[DeliveryTarget]) -> str:

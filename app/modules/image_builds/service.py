@@ -122,9 +122,14 @@ class ImageBuildService:
             agent_id=service.build_agent_id,
             git_repository=self._github_clone_url(service),
             git_branch=clean_branch,
+            dockerfile_path=service.dockerfile_path,
             build_context_dir=service.build_context_dir,
             image_tag=clean_tag,
             resolved_image=resolved_image,
+            github_installation_id=service.github_installation_id,
+            github_repository_id=service.github_repository_id,
+            github_repository_full_name=service.github_repository_full_name,
+            image_repository_id=service.image_repository_id,
             multi_platform_build_enabled=service.multi_platform_build_enabled,
             build_platforms=service.build_platforms,
             build_timeout_minutes=service.build_timeout_minutes,
@@ -146,8 +151,13 @@ class ImageBuildService:
         commit_sha: str,
         trigger_payload: dict,
         delivery_run_id: str | None = None,
+        service_override: DockerService | None = None,
     ) -> ImageBuild:
-        service = self._require_buildable_service(project_id, service_id)
+        service = service_override or self._require_buildable_service(project_id, service_id)
+        if service.id != service_id or service.project_id != project_id:
+            raise ValueError("delivery service snapshot does not match")
+        if not service.build_enabled:
+            raise ValueError("image build is not enabled")
         clean_commit = commit_sha.strip()
         if not clean_commit or set(clean_commit) == {"0"}:
             raise ValueError("commit sha is required")
@@ -161,8 +171,10 @@ class ImageBuildService:
             lambda: self.repository.max_build_number(service.id),
         )
         image_tag = f"{build_number}-{clean_commit[:7]}"
-        image_repository = self.image_registry_service.resolve_repository_full_name(
-            service.image_repository_id
+        image_repository = service.image_repository or (
+            self.image_registry_service.resolve_repository_full_name(
+                service.image_repository_id
+            )
         )
         build = self.repository.create_build(
             project_id=project_id,
@@ -170,9 +182,14 @@ class ImageBuildService:
             agent_id=service.build_agent_id,
             git_repository=self._github_clone_url(service),
             git_branch=git_ref.removeprefix("refs/heads/"),
+            dockerfile_path=service.dockerfile_path,
             build_context_dir=service.build_context_dir,
             image_tag=image_tag,
             resolved_image=f"{image_repository}:{image_tag}",
+            github_installation_id=service.github_installation_id,
+            github_repository_id=service.github_repository_id,
+            github_repository_full_name=service.github_repository_full_name,
+            image_repository_id=service.image_repository_id,
             multi_platform_build_enabled=service.multi_platform_build_enabled,
             build_platforms=service.build_platforms,
             build_timeout_minutes=service.build_timeout_minutes,
@@ -194,21 +211,35 @@ class ImageBuildService:
         if build.status != "Running":
             return build
 
+        if build.started_at is None:
+            build.started_at = utcnow()
+            build.updated_at = build.started_at
+            self.repository.save_build(build)
+
         service = self.service_repository.get_service(build.service_id)
-        if service is None:
+        if service is None and build.trigger_type != "GithubWebhook":
             build.status = "Failed"
             build.finished_at = utcnow()
             build.updated_at = build.finished_at
             self.repository.save_build(build)
             return build
-        registry_auth = self.image_registry_service.resolve_repository_runtime_auth(
-            service.image_repository_id
+        repository_id = build.image_repository_id or (
+            service.image_repository_id if service is not None else ""
         )
-        credential = self._issue_github_credential(service)
+        registry_auth = self.image_registry_service.resolve_repository_runtime_auth(
+            repository_id
+        )
+        credential = self._issue_build_credential(build, service)
         try:
             await self.runner.run(
                 build,
-                service,
+                service or DockerService(
+                    id=build.service_id,
+                    project_id=build.project_id,
+                    name="",
+                    image_repository_id=repository_id,
+                    dockerfile_path=build.dockerfile_path,
+                ),
                 credential.token,
                 registry_auth,
                 self.repository.save_build,
@@ -247,6 +278,28 @@ class ImageBuildService:
             service.github_installation_id,
             service.github_repository_id,
             service.github_repository_full_name,
+        )
+
+    def _issue_build_credential(
+        self,
+        build: ImageBuild,
+        service: DockerService | None,
+    ):
+        if self.github_credentials is None:
+            raise RuntimeError("GitHub App credential provider is not configured")
+        installation_id = build.github_installation_id or (
+            service.github_installation_id if service else 0
+        )
+        repository_id = build.github_repository_id or (
+            service.github_repository_id if service else 0
+        )
+        repository_full_name = build.github_repository_full_name or (
+            service.github_repository_full_name if service else ""
+        )
+        return self.github_credentials.issue_repository_credential(
+            installation_id,
+            repository_id,
+            repository_full_name,
         )
 
     def _github_clone_url(self, service: DockerService) -> str:

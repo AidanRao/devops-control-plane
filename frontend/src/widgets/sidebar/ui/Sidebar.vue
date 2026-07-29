@@ -26,7 +26,7 @@ const handleToggle = () => {
 const menuItems = [
   { name: 'overview', label: '概览', path: '/', icon: PieChartOutlined },
   { name: 'services', label: '服务', path: '/projects', icon: AppstoreOutlined },
-  { name: 'agents', label: 'Agent', path: '/agents', icon: RobotOutlined },
+  { name: 'agents', label: 'Machines', path: '/agents', icon: RobotOutlined },
   { name: 'image-registries', label: '镜像仓库', path: '/image-registries', icon: Layers },
   { name: 'system-monitor', label: '系统监控', path: '/system-monitor', icon: Activity },
 ]

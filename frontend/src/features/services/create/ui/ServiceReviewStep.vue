@@ -23,7 +23,7 @@ defineProps<{
       <dl class="service-review-grid">
         <div><dt>服务名称</dt><dd>{{ form.name || '-' }}</dd></div>
         <div><dt>容器名称</dt><dd>{{ form.containerBaseName || '-' }}</dd></div>
-        <div><dt>默认 Agent</dt><dd>{{ agentName || '-' }}</dd></div>
+        <div><dt>默认运行机器</dt><dd>{{ agentName || '-' }}</dd></div>
         <div><dt>镜像仓库</dt><dd>{{ form.imageRepositoryName || '-' }}</dd></div>
       </dl>
     </div>
@@ -33,7 +33,7 @@ defineProps<{
       <dl class="service-review-grid">
         <div><dt>构建方式</dt><dd>{{ form.buildEnabled ? '从 Git 构建' : '使用已有镜像' }}</dd></div>
         <template v-if="form.buildEnabled">
-          <div><dt>构建 Agent</dt><dd>{{ buildAgentName || '-' }}</dd></div>
+          <div><dt>构建机器</dt><dd>{{ buildAgentName || '-' }}</dd></div>
           <div><dt>GitHub 仓库</dt><dd>{{ form.githubRepositoryFullName || '-' }}</dd></div>
           <div><dt>Production 分支</dt><dd>{{ form.branchMatchValues[0] || '-' }}</dd></div>
           <div><dt>Dockerfile</dt><dd>{{ form.dockerfilePath || '-' }}</dd></div>

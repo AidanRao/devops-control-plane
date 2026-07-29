@@ -66,7 +66,7 @@ const router = useRouter()
 const route = useRoute()
 const IMAGE_BUILD_PAGE_SIZE = 10
 
-const validTabs = ['overview', 'deploy', 'builds', 'runtime', 'config']
+const validTabs = ['overview', 'deploy', 'delivery', 'builds', 'runtime', 'config']
 const activeTab = computed({
   get: () => (validTabs.includes(route.query.tab as string) ? (route.query.tab as string) : 'overview'),
   set: (value: string) => {
@@ -280,6 +280,13 @@ const runtimeStatusDesc = computed(() => {
 
 const canRestart = computed(() => containerStatus.value?.exists === true)
 const canStop = computed(() => containerStatus.value?.running === true)
+const deliveryEnvironmentStatuses = computed<Record<string, ContainerStatus | null>>(() => {
+  const statuses = { ...environmentStatuses.value }
+  if (containerStatus.value) {
+    statuses[selectedEnvironmentName.value] = containerStatus.value
+  }
+  return statuses
+})
 
 async function load() {
   loading.value = true
@@ -658,7 +665,11 @@ watch(() => route.query.env, () => {
             />
           </ElTabPane>
           <ElTabPane label="Delivery" name="delivery">
-            <DeliveryTab :project-id="projectId" :service-id="serviceId" />
+            <DeliveryTab
+              :project-id="projectId"
+              :service-id="serviceId"
+              :environment-statuses="deliveryEnvironmentStatuses"
+            />
           </ElTabPane>
           <ElTabPane label="构建" name="builds">
             <BuildsTab

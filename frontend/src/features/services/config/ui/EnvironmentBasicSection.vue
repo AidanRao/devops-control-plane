@@ -40,9 +40,9 @@ const emit = defineEmits<{
   >
     <div class="env-machine-form">
       <div class="env-machine-row env-machine-row--vertical">
-        <SettingsFormField label="运行 Agent" wide>
+        <SettingsFormField label="运行机器" wide>
           <template v-if="editing">
-            <UiSelect v-model="form.agentId" filterable placeholder="选择运行 Agent">
+            <UiSelect v-model="form.agentId" filterable placeholder="选择运行机器">
               <ElOption v-for="agent in agents" :key="agent.device_id" :label="agent.remark || agent.device_id" :value="agent.device_id" />
             </UiSelect>
           </template>

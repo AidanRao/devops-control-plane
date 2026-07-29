@@ -5,6 +5,7 @@ import json
 from fastapi import APIRouter, HTTPException, Request
 
 from ...core.config import settings
+from ...shared.deployment_snapshots import SnapshotEncryptionError
 from .github_webhooks import parse_github_push, verify_github_signature
 
 
@@ -87,7 +88,7 @@ async def handle_github_webhook_delivery(
             continue
         environments = delivery_service.service_environment_repository.list_environments(service.id)
         matched = [
-            environment.environment_name
+            environment
             for environment in environments
             if environment.branch_tracking.matches(branch)
         ]
@@ -95,15 +96,29 @@ async def handle_github_webhook_delivery(
             skipped.append({"service_id": service.id, "reason": "no matching environment"})
             continue
         try:
+            service_snapshot, environment_snapshots, captured_at = (
+                delivery_service.capture_configuration(service, matched)
+            )
             run = delivery_service.enqueue_github_delivery(
                 project_id=service.project_id,
                 service_id=service.id,
                 github_delivery_id=delivery_id,
                 git_branch=branch,
                 commit_sha=event.commit_sha,
+                commit_message=event.commit_message,
+                github_username=event.github_username,
+                github_avatar_url=event.github_avatar_url,
+                github_profile_url=event.github_profile_url,
+                pushed_at=captured_at,
+                service_config_snapshot=service_snapshot,
+                environment_snapshots=environment_snapshots,
                 trigger_payload=event.audit_payload,
-                environment_names=matched,
+                environment_names=[
+                    environment.environment_name for environment in matched
+                ],
             )
+        except SnapshotEncryptionError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
         except ValueError as exc:
             skipped.append({"service_id": service.id, "reason": str(exc)})
             continue

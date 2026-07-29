@@ -34,8 +34,8 @@ function selectRepository(repositoryId: string) {
         <small>项目内用于识别该服务的名称。</small>
       </label>
       <label class="service-create-field">
-        <span>production 运行 Agent <em>*</em></span>
-        <ElSelect v-model="form.agentId" filterable :disabled="disabled" placeholder="选择运行 Agent">
+        <span>production 运行机器 <em>*</em></span>
+        <ElSelect v-model="form.agentId" filterable :disabled="disabled" placeholder="选择运行机器">
           <ElOption
             v-for="agent in agents"
             :key="agent.device_id"

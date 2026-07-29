@@ -60,7 +60,7 @@ const routes: RouteRecordRaw[] = [
       props: true,
     },
     {
-      path: '/delivery-runs/:deliveryRunId',
+      path: '/delivery-records/:deliveryTargetId',
       name: 'delivery-detail',
       component: DeliveryDetailPage,
       props: true,

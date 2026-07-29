@@ -40,6 +40,11 @@ class ImageBuild:
     build_context_dir: str
     image_tag: str
     resolved_image: str
+    dockerfile_path: str = "Dockerfile"
+    github_installation_id: int = 0
+    github_repository_id: int = 0
+    github_repository_full_name: str = ""
+    image_repository_id: str = ""
     multi_platform_build_enabled: bool = False
     build_platforms: List[str] = field(default_factory=list)
     build_timeout_minutes: int = 10

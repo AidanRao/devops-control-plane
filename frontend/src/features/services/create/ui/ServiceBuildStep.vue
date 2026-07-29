@@ -61,8 +61,8 @@ watch(
 
     <div v-if="form.buildEnabled" class="service-create-field-grid service-create-field-grid--build">
       <label class="service-create-field">
-        <span>构建 Agent <em>*</em></span>
-        <ElSelect v-model="form.buildAgentId" filterable :disabled="disabled" placeholder="选择构建 Agent">
+        <span>构建机器 <em>*</em></span>
+        <ElSelect v-model="form.buildAgentId" filterable :disabled="disabled" placeholder="选择构建机器">
           <ElOption
             v-for="agent in agents"
             :key="agent.device_id"

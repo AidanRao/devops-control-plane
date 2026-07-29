@@ -12,6 +12,12 @@ delivery_runs = Table(
     Column("github_delivery_id", String(100), nullable=False),
     Column("git_branch", String(300), nullable=False),
     Column("commit_sha", String(80), nullable=False),
+    Column("commit_message", Text, nullable=False, default=""),
+    Column("github_username", String(200), nullable=False, default=""),
+    Column("github_avatar_url", Text, nullable=False, default=""),
+    Column("github_profile_url", Text, nullable=False, default=""),
+    Column("pushed_at", DateTime(timezone=True), nullable=False),
+    Column("service_config_snapshot", JSON, nullable=False, default=dict),
     Column("trigger_payload", JSON, nullable=False, default=dict),
     Column("status", String(40), nullable=False, index=True),
     Column("image_build_id", String(64), nullable=True),
@@ -22,6 +28,7 @@ delivery_runs = Table(
     Column("finished_at", DateTime(timezone=True), nullable=True),
     UniqueConstraint("github_delivery_id", "service_id", name="uq_delivery_github_service"),
     Index("ix_delivery_service_branch_status", "service_id", "git_branch", "status"),
+    Index("ix_delivery_service_pushed_at", "service_id", "pushed_at"),
 )
 
 delivery_targets = Table(
@@ -32,6 +39,8 @@ delivery_targets = Table(
     Column("environment_name", String(80), nullable=False),
     Column("status", String(40), nullable=False),
     Column("deployment_id", String(64), nullable=True),
+    Column("environment_config_snapshot", JSON, nullable=False, default=dict),
+    Column("snapshot_captured_at", DateTime(timezone=True), nullable=True),
     Column("error_message", Text, nullable=False, default=""),
     UniqueConstraint("delivery_run_id", "environment_name", name="uq_delivery_target_environment"),
 )

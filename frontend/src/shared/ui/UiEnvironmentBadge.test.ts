@@ -23,4 +23,15 @@ describe('UiEnvironmentBadge', () => {
     expect(wrapper.find('svg').exists()).toBe(true)
     expect(wrapper.text()).toBe('preview')
   })
+
+  it('highlights the environment for the currently running deployment', () => {
+    const wrapper = mount(UiEnvironmentBadge, {
+      props: { name: 'production', current: true },
+    })
+
+    expect(wrapper.classes()).toContain('ui-environment-badge--current')
+    expect(wrapper.attributes('data-current-deployment')).toBe('true')
+    expect(wrapper.attributes('aria-label')).toBe('production, current deployment')
+    expect(wrapper.attributes('title')).toBe('Currently running in production')
+  })
 })

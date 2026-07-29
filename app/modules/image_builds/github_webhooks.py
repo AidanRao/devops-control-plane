@@ -13,6 +13,10 @@ class GitHubPushEvent:
     commit_sha: str
     installation_id: int
     repository_id: int
+    commit_message: str
+    github_username: str
+    github_avatar_url: str
+    github_profile_url: str
     audit_payload: dict[str, object]
 
 
@@ -31,6 +35,7 @@ def parse_github_push(
     repository = payload.get("repository") or {}
     installation = payload.get("installation") or {}
     sender = payload.get("sender") or {}
+    head_commit = payload.get("head_commit") or {}
     full_name = str(repository.get("full_name") or "")
     clone_url = str(repository.get("clone_url") or "")
     ssh_url = str(repository.get("ssh_url") or "")
@@ -43,6 +48,10 @@ def parse_github_push(
         commit_sha=after,
         installation_id=int(installation.get("id") or 0),
         repository_id=int(repository.get("id") or 0),
+        commit_message=str(head_commit.get("message") or ""),
+        github_username=str(sender.get("login") or ""),
+        github_avatar_url=str(sender.get("avatar_url") or ""),
+        github_profile_url=str(sender.get("html_url") or ""),
         audit_payload={
             "delivery_id": delivery_id,
             "event": event_name,
@@ -52,5 +61,8 @@ def parse_github_push(
             "ref": ref,
             "after": after,
             "sender_login": str(sender.get("login") or ""),
+            "sender_avatar_url": str(sender.get("avatar_url") or ""),
+            "sender_profile_url": str(sender.get("html_url") or ""),
+            "commit_message": str(head_commit.get("message") or ""),
         },
     )

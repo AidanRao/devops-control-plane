@@ -115,12 +115,23 @@ onBeforeUnmount(stopPolling)
       <el-descriptions :column="2" border size="small">
         <el-descriptions-item label="镜像">{{ deployment.resolved_image }}</el-descriptions-item>
         <el-descriptions-item label="Delivery">
-          <ElButton v-if="deployment.delivery_run_id" link type="primary" @click="router.push({ name: 'delivery-detail', params: { deliveryRunId: deployment.delivery_run_id } })">查看流程</ElButton>
+          <ElButton
+            v-if="deployment.delivery_run_id"
+            link
+            type="primary"
+            @click="router.push({
+              name: 'service-detail',
+              params: { projectId: deployment.project_id, serviceId: deployment.service_id },
+              query: { tab: 'delivery' },
+            })"
+          >
+            查看自动部署
+          </ElButton>
           <span v-else>-</span>
         </el-descriptions-item>
         <el-descriptions-item label="Tag">{{ deployment.image_tag }}</el-descriptions-item>
         <el-descriptions-item label="容器">{{ deployment.container_name }}</el-descriptions-item>
-        <el-descriptions-item label="Agent">{{ deployment.target_agent_id }}</el-descriptions-item>
+        <el-descriptions-item label="Running Machine">{{ deployment.target_agent_id }}</el-descriptions-item>
         <el-descriptions-item label="开始">{{ deployment.started_at || '-' }}</el-descriptions-item>
         <el-descriptions-item label="结束">{{ deployment.finished_at || '-' }}</el-descriptions-item>
       </el-descriptions>

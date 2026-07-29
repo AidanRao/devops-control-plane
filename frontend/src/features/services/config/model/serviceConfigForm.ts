@@ -431,7 +431,7 @@ export function serviceConfigFormToEnvironmentPayload(form: ServiceEnvironmentFo
   }
 
   if (!payload.agent_id || !payload.container_base_name) {
-    throw new Error('Agent 和容器名不能为空')
+    throw new Error('运行机器和容器名不能为空')
   }
   if (!Number.isInteger(Number(payload.memory_limit_mb)) || Number(payload.memory_limit_mb) < 0) {
     throw new Error('最大内存不能小于 0')

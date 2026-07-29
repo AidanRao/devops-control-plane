@@ -19,5 +19,5 @@ features:
     details: 管理镜像仓库、命名空间与版本，追踪镜像构建状态。
   - icon: 📈
     title: 运行观测
-    details: 查看 Agent、系统资源、部署流程和服务运行日志。
+    details: 查看机器、系统资源、部署流程和服务运行日志。
 ---

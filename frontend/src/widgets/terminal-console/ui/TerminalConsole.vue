@@ -325,7 +325,7 @@ defineExpose({
       <span class="dot dot--yellow" />
       <span class="dot dot--green" />
       <span class="chrome-title">
-        <span class="chrome-host">agent@{{ deviceId }}</span>
+        <span class="chrome-host">machine@{{ deviceId }}</span>
         <span class="chrome-tag" :class="isOpen ? 'chrome-tag--live' : 'chrome-tag--idle'">
           {{ statusLabel }}
         </span>

@@ -34,6 +34,8 @@ class DeploymentRepository(Protocol):
         image_tag: str,
         resolved_image: str,
         delivery_run_id: Optional[str] = None,
+        service_config_snapshot: Optional[dict] = None,
+        environment_config_snapshot: Optional[dict] = None,
         status: str = "Pending",
     ) -> Deployment:
         ...
@@ -85,6 +87,8 @@ class PostgresDeploymentRepository:
                     image_tag=deployment.image_tag,
                     resolved_image=deployment.resolved_image,
                     delivery_run_id=deployment.delivery_run_id,
+                    service_config_snapshot=dict(deployment.service_config_snapshot),
+                    environment_config_snapshot=dict(deployment.environment_config_snapshot),
                     status=deployment.status,
                     created_at=deployment.created_at,
                     updated_at=deployment.updated_at,
@@ -125,6 +129,8 @@ class PostgresDeploymentRepository:
         image_tag: str,
         resolved_image: str,
         delivery_run_id: Optional[str] = None,
+        service_config_snapshot: Optional[dict] = None,
+        environment_config_snapshot: Optional[dict] = None,
         status: str = "Pending",
     ) -> Deployment:
         deployment = Deployment(
@@ -137,6 +143,8 @@ class PostgresDeploymentRepository:
             image_tag=image_tag,
             resolved_image=resolved_image,
             delivery_run_id=delivery_run_id,
+            service_config_snapshot=dict(service_config_snapshot or {}),
+            environment_config_snapshot=dict(environment_config_snapshot or {}),
             status=status,
         )
         return self.save_deployment(deployment)
@@ -167,6 +175,10 @@ class PostgresDeploymentRepository:
             image_tag=row["image_tag"],
             resolved_image=row["resolved_image"],
             delivery_run_id=row.get("delivery_run_id"),
+            service_config_snapshot=dict(row.get("service_config_snapshot") or {}),
+            environment_config_snapshot=dict(
+                row.get("environment_config_snapshot") or {}
+            ),
             status=row["status"],
             steps=[self._step(step_row) for step_row in step_rows],
             created_at=row["created_at"],

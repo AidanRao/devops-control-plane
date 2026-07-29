@@ -30,6 +30,7 @@ class ImageBuildView(BaseModel):
     agent_id: str
     git_repository: str
     git_branch: str
+    dockerfile_path: str = "Dockerfile"
     build_context_dir: str
     image_tag: str
     resolved_image: str

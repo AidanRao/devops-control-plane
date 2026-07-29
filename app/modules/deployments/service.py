@@ -13,6 +13,8 @@ from ..services.domain import DockerService
 from ..services.repository import ServiceEnvironmentRepository, ServiceRepository
 from .domain import Deployment
 from .repository import DeploymentRepository
+from ...shared.deployment_snapshots import DeploymentSnapshotCodec
+from ...core.config import settings
 from ...shared.utils import utcnow
 
 if TYPE_CHECKING:
@@ -57,14 +59,32 @@ class DeploymentService:
         environment_name: str,
         image_tag: Optional[str] = None,
         delivery_run_id: Optional[str] = None,
+        service_config_snapshot: Optional[dict] = None,
+        environment_config_snapshot: Optional[dict] = None,
     ) -> Deployment:
         if image_tag is None:
             raise ValueError("environment and image tag are required")
         if self.project_repository.get_project(project_id) is None:
             raise KeyError("project not found")
-        service = self.service_repository.get_service(service_id)
-        if service is None or service.project_id != project_id:
+        persisted_service = self.service_repository.get_service(service_id)
+        if persisted_service is None or persisted_service.project_id != project_id:
             raise KeyError("service not found")
+
+        if service_config_snapshot and environment_config_snapshot:
+            codec = self._snapshot_codec()
+            service = codec.restore_service(service_config_snapshot)
+            service_environment = codec.restore_environment(
+                environment_config_snapshot
+            )
+            if (
+                service.id != service_id
+                or service.project_id != project_id
+                or service_environment.service_id != service_id
+            ):
+                raise ValueError("delivery configuration snapshot does not match")
+        else:
+            service = persisted_service
+            service_environment = None
 
         clean_environment_name = slugify_name(environment_name)
         clean_tag = image_tag.strip()
@@ -73,20 +93,26 @@ class DeploymentService:
         if "/" in clean_tag or ":" in clean_tag:
             raise ValueError("image tag must not include a repository or ':'")
 
-        service_environment = self.service_environment_repository.get_environment(
-            service_id,
-            clean_environment_name,
+        service_environment = service_environment or (
+            self.service_environment_repository.get_environment(
+                service_id,
+                clean_environment_name,
+            )
         )
         if service_environment is None:
             raise ValueError("service environment does not exist")
+        if service_environment.environment_name != clean_environment_name:
+            raise ValueError("delivery environment snapshot does not match")
 
         if self.repository.find_active(service_environment.agent_id, service_environment.container_name):
             raise ValueError("deployment already running for this agent and container")
         if not self.agent_online(service_environment.agent_id):
             raise ValueError("agent is offline")
 
-        image_repository = self.image_registry_service.resolve_repository_full_name(
-            service.image_repository_id
+        image_repository = service.image_repository or (
+            self.image_registry_service.resolve_repository_full_name(
+                service.image_repository_id
+            )
         )
         resolved_image = f"{image_repository}:{clean_tag}"
         deployment = self.repository.create_deployment(
@@ -98,6 +124,8 @@ class DeploymentService:
             image_tag=clean_tag,
             resolved_image=resolved_image,
             delivery_run_id=delivery_run_id,
+            service_config_snapshot=service_config_snapshot,
+            environment_config_snapshot=environment_config_snapshot,
             status="Pending",
         )
         self.repository.save_deployment(deployment)
@@ -110,11 +138,26 @@ class DeploymentService:
         if deployment.status != "Running":
             return deployment
 
-        service = self.service_repository.get_service(deployment.service_id)
-        service_environment = self.service_environment_repository.get_environment(
-            deployment.service_id,
-            deployment.environment_name,
-        )
+        if deployment.started_at is None:
+            deployment.started_at = utcnow()
+            deployment.updated_at = deployment.started_at
+            self.repository.save_deployment(deployment)
+
+        if (
+            deployment.service_config_snapshot
+            and deployment.environment_config_snapshot
+        ):
+            codec = self._snapshot_codec()
+            service = codec.restore_service(deployment.service_config_snapshot)
+            service_environment = codec.restore_environment(
+                deployment.environment_config_snapshot
+            )
+        else:
+            service = self.service_repository.get_service(deployment.service_id)
+            service_environment = self.service_environment_repository.get_environment(
+                deployment.service_id,
+                deployment.environment_name,
+            )
         if service is None or service_environment is None:
             deployment.status = "Failed"
             deployment.finished_at = utcnow()
@@ -141,3 +184,6 @@ class DeploymentService:
             self.repository.save_deployment(deployment)
         return deployment
 
+    @staticmethod
+    def _snapshot_codec() -> DeploymentSnapshotCodec:
+        return DeploymentSnapshotCodec(settings.DEPLOYMENT_SNAPSHOT_ENCRYPTION_KEY)

@@ -1,65 +1,1368 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElButton, ElDescriptions, ElDescriptionsItem, ElTable, ElTableColumn, ElTag } from 'element-plus'
-import { fetchDeliveryRun, type DeliveryRun } from '@/entities/delivery'
+import { ElButton, ElCollapse, ElCollapseItem } from 'element-plus'
+import {
+  ArrowLeft,
+  Box,
+  CheckCircle2,
+  CircleAlert,
+  Clock3,
+  GitBranch,
+  GitCommitHorizontal,
+  LoaderCircle,
+  MoreHorizontal,
+  RefreshCcw,
+  RefreshCw,
+  Server,
+  Settings2,
+  Trash2,
+} from 'lucide-vue-next'
+import {
+  deleteDeliveryRecord,
+  fetchDeliveryRecord,
+  redeployDeliveryRecord,
+  type DeliveryRecordDetail,
+  type DeliveryRecordStatus,
+  type RedeployImageStrategy,
+} from '@/entities/delivery'
+import { fetchAgents, type AgentInfo } from '@/entities/agent'
+import type { DeploymentStep } from '@/entities/deployment'
+import type { ImageBuildStep } from '@/entities/image-build'
+import {
+  imageAddress,
+  machineDisplayName,
+} from '../model/deliveryDetail'
+import { getErrorMessage } from '@/shared/lib/errors'
+import { formatDateTime } from '@/shared/lib/time'
+import { confirm, notify } from '@/shared/lib/uiFeedback'
+import {
+  UiButton,
+  UiEnvironmentBadge,
+  UiMenu,
+  UiMenuItem,
+  UiModal,
+} from '@/shared/ui'
 
-const props = defineProps<{ deliveryRunId: string }>()
+const props = defineProps<{ deliveryTargetId: string }>()
 const router = useRouter()
-const run = ref<DeliveryRun | null>(null)
+const record = ref<DeliveryRecordDetail | null>(null)
+const machines = ref<AgentInfo[]>([])
 const loading = ref(false)
-let timer: number | undefined
-const active = (status: string) => ['Queued', 'Running'].includes(status)
-const type = (status: string) => status === 'Succeeded' ? 'success' : status === 'Failed' ? 'danger' : status === 'PartiallyFailed' ? 'warning' : 'info'
+const actionBusy = ref(false)
+const redeployOpen = ref(false)
+const imageStrategy = ref<RedeployImageStrategy>('rebuild')
+const expanded = ref<string[]>([])
+let pollingTimer: number | undefined
 
-async function load() {
+const serviceSnapshot = computed(() => record.value?.snapshot.service ?? {})
+const environmentSnapshot = computed(() => record.value?.snapshot.environment ?? {})
+const buildSnapshot = computed<Record<string, any>>(
+  () => serviceSnapshot.value.build ?? {},
+)
+const healthSnapshot = computed<Record<string, any>>(
+  () => serviceSnapshot.value.health_check ?? {},
+)
+const canReuseImage = computed(
+  () => record.value?.build?.status === 'Succeeded'
+    && Boolean(record.value.build.resolved_image),
+)
+const actionsLocked = computed(
+  () => Boolean(record.value?.actions_locked)
+    || isActive(record.value?.status),
+)
+
+function isActive(status?: DeliveryRecordStatus) {
+  return status === 'Pending' || status === 'Running'
+}
+
+function syncPolling() {
+  if (actionsLocked.value && pollingTimer === undefined) {
+    pollingTimer = window.setInterval(() => void load(false), 2000)
+  } else if (!actionsLocked.value && pollingTimer !== undefined) {
+    window.clearInterval(pollingTimer)
+    pollingTimer = undefined
+  }
+}
+
+async function load(showLoading = true) {
   if (loading.value) return
-  loading.value = true
+  if (showLoading) loading.value = true
   try {
-    run.value = await fetchDeliveryRun(props.deliveryRunId)
-    if (!active(run.value.status) && timer !== undefined) { clearInterval(timer); timer = undefined }
-  } finally { loading.value = false }
+    record.value = await fetchDeliveryRecord(props.deliveryTargetId)
+    syncPolling()
+  } finally {
+    if (showLoading) loading.value = false
+  }
 }
-function back() {
-  if (!run.value) return router.push({ name: 'projects' })
-  return router.push({ name: 'service-detail', params: { projectId: run.value.project_id, serviceId: run.value.service_id } })
+
+async function loadMachines() {
+  try {
+    machines.value = await fetchAgents()
+  } catch {
+    machines.value = []
+  }
 }
-onMounted(() => { void load(); timer = window.setInterval(load, 2000) })
-onBeforeUnmount(() => { if (timer !== undefined) clearInterval(timer) })
+
+async function refresh() {
+  await Promise.all([load(), loadMachines()])
+}
+
+function goBack() {
+  if (!record.value) {
+    router.push({ name: 'projects' })
+    return
+  }
+  router.push({
+    name: 'service-detail',
+    params: {
+      projectId: record.value.project_id,
+      serviceId: record.value.service_id,
+    },
+    query: { tab: 'delivery' },
+  })
+}
+
+function formatDuration(seconds?: number | null) {
+  if (seconds === null || seconds === undefined) return '—'
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const remaining = seconds % 60
+  if (hours) return `${hours}h ${minutes}m ${remaining}s`
+  if (minutes) return `${minutes}m ${remaining}s`
+  return `${remaining}s`
+}
+
+function formatStepDuration(step: ImageBuildStep | DeploymentStep) {
+  if (!step.started_at || !step.finished_at) return ''
+  const seconds = Math.max(
+    0,
+    Math.round((new Date(step.finished_at).getTime() - new Date(step.started_at).getTime()) / 1000),
+  )
+  return formatDuration(seconds)
+}
+
+function formatPipelineDuration(item?: {
+  started_at?: string | null
+  finished_at?: string | null
+} | null) {
+  if (!item?.started_at || !item.finished_at) return '—'
+  const seconds = Math.max(
+    0,
+    Math.round((new Date(item.finished_at).getTime() - new Date(item.started_at).getTime()) / 1000),
+  )
+  return formatDuration(seconds)
+}
+
+function stepOutput(step: ImageBuildStep | DeploymentStep) {
+  const deploymentStep = step as DeploymentStep
+  return [
+    step.command && `$ ${step.command}`,
+    step.stdout,
+    step.stderr,
+    deploymentStep.result_message,
+  ].filter(Boolean).join('\n\n')
+}
+
+function statusIcon(status: string) {
+  if (status === 'Ready' || status === 'Succeeded') return CheckCircle2
+  if (status === 'Error' || status === 'Failed') return CircleAlert
+  if (status === 'Running') return LoaderCircle
+  return Clock3
+}
+
+function statusClass(status: string) {
+  return `status-${status.toLowerCase()}`
+}
+
+function snapshotList(value: unknown) {
+  return Array.isArray(value) ? value : []
+}
+
+function machineLabel(machineId?: string | null) {
+  return machineDisplayName(machineId, machines.value)
+}
+
+function buildStatusText() {
+  if (!record.value?.build) return 'Pending'
+  if (record.value.build_reused) return 'Reused existing image'
+  if (record.value.build.status === 'Succeeded') {
+    return formatPipelineDuration(record.value.build)
+  }
+  return record.value.build.status
+}
+
+function deploymentStatusText() {
+  if (!record.value?.deployment) {
+    return record.value?.status === 'Error' ? 'Not started' : 'Pending'
+  }
+  if (record.value.deployment.status === 'Succeeded') {
+    return formatPipelineDuration(record.value.deployment)
+  }
+  return record.value.deployment.status
+}
+
+function openRedeploy() {
+  if (!record.value || actionsLocked.value) return
+  imageStrategy.value = 'rebuild'
+  redeployOpen.value = true
+}
+
+async function submitRedeploy() {
+  if (!record.value || actionBusy.value) return
+  actionBusy.value = true
+  try {
+    const result = await redeployDeliveryRecord(
+      record.value.id,
+      imageStrategy.value,
+    )
+    redeployOpen.value = false
+    notify.success('Redeployment started')
+    await router.push({
+      name: 'delivery-detail',
+      params: { deliveryTargetId: result.id },
+    })
+  } catch (error) {
+    notify.error(getErrorMessage(error, 'Failed to start redeployment'))
+  } finally {
+    actionBusy.value = false
+  }
+}
+
+async function removeRecord() {
+  if (!record.value || actionsLocked.value || actionBusy.value) return
+  const accepted = await confirm({
+    title: 'Delete deployment record?',
+    description: 'This removes the deployment history and execution details. It will not stop or delete the running container.',
+    confirmText: 'Delete',
+    cancelText: 'Cancel',
+    tone: 'danger',
+  })
+  if (!accepted || !record.value) return
+  actionBusy.value = true
+  try {
+    await deleteDeliveryRecord(record.value.id)
+    notify.success('Deployment record deleted')
+    goBack()
+  } catch (error) {
+    notify.error(getErrorMessage(error, 'Failed to delete deployment record'))
+  } finally {
+    actionBusy.value = false
+  }
+}
+
+watch(() => props.deliveryTargetId, () => void load())
+onMounted(() => void refresh())
+onBeforeUnmount(() => {
+  if (pollingTimer !== undefined) window.clearInterval(pollingTimer)
+})
 </script>
 
 <template>
-  <div class="delivery-detail">
-    <header><ElButton @click="back">返回服务</ElButton><div><h1>Delivery Run</h1><p>{{ run?.git_branch }} · {{ run?.commit_sha.slice(0, 7) }}</p></div><ElButton :loading="loading" @click="load">刷新</ElButton></header>
-    <section v-if="run" class="panel">
-      <ElTag :type="type(run.status)" effect="dark">{{ run.status }}</ElTag>
-      <ElDescriptions :column="2" border class="summary">
-        <ElDescriptionsItem label="分支">{{ run.git_branch }}</ElDescriptionsItem>
-        <ElDescriptionsItem label="Commit"><span class="mono">{{ run.commit_sha }}</span></ElDescriptionsItem>
-        <ElDescriptionsItem label="构建">
-          <ElButton v-if="run.image_build_id" link type="primary" @click="router.push({ name: 'image-build-detail', params: { buildId: run.image_build_id } })">{{ run.image_build_id }}</ElButton><span v-else>-</span>
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="GitHub Delivery"><span class="mono">{{ run.github_delivery_id }}</span></ElDescriptionsItem>
-        <ElDescriptionsItem label="开始">{{ run.started_at || '-' }}</ElDescriptionsItem>
-        <ElDescriptionsItem label="结束">{{ run.finished_at || '-' }}</ElDescriptionsItem>
-        <ElDescriptionsItem v-if="run.error_message" label="结果" :span="2">{{ run.error_message }}</ElDescriptionsItem>
-      </ElDescriptions>
+  <main class="delivery-detail-page">
+    <div class="page-toolbar">
+      <ElButton text @click="goBack">
+        <ArrowLeft :size="17" />
+        Back to deployments
+      </ElButton>
+      <ElButton :loading="loading" @click="refresh">
+        <RefreshCw :size="15" />
+        Refresh
+      </ElButton>
+    </div>
+
+    <template v-if="record">
+      <section class="details-card">
+        <header class="details-card__header">
+          <h1>Deployment Details</h1>
+          <UiMenu trigger-label="Deployment actions">
+            <template #trigger>
+              <button
+                class="details-actions-menu"
+                type="button"
+                aria-label="Deployment actions"
+                :disabled="actionBusy"
+              >
+                <MoreHorizontal :size="19" />
+              </button>
+            </template>
+            <UiMenuItem
+              :disabled="actionsLocked || actionBusy"
+              @select="openRedeploy"
+            >
+              <RefreshCcw :size="16" />
+              Redeploy
+            </UiMenuItem>
+            <UiMenuItem
+              danger
+              :disabled="actionsLocked || actionBusy"
+              @select="removeRecord"
+            >
+              <Trash2 :size="16" />
+              Delete
+            </UiMenuItem>
+          </UiMenu>
+        </header>
+
+        <div class="summary-grid">
+          <div class="summary-item">
+            <span class="summary-label">Created</span>
+            <div class="created-user">
+              <span class="avatar-stack">
+                <span class="avatar-fallback">
+                  {{ (record.github_username || '?').slice(0, 2).toUpperCase() }}
+                </span>
+                <img
+                  v-if="record.github_avatar_url"
+                  :src="record.github_avatar_url"
+                  :alt="`${record.github_username} avatar`"
+                  @error="($event.currentTarget as HTMLImageElement).remove()"
+                >
+              </span>
+              <div>
+                <strong>{{ record.github_username || 'GitHub' }}</strong>
+                <span>{{ formatDateTime(record.pushed_at) }}</span>
+              </div>
+            </div>
+          </div>
+          <div class="summary-item">
+            <span class="summary-label">Status</span>
+            <span class="inline-status" :class="statusClass(record.status)">
+              <span class="status-dot" />
+              {{ record.status }}
+            </span>
+          </div>
+          <div class="summary-item">
+            <span class="summary-label">Duration</span>
+            <strong class="summary-value"><Clock3 :size="17" />{{ formatDuration(record.duration_seconds) }}</strong>
+          </div>
+          <div class="summary-item">
+            <span class="summary-label">Environment</span>
+            <UiEnvironmentBadge :name="record.environment" />
+          </div>
+          <div class="summary-item summary-item--wide">
+            <span class="summary-label">Image</span>
+            <div class="image-summary">
+              <Box :size="17" />
+              <div>
+                <strong class="font-mono">
+                  {{ imageAddress(record.build?.resolved_image, record.build?.image_tag) }}
+                </strong>
+                <span v-if="record.build">
+                  tag: <span class="font-mono">{{ record.build.image_tag }}</span>
+                  <template v-if="record.build.build_number"> · build #{{ record.build.build_number }}</template>
+                  <template v-if="record.build.build_platforms.length"> · {{ record.build.build_platforms.join(', ') }}</template>
+                </span>
+              </div>
+            </div>
+          </div>
+          <div class="summary-item summary-item--wide">
+            <span class="summary-label">Source</span>
+            <div class="source-lines">
+              <span><GitBranch :size="16" /><span class="font-mono">{{ record.git_branch }}</span></span>
+              <span>
+                <GitCommitHorizontal :size="16" />
+                <span class="font-mono">{{ record.commit_sha }}</span>
+                <span>{{ record.commit_message }}</span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <ElCollapse v-model="expanded" class="detail-collapse">
+          <ElCollapseItem name="settings">
+            <template #title>
+              <div class="collapse-title">
+                <Settings2 :size="18" />
+                <span>Settings</span>
+                <small>Snapshot v{{ record.snapshot.snapshot_version }} · {{ formatDateTime(record.snapshot.captured_at) }}</small>
+              </div>
+            </template>
+            <div class="snapshot-content">
+              <section class="snapshot-section">
+                <h3>Build and service</h3>
+                <dl>
+                  <div><dt>Service</dt><dd>{{ serviceSnapshot.name || '—' }}</dd></div>
+                  <div><dt>Repository</dt><dd class="font-mono">{{ serviceSnapshot.image_repository || '—' }}</dd></div>
+                  <div>
+                    <dt>Build Machine</dt>
+                    <dd :title="buildSnapshot.agent_id || undefined">
+                      {{ machineLabel(buildSnapshot.agent_id) }}
+                    </dd>
+                  </div>
+                  <div><dt>GitHub repository</dt><dd>{{ buildSnapshot.github_repository_full_name || '—' }}</dd></div>
+                  <div><dt>Dockerfile</dt><dd class="font-mono">{{ buildSnapshot.dockerfile_path || 'Dockerfile' }}</dd></div>
+                  <div><dt>Build context</dt><dd class="font-mono">{{ buildSnapshot.context_dir || '.' }}</dd></div>
+                  <div><dt>Build platforms</dt><dd>{{ snapshotList(buildSnapshot.platforms).join(', ') || 'default' }}</dd></div>
+                  <div><dt>Build timeout</dt><dd>{{ buildSnapshot.timeout_minutes || 10 }} minutes</dd></div>
+                </dl>
+              </section>
+
+              <section class="snapshot-section">
+                <h3>Runtime</h3>
+                <dl>
+                  <div>
+                    <dt>Running Machine</dt>
+                    <dd :title="environmentSnapshot.agent_id || undefined">
+                      {{ machineLabel(environmentSnapshot.agent_id) }}
+                    </dd>
+                  </div>
+                  <div><dt>Container</dt><dd class="font-mono">{{ environmentSnapshot.container_name || '—' }}</dd></div>
+                  <div><dt>Restart policy</dt><dd>{{ environmentSnapshot.restart_policy || '—' }}</dd></div>
+                  <div><dt>Memory</dt><dd>{{ environmentSnapshot.memory_limit_mb }} MB</dd></div>
+                  <div><dt>CPU</dt><dd>{{ environmentSnapshot.cpu_limit }}</dd></div>
+                  <div><dt>Health check</dt><dd>{{ healthSnapshot.port ? `:${healthSnapshot.port}${healthSnapshot.path}` : 'Disabled' }}</dd></div>
+                </dl>
+              </section>
+
+              <section class="snapshot-section snapshot-section--wide">
+                <h3>Ports, networks and volumes</h3>
+                <div class="snapshot-chips">
+                  <span
+                    v-for="port in snapshotList(environmentSnapshot.ports)"
+                    :key="`${port.host_port}-${port.container_port}`"
+                    class="snapshot-chip font-mono"
+                  >
+                    {{ port.host_port }}:{{ port.container_port }}
+                  </span>
+                  <span
+                    v-for="network in snapshotList(environmentSnapshot.networks)"
+                    :key="network.id"
+                    class="snapshot-chip font-mono"
+                  >
+                    {{ network.docker_name }}
+                  </span>
+                  <span
+                    v-for="volume in snapshotList(environmentSnapshot.volumes)"
+                    :key="volume"
+                    class="snapshot-chip font-mono"
+                  >
+                    {{ volume }}
+                  </span>
+                  <span
+                    v-if="!snapshotList(environmentSnapshot.ports).length
+                      && !snapshotList(environmentSnapshot.networks).length
+                      && !snapshotList(environmentSnapshot.volumes).length"
+                    class="muted"
+                  >
+                    No mappings configured
+                  </span>
+                </div>
+              </section>
+
+              <section class="snapshot-section snapshot-section--wide">
+                <h3>Environment variables</h3>
+                <div v-if="snapshotList(environmentSnapshot.env).length" class="env-table">
+                  <div v-for="variable in snapshotList(environmentSnapshot.env)" :key="variable.key">
+                    <code>{{ variable.key }}</code>
+                    <span class="font-mono">{{ variable.value }}</span>
+                    <small v-if="variable.sensitive">Sensitive</small>
+                  </div>
+                </div>
+                <span v-else class="muted">No environment variables configured</span>
+              </section>
+            </div>
+          </ElCollapseItem>
+        </ElCollapse>
+      </section>
+
+      <section class="pipeline-card">
+        <ElCollapse v-model="expanded" class="pipeline-collapse">
+          <ElCollapseItem name="build">
+            <template #title>
+              <div class="pipeline-title">
+                <Box :size="19" />
+                <strong>Build</strong>
+                <span v-if="record.build && !record.build_reused">{{ record.build.steps.length }} steps</span>
+                <span
+                  class="pipeline-title__status"
+                  :class="statusClass(record.build_reused ? 'Succeeded' : (record.build?.status || 'Pending'))"
+                >
+                  <component
+                    :is="statusIcon(record.build_reused ? 'Succeeded' : (record.build?.status || 'Pending'))"
+                    :size="17"
+                    :class="{ spinning: record.build?.status === 'Running' && !record.build_reused }"
+                  />
+                  {{ buildStatusText() }}
+                </span>
+              </div>
+            </template>
+            <div v-if="record.build" class="pipeline-body">
+              <div class="pipeline-metadata pipeline-metadata--build">
+                <span>
+                  <strong>Image</strong>
+                  <span class="image-reference">
+                    <code>{{ imageAddress(record.build.resolved_image, record.build.image_tag) }}</code>
+                    <small>tag: <code>{{ record.build.image_tag }}</code></small>
+                  </span>
+                </span>
+                <span>
+                  <strong>Build Machine</strong>
+                  <span :title="record.build.agent_id">
+                    {{ machineLabel(record.build.agent_id) }}
+                  </span>
+                </span>
+              </div>
+              <div v-if="record.build_reused" class="reused-build-note">
+                <CheckCircle2 :size="17" />
+                This deployment reused the existing image, so no new build steps were run.
+              </div>
+              <div v-else class="steps-list">
+                <details v-for="step in record.build.steps" :key="step.id" class="step-row">
+                  <summary>
+                    <component :is="statusIcon(step.status)" :size="16" :class="{ spinning: step.status === 'Running' }" />
+                    <strong>{{ step.name }}</strong>
+                    <span>{{ step.status }}</span>
+                    <small>{{ formatStepDuration(step) }}</small>
+                  </summary>
+                  <pre v-if="stepOutput(step)">{{ stepOutput(step) }}</pre>
+                  <div v-else class="step-empty">No log output for this step.</div>
+                </details>
+              </div>
+            </div>
+            <div v-else class="pipeline-empty">{{ record.build_waiting_reason }}</div>
+          </ElCollapseItem>
+
+          <ElCollapseItem name="deployment">
+            <template #title>
+              <div class="pipeline-title">
+                <Server :size="19" />
+                <strong>Deployment</strong>
+                <span v-if="record.deployment">{{ record.deployment.steps.length }} steps</span>
+                <span class="pipeline-title__status" :class="statusClass(record.deployment?.status || 'Pending')">
+                  <component
+                    :is="statusIcon(record.deployment?.status || 'Pending')"
+                    :size="17"
+                    :class="{ spinning: record.deployment?.status === 'Running' }"
+                  />
+                  {{ deploymentStatusText() }}
+                </span>
+              </div>
+            </template>
+            <div v-if="record.deployment" class="pipeline-body">
+              <div class="pipeline-metadata">
+                <span>
+                  <strong>Running Machine</strong>
+                  <span :title="record.deployment.target_agent_id">
+                    {{ machineLabel(record.deployment.target_agent_id) }}
+                  </span>
+                </span>
+                <span><strong>Container</strong><code>{{ record.deployment.container_name }}</code></span>
+                <span><strong>Environment</strong><span>{{ record.deployment.environment_name }}</span></span>
+                <span>
+                  <strong>Image</strong>
+                  <span class="image-reference">
+                    <code>{{ imageAddress(record.deployment.resolved_image, record.deployment.image_tag) }}</code>
+                    <small>tag: <code>{{ record.deployment.image_tag }}</code></small>
+                  </span>
+                </span>
+              </div>
+              <div class="steps-list">
+                <details v-for="step in record.deployment.steps" :key="step.id" class="step-row">
+                  <summary>
+                    <component :is="statusIcon(step.status)" :size="16" :class="{ spinning: step.status === 'Running' }" />
+                    <strong>{{ step.name }}</strong>
+                    <span>{{ step.status }}</span>
+                    <small>{{ formatStepDuration(step) }}</small>
+                  </summary>
+                  <pre v-if="stepOutput(step)">{{ stepOutput(step) }}</pre>
+                  <div v-else class="step-empty">No execution details for this step.</div>
+                </details>
+              </div>
+            </div>
+            <div v-else class="pipeline-empty">{{ record.deployment_waiting_reason }}</div>
+          </ElCollapseItem>
+        </ElCollapse>
+      </section>
+    </template>
+
+    <section v-else class="loading-card">
+      {{ loading ? 'Loading deployment details…' : 'Deployment record was not found.' }}
     </section>
-    <section v-if="run" class="panel"><h2>目标环境</h2>
-      <ElTable :data="run.targets">
-        <ElTableColumn prop="environment_name" label="环境" min-width="160" />
-        <ElTableColumn label="状态" width="150"><template #default="{ row }"><ElTag :type="type(row.status)">{{ row.status }}</ElTag></template></ElTableColumn>
-        <ElTableColumn label="部署" min-width="220"><template #default="{ row }"><ElButton v-if="row.deployment_id" link type="primary" @click="router.push({ name: 'deployment-detail', params: { deploymentId: row.deployment_id } })">{{ row.deployment_id }}</ElButton><span v-else>-</span></template></ElTableColumn>
-        <ElTableColumn prop="error_message" label="结果" min-width="260" />
-      </ElTable>
-    </section>
-  </div>
+
+    <UiModal
+      v-if="record"
+      :open="redeployOpen"
+      title="Redeploy"
+      description="Create a new deployment with the same source code as your current one but with the latest Project Settings."
+      size="lg"
+      :busy="actionBusy"
+      @update:open="redeployOpen = $event"
+    >
+      <div class="redeploy-form">
+        <section class="redeploy-section">
+          <span class="redeploy-label">Environment</span>
+          <div class="redeploy-environment">
+            <UiEnvironmentBadge :name="record.environment" />
+            <span>Current environment</span>
+          </div>
+        </section>
+
+        <section class="redeploy-source">
+          <div class="redeploy-source__title">
+            <span class="source-radio" />
+            <strong>{{ record.commit_message || `Commit ${record.commit_sha.slice(0, 7)}` }}</strong>
+            <span>Current source</span>
+          </div>
+          <div><GitBranch :size="17" /><code>{{ record.git_branch }}</code></div>
+          <div>
+            <GitCommitHorizontal :size="17" />
+            <code>{{ record.commit_sha.slice(0, 12) }}</code>
+            <span>{{ record.commit_message }}</span>
+          </div>
+          <div><Clock3 :size="17" /><span>{{ formatDateTime(record.pushed_at) }}</span></div>
+        </section>
+
+        <fieldset class="redeploy-strategies">
+          <legend>Image strategy</legend>
+          <label
+            class="strategy-card"
+            :class="{ 'strategy-card--selected': imageStrategy === 'rebuild' }"
+          >
+            <input v-model="imageStrategy" type="radio" value="rebuild">
+            <span>
+              <strong>Rebuild from source</strong>
+              <small>Build the same commit again with the latest build settings.</small>
+            </span>
+          </label>
+          <label
+            class="strategy-card"
+            :class="{
+              'strategy-card--selected': imageStrategy === 'reuse_existing',
+              'strategy-card--disabled': !canReuseImage,
+            }"
+          >
+            <input
+              v-model="imageStrategy"
+              type="radio"
+              value="reuse_existing"
+              :disabled="!canReuseImage"
+            >
+            <span>
+              <strong>Use existing image</strong>
+              <small v-if="canReuseImage">
+                Skip the build and deploy <code>{{ record.build?.image_tag }}</code> with the latest runtime settings.
+              </small>
+              <small v-else>A successful existing image is not available for this deployment.</small>
+            </span>
+          </label>
+        </fieldset>
+      </div>
+
+      <template #footer>
+        <div class="redeploy-footer">
+          <UiButton :disabled="actionBusy" @click="redeployOpen = false">Cancel</UiButton>
+          <UiButton variant="primary" :loading="actionBusy" @click="submitRedeploy">Redeploy</UiButton>
+        </div>
+      </template>
+    </UiModal>
+  </main>
 </template>
 
 <style scoped>
-.delivery-detail { min-height: 100%; box-sizing: border-box; padding: 24px; background: #f8fafc; }
-header { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 16px; margin-bottom: 18px; }
-h1 { margin: 0; font-size: 22px; } header p { margin: 4px 0 0; color: #64748b; }
-.panel { margin-bottom: 18px; padding: 20px; background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; }
-.summary { margin-top: 16px; } h2 { margin: 0 0 16px; font-size: 16px; }.mono { font-family: "Geist Mono", monospace; }
+.delivery-detail-page {
+  min-height: 100%;
+  padding: 22px;
+  box-sizing: border-box;
+  background: #f7f7f8;
+  color: #27272a;
+}
+
+.page-toolbar {
+  max-width: 1440px;
+  display: flex;
+  justify-content: space-between;
+  margin: 0 auto 12px;
+}
+
+.details-card,
+.pipeline-card,
+.loading-card {
+  max-width: 1440px;
+  margin: 0 auto 16px;
+  overflow: hidden;
+  border: 1px solid #e4e4e7;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 2%);
+}
+
+.details-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 22px;
+  border-bottom: 1px solid #ececef;
+}
+
+h1 {
+  max-width: 900px;
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.35;
+}
+
+.details-actions-menu {
+  width: 38px;
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: #f4f4f5;
+  color: #27272a;
+  cursor: pointer;
+}
+
+.details-actions-menu:hover:not(:disabled),
+.details-actions-menu[data-state='open'] {
+  background: #e4e4e7;
+}
+
+.details-actions-menu:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.details-actions-menu:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}
+
+.inline-status,
+.pipeline-title__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.status-ready,
+.status-succeeded { color: #0f766e; }
+.status-error,
+.status-failed { color: #e11d48; }
+.status-running { color: #2563eb; }
+.status-pending { color: #b45309; }
+.status-canceled,
+.status-skipped { color: #71717a; }
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 22px 28px;
+  padding: 22px;
+}
+
+.summary-item {
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.summary-item--wide {
+  grid-column: span 2;
+}
+
+.summary-label {
+  color: #71717a;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.summary-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.created-user,
+.image-summary,
+.source-lines > span {
+  display: flex;
+  align-items: center;
+}
+
+.created-user {
+  gap: 9px;
+}
+
+.avatar-stack,
+.created-user img,
+.avatar-fallback {
+  width: 30px;
+  height: 30px;
+  border: 1px solid #e4e4e7;
+  border-radius: 999px;
+}
+
+.created-user img {
+  position: absolute;
+  inset: 0;
+  object-fit: cover;
+}
+
+.avatar-stack {
+  position: relative;
+  overflow: hidden;
+}
+
+.avatar-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #f4f4f5;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.created-user div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.created-user strong {
+  font-size: 13px;
+}
+
+.created-user span {
+  color: #71717a;
+}
+
+.inline-status {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.image-summary {
+  min-width: 0;
+  gap: 10px;
+}
+
+.image-summary > svg {
+  flex: 0 0 auto;
+  color: #71717a;
+}
+
+.image-summary div,
+.source-lines {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.image-summary strong {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-summary span,
+.source-lines span {
+  color: #71717a;
+  font-size: 12px;
+}
+
+.source-lines > span {
+  min-width: 0;
+  gap: 8px;
+}
+
+.source-lines .font-mono {
+  color: #3f3f46;
+}
+
+.font-mono,
+code,
+pre {
+  font-family: "Geist Mono", monospace;
+}
+
+.detail-collapse {
+  border-top: 1px solid #ececef;
+  border-bottom: 0;
+}
+
+.detail-collapse :deep(.el-collapse-item__header),
+.pipeline-collapse :deep(.el-collapse-item__header) {
+  min-height: 62px;
+  height: auto;
+  padding: 0 22px;
+  border-bottom-color: #ececef;
+}
+
+.detail-collapse :deep(.el-collapse-item__content),
+.pipeline-collapse :deep(.el-collapse-item__content) {
+  padding: 0;
+}
+
+.collapse-title,
+.pipeline-title {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.collapse-title small {
+  margin-left: 4px;
+  color: #a1a1aa;
+  font-weight: 400;
+}
+
+.snapshot-content {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  padding: 20px 22px 24px;
+  background: #fafafa;
+}
+
+.snapshot-section {
+  padding: 18px;
+  border: 1px solid #e4e4e7;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.snapshot-section--wide {
+  grid-column: 1 / -1;
+}
+
+.snapshot-section h3 {
+  margin: 0 0 14px;
+  font-size: 14px;
+}
+
+.snapshot-section dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 13px 20px;
+  margin: 0;
+}
+
+.snapshot-section dl div {
+  min-width: 0;
+}
+
+.snapshot-section dt {
+  margin-bottom: 3px;
+  color: #71717a;
+  font-size: 11px;
+}
+
+.snapshot-section dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.snapshot-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.snapshot-chip {
+  padding: 5px 8px;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+  background: #fafafa;
+  font-size: 11px;
+}
+
+.env-table {
+  display: grid;
+  border: 1px solid #e4e4e7;
+  border-radius: 8px;
+}
+
+.env-table > div {
+  display: grid;
+  grid-template-columns: minmax(150px, .7fr) minmax(200px, 1fr) 80px;
+  gap: 12px;
+  padding: 9px 11px;
+  border-bottom: 1px solid #ececef;
+  font-size: 11px;
+}
+
+.env-table > div:last-child {
+  border-bottom: 0;
+}
+
+.env-table small {
+  color: #71717a;
+}
+
+.muted {
+  color: #a1a1aa;
+  font-size: 12px;
+}
+
+.pipeline-collapse {
+  border: 0;
+}
+
+.pipeline-title strong {
+  font-size: 14px;
+}
+
+.pipeline-title > span:not(.pipeline-title__status) {
+  color: #a1a1aa;
+  font-size: 12px;
+}
+
+.pipeline-title__status {
+  margin-left: auto;
+  padding-right: 14px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pipeline-body {
+  padding: 18px 22px 24px;
+  background: #fafafa;
+}
+
+.pipeline-metadata {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.pipeline-metadata--build {
+  grid-template-columns: minmax(0, 2fr) minmax(180px, 1fr);
+}
+
+.pipeline-metadata > span {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.pipeline-metadata strong {
+  color: #71717a;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.pipeline-metadata code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-reference {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.image-reference small {
+  color: #71717a;
+  font-size: 11px;
+}
+
+.reused-build-note {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 13px;
+  border: 1px solid #99f6e4;
+  border-radius: 9px;
+  background: #f0fdfa;
+  color: #0f766e;
+  font-size: 12px;
+}
+
+.steps-list {
+  overflow: hidden;
+  border: 1px solid #e4e4e7;
+  border-radius: 9px;
+  background: #fff;
+}
+
+.step-row {
+  border-bottom: 1px solid #ececef;
+}
+
+.step-row:last-child {
+  border-bottom: 0;
+}
+
+.step-row summary {
+  min-height: 46px;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 90px 70px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 13px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.step-row summary::-webkit-details-marker {
+  display: none;
+}
+
+.step-row summary strong,
+.step-row summary span,
+.step-row summary small {
+  font-size: 12px;
+}
+
+.step-row summary span,
+.step-row summary small {
+  color: #71717a;
+}
+
+.step-row pre {
+  max-height: 420px;
+  margin: 0;
+  overflow: auto;
+  padding: 15px;
+  border-top: 1px solid #27272a;
+  background: #18181b;
+  color: #e4e4e7;
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.step-empty,
+.pipeline-empty {
+  color: #71717a;
+  font-size: 12px;
+}
+
+.step-empty {
+  padding: 14px;
+  border-top: 1px solid #ececef;
+}
+
+.pipeline-empty {
+  padding: 24px;
+  background: #fafafa;
+}
+
+.loading-card {
+  min-height: 260px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #71717a;
+}
+
+.redeploy-form {
+  display: grid;
+  gap: 22px;
+}
+
+.redeploy-section,
+.redeploy-strategies {
+  display: grid;
+  gap: 12px;
+}
+
+.redeploy-label,
+.redeploy-strategies legend {
+  padding: 0;
+  color: #52525b;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.redeploy-strategies legend {
+  margin-bottom: 8px;
+}
+
+.redeploy-environment {
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 14px;
+  border: 1px solid #e4e4e7;
+  border-radius: 9px;
+}
+
+.redeploy-environment > span {
+  color: #71717a;
+  font-size: 12px;
+}
+
+.redeploy-source {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid #e4e4e7;
+  border-radius: 10px;
+  color: #52525b;
+}
+
+.redeploy-source > div {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+}
+
+.redeploy-source__title {
+  color: #27272a;
+}
+
+.redeploy-source__title > strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.redeploy-source__title > span:last-child {
+  margin-left: auto;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #2563eb;
+  font-size: 11px;
+}
+
+.source-radio {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  border: 4px solid #27272a;
+  border-radius: 999px;
+}
+
+.redeploy-source code,
+.redeploy-source > div > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.redeploy-strategies {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.strategy-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 14px;
+  border: 1px solid #e4e4e7;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.strategy-card--selected {
+  border-color: #27272a;
+  box-shadow: 0 0 0 1px #27272a;
+}
+
+.strategy-card--disabled {
+  background: #fafafa;
+  cursor: not-allowed;
+  opacity: .6;
+}
+
+.strategy-card input {
+  margin: 2px 0 0;
+}
+
+.strategy-card > span {
+  display: grid;
+  gap: 4px;
+}
+
+.strategy-card strong {
+  font-size: 13px;
+}
+
+.strategy-card small {
+  color: #71717a;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.redeploy-footer {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.spinning {
+  animation: spin 1.2s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 900px) {
+  .summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pipeline-metadata {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .delivery-detail-page {
+    padding: 12px;
+  }
+
+  .details-card__header,
+  .summary-grid {
+    padding: 17px;
+  }
+
+  .summary-grid,
+  .snapshot-content,
+  .snapshot-section dl {
+    grid-template-columns: 1fr;
+  }
+
+  .summary-item--wide,
+  .snapshot-section--wide {
+    grid-column: auto;
+  }
+
+  .pipeline-metadata {
+    grid-template-columns: 1fr;
+  }
+
+  .env-table > div {
+    grid-template-columns: 1fr;
+  }
+}
 </style>

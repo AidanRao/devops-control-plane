@@ -13,11 +13,11 @@ export function validateWizardStep(form: ServiceCreateForm, step: number): strin
     if (!form.name.trim()) return '请填写服务名称'
     if (!form.containerBaseName.trim()) return '请填写容器基础名'
     if (!form.imageRepositoryId.trim()) return '请选择镜像仓库'
-    if (!form.agentId.trim()) return '请选择 production 运行 Agent'
+    if (!form.agentId.trim()) return '请选择 production 运行机器'
   }
 
   if (step === 1 && form.buildEnabled) {
-    if (!form.buildAgentId.trim()) return '请选择构建 Agent'
+    if (!form.buildAgentId.trim()) return '请选择构建机器'
     if (!form.githubInstallationId || !form.githubRepositoryId || !form.githubRepositoryFullName.trim()) return '请绑定 GitHub App 仓库'
     if (!form.branchMatchValues[0]?.trim()) return '请选择 production 分支'
     if (!form.dockerfilePath.trim()) return '请填写 Dockerfile 路径'

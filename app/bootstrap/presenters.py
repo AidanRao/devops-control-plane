@@ -338,6 +338,7 @@ def _image_build_view(build) -> ImageBuildView:
         agent_id=build.agent_id,
         git_repository=build.git_repository,
         git_branch=build.git_branch,
+        dockerfile_path=build.dockerfile_path,
         build_context_dir=build.build_context_dir,
         image_tag=build.image_tag,
         resolved_image=build.resolved_image,

@@ -128,7 +128,7 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(configTabSource).toContain('创建预发布环境')
     expect(configTabSource).toContain('Import Variables')
     expect(configTabSource).toContain('importVariablesFromEnvironmentName')
-    expect(configTabSource).toContain('Running Agent')
+    expect(configTabSource).toContain('Running Machine')
     expect(configTabSource).toContain("environmentName !== 'production'")
     expect(configTabSource).toContain('UiEnvironmentBadge')
     expect(configTabSource).toContain('删除当前环境')
@@ -141,12 +141,40 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(branchTrackingSource).toContain('font-size: 13px;')
   })
 
-  it('shows delivery status and links build and deployment details', () => {
-    expect(deliveryTabSource).toContain('Delivery Runs')
-    expect(deliveryTabSource).toContain('PartiallyFailed')
-    expect(deliveryDetailSource).toContain('image-build-detail')
-    expect(deliveryDetailSource).toContain('deployment-detail')
-    expect(deliveryDetailSource).toContain('目标环境')
+  it('shows paginated environment-level delivery records and audit details', () => {
+    expect(componentSource).toContain("'delivery'")
+    expect(deliveryTabSource).toContain('All branches')
+    expect(deliveryTabSource).toContain('All Environments')
+    expect(deliveryTabSource).toContain('All statuses')
+    expect(deliveryTabSource.indexOf('label="All branches"')).toBeLessThan(
+      deliveryTabSource.indexOf('v-for="branch in facets.branches"'),
+    )
+    expect(deliveryTabSource.indexOf('label="All Environments"')).toBeLessThan(
+      deliveryTabSource.indexOf('v-for="environment in facets.environments"'),
+    )
+    expect(deliveryTabSource.indexOf('label="All statuses"')).toBeLessThan(
+      deliveryTabSource.indexOf('v-for="status in facets.statuses"'),
+    )
+    expect(deliveryTabSource).toContain('grid-template-columns: minmax(190px, 1fr) 180px')
+    expect(deliveryTabSource).toContain(':current="currentRecordIds.has(record.id)"')
+    expect(componentSource).toContain(':environment-statuses="deliveryEnvironmentStatuses"')
+    expect(deliveryTabSource).toContain('Create Deployment')
+    expect(deliveryTabSource).toContain("settings: 'build-and-deployment'")
+    expect(deliveryTabSource).toContain('deliveryTargetId: record.id')
+    expect(deliveryTabSource).toContain(':page-size="PAGE_SIZE"')
+    expect(deliveryDetailSource).toContain('Deployment Details')
+    expect(deliveryDetailSource).toContain('Settings')
+    expect(deliveryDetailSource).toContain('<strong>Build</strong>')
+    expect(deliveryDetailSource).toContain('<strong>Deployment</strong>')
+    expect(deliveryDetailSource).not.toContain('Domains')
+    expect(deliveryDetailSource).toContain('Deployment actions')
+    expect(deliveryDetailSource).toContain('Redeploy')
+    expect(deliveryDetailSource).toContain('Use existing image')
+    expect(deliveryDetailSource).toContain('Reused existing image')
+    expect(deliveryDetailSource).toContain('Build Machine')
+    expect(deliveryDetailSource).toContain('Running Machine')
+    expect(deliveryDetailSource).toContain(':disabled="actionsLocked || actionBusy"')
+    expect(configTabSource).toContain('route.query.settings')
   })
 
   it('splits service settings into Vercel-like modules', () => {
