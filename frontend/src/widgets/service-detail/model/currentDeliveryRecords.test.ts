@@ -18,6 +18,7 @@ function record(
     git_branch: 'main',
     commit_sha: commitSha,
     commit_message: id,
+    trigger_type: 'push',
     github_metadata: {
       github_user: { login: 'octocat', avatar_url: '', profile_url: '' },
       commit_author: { name: '', email: '', username: '' },

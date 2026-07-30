@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import {
   ElDatePicker,
   ElOption,
@@ -40,6 +40,8 @@ import {
   UiMenu,
   UiMenuItem,
   UiMenuSeparator,
+  UiMultiSelect,
+  type UiMultiSelectOption,
 } from '@/shared/ui'
 import { currentDeliveryRecordIds } from '../../model/currentDeliveryRecords'
 import DeliveryAuthorPopover from './DeliveryAuthorPopover.vue'
@@ -54,7 +56,13 @@ const router = useRouter()
 const PAGE_SIZE = 10
 const ALL_BRANCHES_OPTION = '__all_branches__'
 const ALL_ENVIRONMENTS_OPTION = '__all_environments__'
-const ALL_STATUSES_OPTION = '__all_statuses__'
+const STATUS_COLORS: Record<DeliveryRecordStatus, string> = {
+  Ready: '#2dd4bf',
+  Error: '#f43f5e',
+  Running: '#3b82f6',
+  Pending: '#f59e0b',
+  Canceled: '#a1a1aa',
+}
 
 const records = ref<DeliveryRecord[]>([])
 const facets = ref<DeliveryRecordFacets>({
@@ -65,9 +73,14 @@ const facets = ref<DeliveryRecordFacets>({
 const page = ref(1)
 const total = ref(0)
 const loading = ref(false)
-const selectedBranches = ref<string[]>([])
-const selectedEnvironments = ref<string[]>([])
-const selectedStatuses = ref<DeliveryRecordStatus[]>([])
+const selectedBranch = ref(ALL_BRANCHES_OPTION)
+const selectedEnvironment = ref(ALL_ENVIRONMENTS_OPTION)
+const selectedStatuses = ref<DeliveryRecordStatus[]>([
+  'Ready',
+  'Error',
+  'Running',
+  'Pending',
+])
 const dateRange = ref<[Date, Date] | null>(null)
 const rollbackOpen = ref(false)
 const rollbackTarget = ref<DeliveryRecord | null>(null)
@@ -75,10 +88,19 @@ const redeployOpen = ref(false)
 const redeployRecord = ref<import('@/entities/delivery').DeliveryRecordDetail | null>(null)
 const actionLoadingId = ref('')
 let pollingTimer: number | undefined
+let loadInFlight = false
+let reloadPending = false
 
 const hasActiveRecords = computed(() => records.value.some(
   record => record.status === 'Pending' || record.status === 'Running',
 ))
+const statusOptions = computed<UiMultiSelectOption[]>(() =>
+  facets.value.statuses.map(status => ({
+    label: status,
+    value: status,
+    color: STATUS_COLORS[status],
+  })),
+)
 const currentRecordIds = computed(() =>
   currentDeliveryRecordIds(records.value, props.environmentStatuses),
 )
@@ -110,14 +132,22 @@ function syncPolling() {
 }
 
 async function load(showLoading = true) {
-  if (loading.value) return
+  if (loadInFlight) {
+    if (showLoading) reloadPending = true
+    return
+  }
+  loadInFlight = true
   if (showLoading) loading.value = true
   try {
     const result = await fetchDeliveryRecords(props.projectId, props.serviceId, {
       page: page.value,
       pageSize: PAGE_SIZE,
-      branches: selectedBranches.value,
-      environments: selectedEnvironments.value,
+      branches: selectedBranch.value === ALL_BRANCHES_OPTION
+        ? []
+        : [selectedBranch.value],
+      environments: selectedEnvironment.value === ALL_ENVIRONMENTS_OPTION
+        ? []
+        : [selectedEnvironment.value],
       statuses: selectedStatuses.value,
       pushedFrom: dateRange.value ? rangeBoundary(dateRange.value[0], false) : undefined,
       pushedTo: dateRange.value ? rangeBoundary(dateRange.value[1], true) : undefined,
@@ -127,7 +157,12 @@ async function load(showLoading = true) {
     facets.value = result.facets
     syncPolling()
   } finally {
+    loadInFlight = false
     if (showLoading) loading.value = false
+    if (reloadPending) {
+      reloadPending = false
+      void load()
+    }
   }
 }
 
@@ -136,23 +171,19 @@ function resetAndLoad() {
   void load()
 }
 
-function clearBranchesWhenAllSelected(values: string[]) {
-  if (values.includes(ALL_BRANCHES_OPTION)) selectedBranches.value = []
-}
-
-function clearEnvironmentsWhenAllSelected(values: string[]) {
-  if (values.includes(ALL_ENVIRONMENTS_OPTION)) selectedEnvironments.value = []
-}
-
-function clearStatusesWhenAllSelected(values: string[]) {
-  if (values.includes(ALL_STATUSES_OPTION)) selectedStatuses.value = []
-}
-
 function openRecord(record: DeliveryRecord) {
   router.push({
     name: 'delivery-detail',
     params: { deliveryTargetId: record.id },
   })
+}
+
+function sourceActionLabel(record: DeliveryRecord) {
+  const sourceId = record.source_delivery_target_id
+  const shortId = sourceId ? sourceId.slice(0, 8) : ''
+  return record.trigger_type === 'redeploy'
+    ? `Redeploy of${shortId ? ` ${shortId}` : ''}`
+    : `Rollback to${shortId ? ` ${shortId}` : ''}`
 }
 
 function rollbackDisabledReason(record: DeliveryRecord) {
@@ -197,7 +228,7 @@ function openSettings() {
 }
 
 watch(
-  [selectedBranches, selectedEnvironments, selectedStatuses, dateRange],
+  [selectedBranch, selectedEnvironment, selectedStatuses, dateRange],
   resetAndLoad,
   { deep: true },
 )
@@ -212,27 +243,20 @@ onBeforeUnmount(() => {
   <section class="delivery-records">
     <div class="delivery-filters">
       <ElSelect
-        v-model="selectedBranches"
-        multiple
-        collapse-tags
-        collapse-tags-tooltip
-        clearable
-        placeholder="All branches"
+        v-model="selectedBranch"
         aria-label="Filter by branch"
-        @change="clearBranchesWhenAllSelected"
       >
         <ElOption label="All branches" :value="ALL_BRANCHES_OPTION" />
-        <ElOption v-for="branch in facets.branches" :key="branch" :label="branch" :value="branch" />
+        <ElOption
+          v-for="branch in facets.branches"
+          :key="branch"
+          :label="branch"
+          :value="branch"
+        />
       </ElSelect>
       <ElSelect
-        v-model="selectedEnvironments"
-        multiple
-        collapse-tags
-        collapse-tags-tooltip
-        clearable
-        placeholder="All Environments"
+        v-model="selectedEnvironment"
         aria-label="Filter by environment"
-        @change="clearEnvironmentsWhenAllSelected"
       >
         <ElOption label="All Environments" :value="ALL_ENVIRONMENTS_OPTION" />
         <ElOption
@@ -251,24 +275,12 @@ onBeforeUnmount(() => {
         unlink-panels
         aria-label="Filter by push date"
       />
-      <ElSelect
+      <UiMultiSelect
         v-model="selectedStatuses"
-        multiple
-        collapse-tags
-        collapse-tags-tooltip
-        clearable
-        placeholder="All statuses"
+        :options="statusOptions"
+        label="Status"
         aria-label="Filter by status"
-        @change="clearStatusesWhenAllSelected"
-      >
-        <ElOption label="All statuses" :value="ALL_STATUSES_OPTION" />
-        <ElOption
-          v-for="status in facets.statuses"
-          :key="status"
-          :label="status"
-          :value="status"
-        />
-      </ElSelect>
+      />
       <UiMenu trigger-label="Deployment actions">
         <UiMenuItem @select="openSettings">
           <Settings :size="16" />
@@ -309,39 +321,61 @@ onBeforeUnmount(() => {
             :current="currentRecordIds.has(record.id)"
           />
           <span class="delivery-tail">
-            <a
-              v-if="githubCommitUrl(githubRepositoryFullName, record.commit_sha)"
-              class="git-meta git-link font-mono"
-              :href="githubCommitUrl(githubRepositoryFullName, record.commit_sha)"
-              target="_blank"
-              rel="noopener noreferrer"
-              :title="`View commit ${record.commit_sha} on GitHub`"
+            <template v-if="record.trigger_type === 'push'">
+              <a
+                v-if="githubCommitUrl(githubRepositoryFullName, record.commit_sha)"
+                class="git-meta git-link font-mono"
+                :href="githubCommitUrl(githubRepositoryFullName, record.commit_sha)"
+                target="_blank"
+                rel="noopener noreferrer"
+                :title="`View commit ${record.commit_sha} on GitHub`"
+                @click.stop
+                @keydown.stop
+              >
+                <GitCommitHorizontal :size="15" />
+                {{ shortCommitSha(record.commit_sha) }}
+              </a>
+              <span v-else class="git-meta font-mono">
+                <GitCommitHorizontal :size="15" />
+                {{ shortCommitSha(record.commit_sha) }}
+              </span>
+              <a
+                v-if="githubBranchUrl(githubRepositoryFullName, record.git_branch)"
+                class="git-meta git-link font-mono"
+                :href="githubBranchUrl(githubRepositoryFullName, record.git_branch)"
+                target="_blank"
+                rel="noopener noreferrer"
+                :title="`View branch ${record.git_branch} on GitHub`"
+                @click.stop
+                @keydown.stop
+              >
+                <GitBranch :size="15" />
+                {{ record.git_branch }}
+              </a>
+              <span v-else class="git-meta font-mono">
+                <GitBranch :size="15" />
+                {{ record.git_branch }}
+              </span>
+            </template>
+            <RouterLink
+              v-else-if="record.source_delivery_target_id"
+              class="git-meta git-link delivery-source-meta"
+              :to="{
+                name: 'delivery-detail',
+                params: { deliveryTargetId: record.source_delivery_target_id },
+              }"
+              :title="`View source deployment ${record.source_delivery_target_id}`"
               @click.stop
               @keydown.stop
             >
-              <GitCommitHorizontal :size="15" />
-              {{ shortCommitSha(record.commit_sha) }}
-            </a>
-            <span v-else class="git-meta font-mono">
-              <GitCommitHorizontal :size="15" />
-              {{ shortCommitSha(record.commit_sha) }}
-            </span>
-            <a
-              v-if="githubBranchUrl(githubRepositoryFullName, record.git_branch)"
-              class="git-meta git-link font-mono"
-              :href="githubBranchUrl(githubRepositoryFullName, record.git_branch)"
-              target="_blank"
-              rel="noopener noreferrer"
-              :title="`View branch ${record.git_branch} on GitHub`"
-              @click.stop
-              @keydown.stop
-            >
-              <GitBranch :size="15" />
-              {{ record.git_branch }}
-            </a>
-            <span v-else class="git-meta font-mono">
-              <GitBranch :size="15" />
-              {{ record.git_branch }}
+              <RefreshCcw v-if="record.trigger_type === 'redeploy'" :size="15" />
+              <RotateCcw v-else :size="15" />
+              {{ sourceActionLabel(record) }}
+            </RouterLink>
+            <span v-else class="git-meta delivery-source-meta">
+              <RefreshCcw v-if="record.trigger_type === 'redeploy'" :size="15" />
+              <RotateCcw v-else :size="15" />
+              {{ sourceActionLabel(record) }}
             </span>
             <span class="push-meta">
               <span class="push-time">{{ formatDateTime(record.pushed_at) }}</span>
@@ -428,7 +462,7 @@ onBeforeUnmount(() => {
 
 .delivery-filters {
   display: grid;
-  grid-template-columns: minmax(190px, 1fr) 180px minmax(280px, .9fr) 150px 36px;
+  grid-template-columns: minmax(190px, 1fr) 180px minmax(280px, .9fr) 190px 36px;
   align-items: center;
   gap: 8px;
 }
@@ -609,6 +643,11 @@ onBeforeUnmount(() => {
 .git-link:focus-visible {
   outline: 2px solid #2563eb;
   outline-offset: 3px;
+}
+
+.delivery-source-meta {
+  grid-column: 1 / 3;
+  font-weight: 500;
 }
 
 .font-mono {

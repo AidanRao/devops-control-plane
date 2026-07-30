@@ -205,16 +205,20 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(componentSource).toContain("'delivery'")
     expect(deliveryTabSource).toContain('All branches')
     expect(deliveryTabSource).toContain('All Environments')
-    expect(deliveryTabSource).toContain('All statuses')
+    expect(deliveryTabSource).toContain('UiMultiSelect')
+    expect(deliveryTabSource).not.toContain('All statuses')
+    expect(deliveryTabSource).toContain('v-model="selectedBranch"')
+    expect(deliveryTabSource).toContain('v-model="selectedEnvironment"')
     expect(deliveryTabSource.indexOf('label="All branches"')).toBeLessThan(
       deliveryTabSource.indexOf('v-for="branch in facets.branches"'),
     )
     expect(deliveryTabSource.indexOf('label="All Environments"')).toBeLessThan(
       deliveryTabSource.indexOf('v-for="environment in facets.environments"'),
     )
-    expect(deliveryTabSource.indexOf('label="All statuses"')).toBeLessThan(
-      deliveryTabSource.indexOf('v-for="status in facets.statuses"'),
-    )
+    expect(deliveryTabSource).toContain('selectedBranch.value === ALL_BRANCHES_OPTION')
+    expect(deliveryTabSource).toContain('selectedEnvironment.value === ALL_ENVIRONMENTS_OPTION')
+    expect(deliveryTabSource).toContain("'Ready',\n  'Error',\n  'Running',\n  'Pending',")
+    expect(deliveryTabSource).toContain('color: STATUS_COLORS[status]')
     expect(deliveryTabSource).toContain('grid-template-columns: minmax(190px, 1fr) 180px')
     expect(deliveryTabSource).toContain('box-sizing: border-box;')
     expect(deliveryTabSource).toContain('min-width: 980px;')
@@ -235,6 +239,11 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(deliveryTabSource).toContain('githubCommitUrl(githubRepositoryFullName, record.commit_sha)')
     expect(deliveryTabSource).toContain('githubBranchUrl(githubRepositoryFullName, record.git_branch)')
     expect(deliveryTabSource).toContain('shortCommitSha(record.commit_sha)')
+    expect(deliveryTabSource).toContain("record.trigger_type === 'push'")
+    expect(deliveryTabSource).toContain('source_delivery_target_id')
+    expect(deliveryTabSource).toContain('sourceActionLabel(record)')
+    expect(deliveryTabSource).toContain("name: 'delivery-detail'")
+    expect(deliveryTabSource).toContain('@keydown.stop')
     expect(deliveryTabSource).toContain('@click.stop')
     expect(deliveryTabSource).toContain('<DeliveryAuthorPopover :metadata="record.github_metadata"')
     expect(deliveryTabSource).not.toContain('record.github_username')

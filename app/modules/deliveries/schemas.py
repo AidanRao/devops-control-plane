@@ -100,6 +100,8 @@ class DeliveryRecordView(BaseModel):
     git_branch: str
     commit_sha: str
     commit_message: str = ""
+    trigger_type: Literal["push", "redeploy", "rollback"] = "push"
+    source_delivery_target_id: Optional[str] = None
     github_metadata: GitHubMetadataView = Field(default_factory=GitHubMetadataView)
     pushed_at: datetime
     image_repository: str = ""

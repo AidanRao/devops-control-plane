@@ -207,6 +207,94 @@ def test_delivery_records_are_paginated_filtered_and_status_normalized():
     engine.dispose()
 
 
+def test_record_view_exposes_current_delivery_trigger_and_source():
+    base_run = SimpleNamespace(
+        id="run-1",
+        project_id="project-1",
+        service_id="service-1",
+        github_delivery_id="delivery-1",
+        git_branch="main",
+        commit_sha="a" * 40,
+        commit_message="Ship it",
+        github_metadata={},
+        pushed_at=datetime(2026, 7, 30, tzinfo=timezone.utc),
+        image_build_id=None,
+        trigger_payload={},
+        started_at=None,
+        finished_at=None,
+        error_message="",
+    )
+    target = SimpleNamespace(
+        id="target-1",
+        deployment_id=None,
+        environment_name="production",
+        error_message="",
+    )
+    delivery_service = SimpleNamespace(
+        deployment_service=SimpleNamespace(get_deployment=lambda _id: None),
+        image_build_service=SimpleNamespace(get_build=lambda _id: None),
+    )
+
+    push = _record_view(
+        SimpleNamespace(run=base_run, target=target, public_status="Ready"),
+        delivery_service,
+    )
+    assert push.trigger_type == "push"
+    assert push.source_delivery_target_id is None
+
+    redeploy_run = SimpleNamespace(
+        **{
+            **vars(base_run),
+            "github_delivery_id": "redeploy:new-run",
+            "trigger_payload": {
+                "rollback": {"source_delivery_target_id": "stale-rollback"},
+                "redeploy": {"source_delivery_target_id": "source-redeploy"},
+            },
+        }
+    )
+    redeploy = _record_view(
+        SimpleNamespace(run=redeploy_run, target=target, public_status="Ready"),
+        delivery_service,
+    )
+    assert redeploy.trigger_type == "redeploy"
+    assert redeploy.source_delivery_target_id == "source-redeploy"
+
+    rollback_run = SimpleNamespace(
+        **{
+            **vars(base_run),
+            "github_delivery_id": "rollback:new-run",
+            "trigger_payload": {
+                "redeploy": {"source_delivery_target_id": "stale-redeploy"},
+                "rollback": {"source_delivery_target_id": "source-rollback"},
+            },
+        }
+    )
+    rollback = _record_view(
+        SimpleNamespace(run=rollback_run, target=target, public_status="Ready"),
+        delivery_service,
+    )
+    assert rollback.trigger_type == "rollback"
+    assert rollback.source_delivery_target_id == "source-rollback"
+
+    missing_source_run = SimpleNamespace(
+        **{
+            **vars(base_run),
+            "github_delivery_id": "redeploy:missing-source",
+            "trigger_payload": {"redeploy": {}},
+        }
+    )
+    missing_source = _record_view(
+        SimpleNamespace(
+            run=missing_source_run,
+            target=target,
+            public_status="Ready",
+        ),
+        delivery_service,
+    )
+    assert missing_source.trigger_type == "redeploy"
+    assert missing_source.source_delivery_target_id is None
+
+
 def test_terminal_records_delete_per_target_and_preserve_shared_build():
     engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
     metadata.create_all(engine)

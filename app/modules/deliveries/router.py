@@ -102,6 +102,20 @@ def _duration_seconds(record, deployment=None) -> int | None:
     return max(0, int((normalized_end - normalized_start).total_seconds()))
 
 
+def _record_trigger(run) -> tuple[str, str | None]:
+    for trigger_type in ("redeploy", "rollback"):
+        if not run.github_delivery_id.startswith(f"{trigger_type}:"):
+            continue
+        metadata = run.trigger_payload.get(trigger_type)
+        source_id = (
+            metadata.get("source_delivery_target_id")
+            if isinstance(metadata, dict)
+            else None
+        )
+        return trigger_type, str(source_id) if source_id else None
+    return "push", None
+
+
 def _record_view(record, delivery_service) -> DeliveryRecordView:
     deployment = (
         delivery_service.deployment_service.get_deployment(
@@ -123,6 +137,7 @@ def _record_view(record, delivery_service) -> DeliveryRecordView:
             if build.resolved_image.endswith(suffix)
             else build.resolved_image
         )
+    trigger_type, source_delivery_target_id = _record_trigger(record.run)
     return DeliveryRecordView(
         id=record.target.id,
         delivery_run_id=record.run.id,
@@ -136,6 +151,8 @@ def _record_view(record, delivery_service) -> DeliveryRecordView:
         git_branch=record.run.git_branch,
         commit_sha=record.run.commit_sha,
         commit_message=record.run.commit_message,
+        trigger_type=trigger_type,
+        source_delivery_target_id=source_delivery_target_id,
         github_metadata=record.run.github_metadata,
         pushed_at=record.run.pushed_at,
         image_repository=image_repository,

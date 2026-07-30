@@ -44,6 +44,7 @@ export interface DeliveryRun {
 }
 
 export type DeliveryRecordStatus = 'Ready' | 'Error' | 'Running' | 'Pending' | 'Canceled'
+export type DeliveryRecordTriggerType = 'push' | 'redeploy' | 'rollback'
 
 export interface DeliveryRecord {
   id: string
@@ -58,6 +59,8 @@ export interface DeliveryRecord {
   git_branch: string
   commit_sha: string
   commit_message: string
+  trigger_type: DeliveryRecordTriggerType
+  source_delivery_target_id?: string | null
   github_metadata: GitHubMetadata
   pushed_at: string
   image_repository: string
