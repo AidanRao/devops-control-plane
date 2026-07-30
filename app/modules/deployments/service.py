@@ -61,6 +61,9 @@ class DeploymentService:
         delivery_run_id: Optional[str] = None,
         service_config_snapshot: Optional[dict] = None,
         environment_config_snapshot: Optional[dict] = None,
+        image_digest: Optional[str] = None,
+        image_repository_id: Optional[str] = None,
+        resolved_image: Optional[str] = None,
     ) -> Deployment:
         if image_tag is None:
             raise ValueError("environment and image tag are required")
@@ -109,12 +112,29 @@ class DeploymentService:
         if not self.agent_online(service_environment.agent_id):
             raise ValueError("agent is offline")
 
-        image_repository = service.image_repository or (
+        resolved_repository_id = (
+            str(image_repository_id or "").strip()
+            or service.image_repository_id
+        )
+        image_repository = (
             self.image_registry_service.resolve_repository_full_name(
-                service.image_repository_id
+                resolved_repository_id
             )
         )
-        resolved_image = f"{image_repository}:{clean_tag}"
+        resolved_reference = str(resolved_image or "").strip() or (
+            f"{image_repository}:{clean_tag}"
+        )
+        resolved_digest = str(image_digest or "").strip() or (
+            self.image_registry_service.resolve_tag_digest(
+                resolved_repository_id,
+                clean_tag,
+            )
+        )
+        if not resolved_digest.startswith("sha256:"):
+            raise ValueError("image digest is required")
+        expected_reference = f"{image_repository}:{clean_tag}"
+        if resolved_reference != expected_reference:
+            raise ValueError("deployment image repository or tag does not match")
         deployment = self.repository.create_deployment(
             project_id=project_id,
             service_id=service_id,
@@ -122,7 +142,9 @@ class DeploymentService:
             target_agent_id=service_environment.agent_id,
             container_name=service_environment.container_name,
             image_tag=clean_tag,
-            resolved_image=resolved_image,
+            resolved_image=resolved_reference,
+            image_digest=resolved_digest,
+            image_repository_id=resolved_repository_id,
             delivery_run_id=delivery_run_id,
             service_config_snapshot=service_config_snapshot,
             environment_config_snapshot=environment_config_snapshot,
@@ -165,7 +187,7 @@ class DeploymentService:
             self.repository.save_deployment(deployment)
             return deployment
         registry_auth = self.image_registry_service.resolve_repository_runtime_auth(
-            service.image_repository_id
+            deployment.image_repository_id
         )
         try:
             await self.runner.run(

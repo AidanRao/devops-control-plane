@@ -26,6 +26,8 @@ export interface Deployment {
   container_name: string
   image_tag: string
   resolved_image: string
+  image_digest: string
+  image_repository_id: string
   delivery_run_id?: string | null
   status: string
   steps: DeploymentStep[]

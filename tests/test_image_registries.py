@@ -1,5 +1,6 @@
 import unittest
 import asyncio
+import hashlib
 import json
 import time
 from base64 import b64encode
@@ -290,6 +291,34 @@ class AliyunAcrRegistryClientTests(unittest.TestCase):
         self.assertEqual(manifest_request.get_header("Authorization"), "Bearer registry-token")
         self.assertEqual(manifest_request.get_header("Accept"), ACCEPT_MANIFESTS)
         self.assertTrue(all(timeout == 30 for _, timeout in requests))
+
+    def test_resolves_tag_digest_from_exact_manifest_bytes(self) -> None:
+        manifest = (
+            b'{"schemaVersion":2,"mediaType":'
+            b'"application/vnd.docker.distribution.manifest.v2+json"}'
+        )
+
+        def fake_urlopen(request, timeout):
+            path = urlparse(request.full_url).path
+            if path == "/auth":
+                return FakeHttpResponse(b'{"token":"registry-token"}')
+            if path.endswith("/manifests/release-1"):
+                return FakeHttpResponse(manifest)
+            raise AssertionError(path)
+
+        digest = AliyunAcrRegistryClient(
+            urlopen_func=fake_urlopen,
+        ).resolve_tag_digest(
+            self.registry,
+            self.namespace,
+            self.repository,
+            "release-1",
+        )
+
+        self.assertEqual(
+            digest,
+            f"sha256:{hashlib.sha256(manifest).hexdigest()}",
+        )
 
     def test_aliyun_namespace_and_repository_checks_are_noops(self) -> None:
         def fail_urlopen(request, timeout):
@@ -759,6 +788,17 @@ class TencentTcrPersonalRegistryClientTests(unittest.TestCase):
                 51,
                 tzinfo=timezone(timedelta(hours=8)),
             ),
+        )
+        self.assertEqual(
+            TencentTcrPersonalRegistryClient(
+                urlopen_func=fake_urlopen,
+            ).resolve_tag_digest(
+                self.registry,
+                self.namespace,
+                self.repository,
+                "latest",
+            ),
+            "sha256:ad207667c53d9739f1f6c2d0f9eedf",
         )
 
 

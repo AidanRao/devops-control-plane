@@ -34,6 +34,7 @@ class ImageBuildView(BaseModel):
     build_context_dir: str
     image_tag: str
     resolved_image: str
+    image_digest: str = ""
     multi_platform_build_enabled: bool = False
     build_platforms: List[str] = Field(default_factory=list)
     build_timeout_minutes: int = 10

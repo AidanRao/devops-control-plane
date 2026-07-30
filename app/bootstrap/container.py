@@ -326,12 +326,14 @@ class ApplicationProvider(Provider):
         image_build_service: ImageBuildService,
         deployment_service: DeploymentService,
         service_environment_repository: PostgresServiceEnvironmentRepository,
+        container_runtime_service: ContainerRuntimeService,
     ) -> DeliveryService:
         return DeliveryService(
             repository,
             image_build_service,
             deployment_service,
             service_environment_repository,
+            container_runtime_service,
         )
 
     @provide

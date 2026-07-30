@@ -156,6 +156,26 @@ class TencentTcrPersonalRegistryClient:
             if isinstance(item, dict) and self._tag_name(item)
         ]
 
+    def resolve_tag_digest(
+        self,
+        registry: ImageRegistry,
+        namespace: ImageNamespace,
+        repository: ImageRepository,
+        tag: str,
+    ) -> str:
+        metadata = next(
+            (
+                item
+                for item in self.list_tag_metadata(registry, namespace, repository)
+                if item.tag == tag
+            ),
+            None,
+        )
+        digest = metadata.platforms[0].digest if metadata and metadata.platforms else ""
+        if not digest:
+            raise RegistryResponseError(f"image tag {tag} has no digest")
+        return digest
+
     def _tag_metadata(self, item: dict) -> ImageTagMetadata:
         size = int(
             item.get("SizeByte") or item.get("Size") or item.get("ImageSize") or 0

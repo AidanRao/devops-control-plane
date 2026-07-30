@@ -28,6 +28,8 @@ deployments = Table(
     Column("container_name", String(200), nullable=False),
     Column("image_tag", String(200), nullable=False),
     Column("resolved_image", String(700), nullable=False),
+    Column("image_digest", String(100), nullable=False, default=""),
+    Column("image_repository_id", String(64), nullable=False, default=""),
     Column("delivery_run_id", String(64), ForeignKey("delivery_runs.id", ondelete="SET NULL"), nullable=True, index=True),
     Column("service_config_snapshot", JSON, nullable=False, default=dict),
     Column("environment_config_snapshot", JSON, nullable=False, default=dict),

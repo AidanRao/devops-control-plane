@@ -34,6 +34,8 @@ class Deployment:
     container_name: str
     image_tag: str
     resolved_image: str
+    image_digest: str = ""
+    image_repository_id: str = ""
     environment_name: str = "production"
     delivery_run_id: Optional[str] = None
     service_config_snapshot: Dict[str, object] = field(default_factory=dict)

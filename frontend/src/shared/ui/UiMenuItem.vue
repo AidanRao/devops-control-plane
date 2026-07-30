@@ -1,12 +1,15 @@
 <script setup lang="ts">
+import { ElTooltip } from 'element-plus'
 import { DropdownMenuItem } from 'reka-ui'
 
 withDefaults(defineProps<{
   disabled?: boolean
   danger?: boolean
+  tooltip?: string
 }>(), {
   disabled: false,
   danger: false,
+  tooltip: '',
 })
 
 const emit = defineEmits<{
@@ -21,7 +24,14 @@ const emit = defineEmits<{
     :disabled="disabled"
     @select="emit('select', $event)"
   >
-    <span class="ui-menu-item__label"><slot /></span>
+    <ElTooltip
+      :disabled="!tooltip"
+      :content="tooltip"
+      placement="left"
+      :show-after="250"
+    >
+      <span class="ui-menu-item__label"><slot /></span>
+    </ElTooltip>
     <span v-if="$slots.suffix" class="ui-menu-item__suffix"><slot name="suffix" /></span>
   </DropdownMenuItem>
 </template>

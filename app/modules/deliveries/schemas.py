@@ -10,12 +10,56 @@ from ..image_builds.schemas import ImageBuildView
 class RedeployDeliveryRecordRequest(BaseModel):
     image_strategy: Literal["rebuild", "reuse_existing"] = "rebuild"
 
+class RollbackDeliveryRecordRequest(BaseModel):
+    config_strategy: Literal["latest", "target"] = "latest"
+
+
+class RollbackReleaseSummary(BaseModel):
+    id: str
+    environment: str
+    git_branch: str
+    commit_sha: str
+    commit_message: str = ""
+    image_repository: str = ""
+    image_tag: str = ""
+    image_digest: str = ""
+    deployed_at: Optional[datetime] = None
+
+
+class RollbackPreviewResponse(BaseModel):
+    allowed: bool
+    disabled_reason: str = ""
+    environment: str
+    current: Optional[RollbackReleaseSummary] = None
+    target: RollbackReleaseSummary
+
 
 class DeliveryTargetView(BaseModel):
     environment_name: str
     status: str
     deployment_id: Optional[str] = None
     error_message: str = ""
+
+
+class GitHubUserMetadataView(BaseModel):
+    login: str = ""
+    avatar_url: str = ""
+    profile_url: str = ""
+
+
+class CommitAuthorMetadataView(BaseModel):
+    name: str = ""
+    email: str = ""
+    username: str = ""
+
+
+class GitHubMetadataView(BaseModel):
+    github_user: GitHubUserMetadataView = Field(
+        default_factory=GitHubUserMetadataView,
+    )
+    commit_author: CommitAuthorMetadataView = Field(
+        default_factory=CommitAuthorMetadataView,
+    )
 
 
 class DeliveryRunView(BaseModel):
@@ -26,9 +70,7 @@ class DeliveryRunView(BaseModel):
     git_branch: str
     commit_sha: str
     commit_message: str = ""
-    github_username: str = ""
-    github_avatar_url: str = ""
-    github_profile_url: str = ""
+    github_metadata: GitHubMetadataView = Field(default_factory=GitHubMetadataView)
     pushed_at: datetime
     status: str
     image_build_id: Optional[str] = None
@@ -58,10 +100,12 @@ class DeliveryRecordView(BaseModel):
     git_branch: str
     commit_sha: str
     commit_message: str = ""
-    github_username: str = ""
-    github_avatar_url: str = ""
-    github_profile_url: str = ""
+    github_metadata: GitHubMetadataView = Field(default_factory=GitHubMetadataView)
     pushed_at: datetime
+    image_repository: str = ""
+    image_tag: str = ""
+    image_digest: str = ""
+    deployed_at: Optional[datetime] = None
     error_message: str = ""
 
 

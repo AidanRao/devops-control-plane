@@ -13,8 +13,16 @@ from sqlalchemy.orm import sessionmaker
 from app.infrastructure.database import model_registry as _model_registry
 from app.infrastructure.database.base import metadata
 from app.modules.deliveries.repository import DeliveryRepository
-from app.modules.deliveries.router import redeploy_delivery_record
-from app.modules.deliveries.schemas import RedeployDeliveryRecordRequest
+from app.modules.deliveries.router import (
+    _record_view,
+    delivery_view,
+    redeploy_delivery_record,
+    rollback_delivery_record,
+)
+from app.modules.deliveries.schemas import (
+    RedeployDeliveryRecordRequest,
+    RollbackDeliveryRecordRequest,
+)
 from app.modules.deliveries.service import DeliveryRecordActive, DeliveryService
 from app.modules.deployments.repository import PostgresDeploymentRepository
 from app.modules.image_builds.domain import ImageBuild
@@ -120,7 +128,23 @@ def test_delivery_records_are_paginated_filtered_and_status_normalized():
     )
     older.targets[0].status = "Succeeded"
     repository.save(older)
+    assert older.github_metadata == {
+        "github_user": {"login": "", "avatar_url": "", "profile_url": ""},
+        "commit_author": {"name": "", "email": "", "username": ""},
+    }
 
+    github_metadata = {
+        "github_user": {
+            "login": "octocat",
+            "avatar_url": "https://avatars.example/octocat.png",
+            "profile_url": "https://github.com/octocat",
+        },
+        "commit_author": {
+            "name": "The Octocat",
+            "email": "octocat@github.com",
+            "username": "octocat",
+        },
+    }
     newer, _ = repository.create(
         project_id="project-1",
         service_id="service-1",
@@ -128,6 +152,7 @@ def test_delivery_records_are_paginated_filtered_and_status_normalized():
         git_branch="release",
         commit_sha="b" * 40,
         commit_message="newer",
+        github_metadata=github_metadata,
         pushed_at=now,
         trigger_payload={},
         environment_names=["production", "staging"],
@@ -143,6 +168,20 @@ def test_delivery_records_are_paginated_filtered_and_status_normalized():
     assert [item.run.commit_message for item in page.items] == ["newer", "newer"]
     assert page.branches == ["main", "release"]
     assert page.environments == ["production", "staging"]
+    assert page.items[0].run.github_metadata == github_metadata
+
+    run_payload = delivery_view(page.items[0].run).model_dump()
+    record_payload = _record_view(
+        page.items[0],
+        SimpleNamespace(
+            deployment_service=SimpleNamespace(get_deployment=lambda _id: None)
+        ),
+    ).model_dump()
+    for payload in (run_payload, record_payload):
+        assert payload["github_metadata"] == github_metadata
+        assert "github_username" not in payload
+        assert "github_avatar_url" not in payload
+        assert "github_profile_url" not in payload
 
     ready = repository.list_records(
         "project-1",
@@ -308,6 +347,18 @@ def test_redeploy_uses_same_source_latest_settings_and_optional_existing_image()
             git_branch="main",
             commit_sha="a" * 40,
             commit_message="ship it",
+            github_metadata={
+                "github_user": {
+                    "login": "octocat",
+                    "avatar_url": "https://avatars.example/octocat.png",
+                    "profile_url": "https://github.com/octocat",
+                },
+                "commit_author": {
+                    "name": "The Octocat",
+                    "email": "octocat@github.com",
+                    "username": "octocat",
+                },
+            },
             trigger_payload={"sender": "octocat"},
             environment_names=["production"],
         )
@@ -322,6 +373,7 @@ def test_redeploy_uses_same_source_latest_settings_and_optional_existing_image()
         )
         assert rebuilt.git_branch == original.git_branch
         assert rebuilt.commit_sha == original.commit_sha
+        assert rebuilt.github_metadata == original.github_metadata
         assert rebuilt.image_build_id is None
         assert [target.environment_name for target in rebuilt.targets] == [
             "production"
@@ -339,6 +391,7 @@ def test_redeploy_uses_same_source_latest_settings_and_optional_existing_image()
             image_strategy="reuse_existing",
         )
         assert reused.image_build_id == existing_build.id
+        assert reused.github_metadata == original.github_metadata
         assert reused.trigger_payload["redeploy"]["image_strategy"] == (
             "reuse_existing"
         )
@@ -396,3 +449,281 @@ def test_redeploy_endpoint_enqueues_delivery_task_and_returns_target_id():
     assert submitted[0]["celery_task_name"] == "devops.run_delivery"
     assert submitted[0]["resource_id"] == "run-redeploy"
     assert submitted[0]["payload"]["image_strategy"] == "reuse_existing"
+
+
+def test_rollback_uses_actual_running_release_validates_digest_and_selects_configuration():
+    from app.core.config import settings
+
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, future=True)
+    repository = DeliveryRepository(factory)
+    build_repository = PostgresImageBuildRepository(factory)
+    deployment_repository = PostgresDeploymentRepository(factory)
+    previous_key = settings.DEPLOYMENT_SNAPSHOT_ENCRYPTION_KEY
+    settings.DEPLOYMENT_SNAPSHOT_ENCRYPTION_KEY = snapshot_key()
+    try:
+        current_service = DockerService(
+            id="service-1",
+            project_id="project-1",
+            name="api",
+            image_repository_id="repository-1",
+            image_repository="registry.example/acme/api",
+            build_enabled=True,
+            build_agent_id="latest-builder",
+            github_installation_id=10,
+            github_repository_id=20,
+            github_repository_full_name="acme/api",
+        )
+        current_environment = ServiceEnvironment(
+            id="environment-current",
+            project_id="project-1",
+            service_id="service-1",
+            environment_name="production",
+            agent_id="latest-runtime",
+            container_base_name="api",
+            container_name="project_production_api",
+            branch_tracking=BranchTracking(
+                enabled=True,
+                operator="is",
+                branches=["main"],
+            ),
+        )
+        old_environment = ServiceEnvironment(
+            id="environment-old",
+            project_id="project-1",
+            service_id="service-1",
+            environment_name="production",
+            agent_id="old-runtime",
+            container_base_name="api",
+            container_name="project_production_api",
+            branch_tracking=current_environment.branch_tracking,
+        )
+        codec = DeploymentSnapshotCodec(snapshot_key())
+
+        def create_release(
+            delivery_id: str,
+            commit_sha: str,
+            tag: str,
+            digest: str,
+            pushed_at: datetime,
+            environment_snapshot: dict,
+        ):
+            run, _ = repository.create(
+                project_id="project-1",
+                service_id="service-1",
+                github_delivery_id=delivery_id,
+                git_branch="main",
+                commit_sha=commit_sha,
+                commit_message=delivery_id,
+                trigger_payload={},
+                environment_names=["production"],
+                pushed_at=pushed_at,
+                service_config_snapshot=codec.service_snapshot(
+                    current_service,
+                    image_repository=current_service.image_repository,
+                ),
+                environment_snapshots={
+                    "production": environment_snapshot,
+                },
+            )
+            build = build_repository.create_build(
+                project_id=run.project_id,
+                service_id=run.service_id,
+                agent_id="builder-1",
+                git_repository="acme/api",
+                git_branch="main",
+                dockerfile_path="Dockerfile",
+                build_context_dir=".",
+                image_tag=tag,
+                resolved_image=f"registry.example/acme/api:{tag}",
+                image_digest=digest,
+                image_repository_id="repository-1",
+                commit_sha=commit_sha,
+                delivery_run_id=run.id,
+                status="Succeeded",
+            )
+            deployment = deployment_repository.create_deployment(
+                project_id=run.project_id,
+                service_id=run.service_id,
+                environment_name="production",
+                target_agent_id="latest-runtime",
+                container_name="project_production_api",
+                image_tag=tag,
+                resolved_image=build.resolved_image,
+                image_digest=digest,
+                image_repository_id="repository-1",
+                delivery_run_id=run.id,
+                status="Succeeded",
+            )
+            deployment.finished_at = pushed_at
+            deployment_repository.save_deployment(deployment)
+            run.image_build_id = build.id
+            run.status = "Succeeded"
+            run.targets[0].deployment_id = deployment.id
+            run.targets[0].status = "Succeeded"
+            repository.save(run)
+            return run, build
+
+        old_run, old_build = create_release(
+            "delivery-old",
+            "a" * 40,
+            "1-aaaaaaa",
+            "sha256:" + ("1" * 64),
+            datetime(2026, 7, 29, 9, 0, tzinfo=timezone.utc),
+            codec.environment_snapshot(old_environment),
+        )
+        current_run, current_build = create_release(
+            "delivery-current",
+            "b" * 40,
+            "2-bbbbbbb",
+            "sha256:" + ("2" * 64),
+            datetime(2026, 7, 29, 10, 0, tzinfo=timezone.utc),
+            codec.environment_snapshot(current_environment),
+        )
+        builds = {
+            old_build.id: old_build,
+            current_build.id: current_build,
+        }
+        remote_digests = {
+            old_build.image_tag: old_build.image_digest,
+            current_build.image_tag: current_build.image_digest,
+        }
+        image_registry_service = SimpleNamespace(
+            resolve_repository_full_name=lambda _id: (
+                "registry.example/acme/api"
+            ),
+            resolve_tag_digest=lambda _id, tag: remote_digests[tag],
+        )
+        image_service = SimpleNamespace(
+            service_repository=SimpleNamespace(
+                get_service=lambda _id: current_service
+            ),
+            image_registry_service=image_registry_service,
+            get_build=lambda build_id: builds.get(build_id),
+        )
+        runtime_service = SimpleNamespace(
+            refresh_status=lambda *_args: asyncio.sleep(
+                0,
+                result=SimpleNamespace(
+                    exists=True,
+                    running=True,
+                    image=(
+                        "registry.example/acme/api@"
+                        f"{current_build.image_digest}"
+                    ),
+                    image_build=SimpleNamespace(
+                        commit_sha=current_run.commit_sha
+                    ),
+                ),
+            )
+        )
+        delivery_service = DeliveryService(
+            repository,
+            image_service,
+            SimpleNamespace(
+                get_deployment=deployment_repository.get_deployment
+            ),
+            SimpleNamespace(
+                get_environment=lambda _service_id, _name: current_environment
+            ),
+            runtime_service,
+        )
+
+        preview = asyncio.run(
+            delivery_service.rollback_preview(old_run.targets[0].id)
+        )
+        assert preview["allowed"] is True
+        assert preview["current"]["id"] == current_run.targets[0].id
+        assert preview["target"]["image_tag"] == old_build.image_tag
+
+        current_preview = asyncio.run(
+            delivery_service.rollback_preview(current_run.targets[0].id)
+        )
+        assert current_preview["allowed"] is False
+        assert current_preview["disabled_reason"] == (
+            "This Deployment Is Already In production"
+        )
+
+        latest = asyncio.run(
+            delivery_service.rollback_record(
+                old_run.targets[0].id,
+                config_strategy="latest",
+            )
+        )
+        assert latest.image_build_id == old_build.id
+        assert latest.trigger_payload["rollback"]["current_delivery_target_id"] == (
+            current_run.targets[0].id
+        )
+        assert latest.trigger_payload["rollback"]["image_digest"] == (
+            old_build.image_digest
+        )
+        assert codec.restore_environment(
+            latest.targets[0].environment_config_snapshot
+        ).agent_id == "latest-runtime"
+
+        latest.status = "Succeeded"
+        repository.save(latest)
+        target = asyncio.run(
+            delivery_service.rollback_record(
+                old_run.targets[0].id,
+                config_strategy="target",
+            )
+        )
+        assert target.image_build_id == old_build.id
+        assert codec.restore_environment(
+            target.targets[0].environment_config_snapshot
+        ).agent_id == "old-runtime"
+
+        remote_digests[old_build.image_tag] = "sha256:" + ("9" * 64)
+        target.status = "Succeeded"
+        repository.save(target)
+        with pytest.raises(ValueError, match="digest no longer matches"):
+            asyncio.run(
+                delivery_service.rollback_record(
+                    old_run.targets[0].id,
+                    config_strategy="latest",
+                )
+            )
+    finally:
+        settings.DEPLOYMENT_SNAPSHOT_ENCRYPTION_KEY = previous_key
+        engine.dispose()
+
+
+def test_rollback_endpoint_enqueues_delivery_task_and_returns_target_id():
+    submitted: list[dict] = []
+    run = SimpleNamespace(
+        id="run-rollback",
+        project_id="project-1",
+        service_id="service-1",
+        targets=[SimpleNamespace(id="target-rollback")],
+    )
+
+    async def rollback_record(target_id, config_strategy):
+        assert target_id == "target-source"
+        assert config_strategy == "target"
+        return run
+
+    response = asyncio.run(
+        rollback_delivery_record(
+            "target-source",
+            RollbackDeliveryRecordRequest(config_strategy="target"),
+            SimpleNamespace(
+                delivery_service=SimpleNamespace(
+                    rollback_record=rollback_record
+                ),
+                task_service=SimpleNamespace(
+                    submit=lambda **kwargs: (
+                        submitted.append(kwargs)
+                        or SimpleNamespace(id="task-rollback")
+                    )
+                ),
+            ),
+        )
+    )
+
+    assert response.id == "target-rollback"
+    assert response.taskId == "task-rollback"
+    assert submitted[0]["celery_task_name"] == "devops.run_delivery"
+    assert submitted[0]["resource_id"] == "run-rollback"
+    assert submitted[0]["payload"]["config_strategy"] == "target"

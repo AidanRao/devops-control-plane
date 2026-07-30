@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
@@ -19,6 +20,9 @@ class HealthyRegistryClient:
 
     def list_tag_metadata(self, registry, namespace, repository):
         return []
+
+    def resolve_tag_digest(self, registry, namespace, repository, tag):
+        return "sha256:" + ("a" * 64)
 
 
 class GitHubWebhookDeliveryTests(unittest.IsolatedAsyncioTestCase):
@@ -50,7 +54,19 @@ class GitHubWebhookDeliveryTests(unittest.IsolatedAsyncioTestCase):
             "after": after,
             "installation": {"id": 101},
             "repository": {"id": 202, "full_name": "billing/api"},
-            "sender": {"login": "octocat"},
+            "sender": {
+                "login": "octocat",
+                "avatar_url": "https://avatars.example/octocat.png",
+                "html_url": "https://github.com/octocat",
+            },
+            "head_commit": {
+                "message": "feat: ship delivery records",
+                "author": {
+                    "name": "The Octocat",
+                    "email": "octocat@github.com",
+                    "username": "octocat",
+                },
+            },
         }
         body = json.dumps(payload).encode()
         signature = "sha256=" + hmac.new(b"secret", body, hashlib.sha256).hexdigest()
@@ -66,6 +82,17 @@ class GitHubWebhookDeliveryTests(unittest.IsolatedAsyncioTestCase):
         delivery_service = SimpleNamespace(
             service_environment_repository=SimpleNamespace(
                 list_environments=lambda _service_id: environments or [self.environment]
+            ),
+            capture_configuration=lambda _service, matched: (
+                {"snapshot_version": 1, "service": {"id": "service-1"}},
+                {
+                    item.environment_name: {
+                        "snapshot_version": 1,
+                        "environment": {"environment_name": item.environment_name},
+                    }
+                    for item in matched
+                },
+                datetime(2026, 7, 29, 12, 0, tzinfo=timezone.utc),
             ),
             enqueue_github_delivery=lambda **kwargs: self.created_deliveries.append(kwargs)
             or SimpleNamespace(id="delivery-run-1"),
@@ -93,6 +120,25 @@ class GitHubWebhookDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.created_deliveries), 1)
         self.assertEqual(self.created_deliveries[0]["git_branch"], "main")
         self.assertEqual(self.created_deliveries[0]["environment_names"], ["production"])
+        self.assertEqual(
+            self.created_deliveries[0]["commit_message"],
+            "feat: ship delivery records",
+        )
+        self.assertEqual(
+            self.created_deliveries[0]["github_metadata"],
+            {
+                "github_user": {
+                    "login": "octocat",
+                    "avatar_url": "https://avatars.example/octocat.png",
+                    "profile_url": "https://github.com/octocat",
+                },
+                "commit_author": {
+                    "name": "The Octocat",
+                    "email": "octocat@github.com",
+                    "username": "octocat",
+                },
+            },
+        )
         self.assertEqual(self.submitted_tasks[0]["idempotency_key"], "github:delivery-1:service-1")
         self.assertEqual(self.submitted_tasks[0]["celery_task_name"], "devops.run_delivery")
 
@@ -125,8 +171,8 @@ class GitHubWebhookDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
 class ContainerResourceHistoryStoreTests(unittest.IsolatedAsyncioTestCase):
     async def test_store_prunes_samples_older_than_six_hours(self) -> None:
-        from app.modules.container_runtime.service import (
-            ContainerResourceHistorySample,
+        from app.modules.container_runtime.domain import ContainerResourceHistorySample
+        from app.modules.container_runtime.history import (
             InMemoryContainerResourceHistoryStore,
         )
 
@@ -174,8 +220,8 @@ class ContainerResourceHistoryStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(history.container_name, "billing-api")
 
     async def test_store_keeps_recent_samples_denser_than_old_samples(self) -> None:
-        from app.modules.container_runtime.service import (
-            ContainerResourceHistorySample,
+        from app.modules.container_runtime.domain import ContainerResourceHistorySample
+        from app.modules.container_runtime.history import (
             InMemoryContainerResourceHistoryStore,
         )
 
@@ -232,6 +278,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         from sqlalchemy.orm import sessionmaker
 
         from app.infrastructure.database.base import metadata
+        import app.modules.deliveries.models  # noqa: F401
         from app.modules.deployments.repository import PostgresDeploymentRepository
         from app.modules.image_builds.repository import PostgresImageBuildRepository
         from app.modules.projects.repository import (
@@ -283,6 +330,9 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.image_repository = self.image_registry_service.create_repository(
             self.image_namespace.id,
             "api",
+        )
+        self.image_registry_service.resolve_tag_digest = (
+            lambda _repository_id, _tag: "sha256:" + ("a" * 64)
         )
         self.project_service = ProjectService(self.project_repo, self.environment_repo)
         self.network_service = ProjectNetworkService(
@@ -417,7 +467,22 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(event.commit_sha, "a1b2c3d4e5f6")
         self.assertEqual(event.installation_id, 101)
         self.assertEqual(event.repository_id, 202)
-        self.assertEqual(event.audit_payload["sender_login"], "octocat")
+        self.assertEqual(
+            event.github_metadata,
+            {
+                "github_user": {
+                    "login": "octocat",
+                    "avatar_url": "",
+                    "profile_url": "",
+                },
+                "commit_author": {
+                    "name": "",
+                    "email": "",
+                    "username": "",
+                },
+            },
+        )
+        self.assertNotIn("sender_login", event.audit_payload)
 
 
 
@@ -521,7 +586,6 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             self.service_repo,
             self.project_repo,
             self.service_environment_repo,
-            self.environment_repo,
             self.executor,
             agent_online=lambda agent_id: agent_id == "agent-1",
         )
@@ -1044,6 +1108,144 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(deployment.container_name, "billing_production_billing_api")
         self.assertEqual(deployment.image_tag, "v1")
 
+    async def test_build_job_persists_parent_started_at(self) -> None:
+        project, service = self.create_buildable_service()
+        build = self.image_build_service.start_build(
+            project.id,
+            service.id,
+            "main",
+            "v1",
+        )
+        build.status = "Running"
+        self.image_build_repo.save_build(build)
+
+        class SuccessfulBuildRunner:
+            started_at_seen = None
+
+            async def run(
+                runner_self,
+                running_build,
+                _service,
+                _git_token,
+                _registry_auth,
+                _record_progress,
+            ) -> None:
+                runner_self.started_at_seen = running_build.started_at
+                running_build.status = "Succeeded"
+
+        runner = SuccessfulBuildRunner()
+        self.image_build_service.runner = runner
+        self.image_build_service.github_credentials = SimpleNamespace(
+            issue_repository_credential=lambda *_args: SimpleNamespace(token="token")
+        )
+
+        completed = await self.image_build_service.run_build_job(build.id)
+        persisted = self.image_build_repo.get_build(build.id)
+
+        self.assertIsNotNone(runner.started_at_seen)
+        self.assertIsNotNone(completed.started_at)
+        self.assertIsNotNone(completed.finished_at)
+        self.assertEqual(
+            persisted.started_at,
+            completed.started_at.replace(tzinfo=None),
+        )
+        self.assertEqual(
+            persisted.finished_at,
+            completed.finished_at.replace(tzinfo=None),
+        )
+
+    async def test_deployment_job_persists_parent_started_at(self) -> None:
+        project, service = self.create_service()
+        deployment = self.deployment_service.start_deployment(
+            project.id,
+            service.id,
+            "production",
+            "v1",
+        )
+        deployment.status = "Running"
+        self.deployment_repo.save_deployment(deployment)
+
+        class SuccessfulDeploymentRunner:
+            started_at_seen = None
+
+            async def run(
+                runner_self,
+                running_deployment,
+                _service,
+                _environment,
+                _registry_auth,
+                _record_progress,
+            ) -> None:
+                runner_self.started_at_seen = running_deployment.started_at
+                running_deployment.status = "Succeeded"
+
+        runner = SuccessfulDeploymentRunner()
+        self.deployment_service.runner = runner
+
+        completed = await self.deployment_service.run_deployment_job(deployment.id)
+        persisted = self.deployment_repo.get_deployment(deployment.id)
+
+        self.assertIsNotNone(runner.started_at_seen)
+        self.assertIsNotNone(completed.started_at)
+        self.assertIsNotNone(completed.finished_at)
+        self.assertEqual(
+            persisted.started_at,
+            completed.started_at.replace(tzinfo=None),
+        )
+        self.assertEqual(
+            persisted.finished_at,
+            completed.finished_at.replace(tzinfo=None),
+        )
+
+    async def test_digest_pull_failure_does_not_touch_current_container(self) -> None:
+        from app.modules.deployments.domain import Deployment
+
+        project, service = self.create_service()
+        environment = self.service_environment_repo.get_environment(
+            service.id,
+            "production",
+        )
+        deployment = Deployment(
+            id="deployment-digest",
+            project_id=project.id,
+            service_id=service.id,
+            environment_name="production",
+            target_agent_id=environment.agent_id,
+            container_name=environment.container_name,
+            image_tag="release-1",
+            resolved_image="registry.example.com/billing/api:release-1",
+            image_digest="sha256:" + ("d" * 64),
+            image_repository_id=self.image_repository.id,
+            status="Running",
+        )
+        self.runtime_executor.results = [
+            runtime_result(
+                status="Failed",
+                code="IMAGE_NOT_FOUND",
+                message="manifest missing",
+            )
+        ]
+
+        await self.runner.run(deployment, service, environment)
+
+        self.assertEqual(deployment.status, "Failed")
+        self.assertEqual(
+            [
+                (
+                    item["operation_type"],
+                    item["spec"]["image"],
+                )
+                for item in self.runtime_executor.operations
+            ],
+            [
+                (
+                    "image.pull",
+                    "registry.example.com/billing/api@sha256:"
+                    + ("d" * 64),
+                )
+            ],
+        )
+
     def test_runtime_service_defaults_to_project_default_environment(self) -> None:
         project, service = self.create_service()
         runtime = self.make_container_runtime_service()
@@ -1326,22 +1528,49 @@ services:
         self.executor.results = [
             FakeCommandResult(
                 0,
-                '{"State":{"Status":"running","Running":true,"StartedAt":"2026-06-18T01:02:03Z",'
-                '"FinishedAt":"0001-01-01T00:00:00Z","RestartCount":2},'
-                '"Config":{"Image":"registry.example.com/billing/api:20260618",'
-                '"Entrypoint":["./start.sh"],"Cmd":["--port","8080"],'
-                '"Env":["APP_ENV=prod","FEATURE_FLAG=true"],'
-                '"Labels":{"devops-control-plane.git.branch":"main",'
-                '"devops-control-plane.git.commit":"7e74ebc9a1",'
-                '"devops-control-plane.git.commit_info":"feat:添加项目列表的缩放和滑动动画效果"}},'
-                '"NetworkSettings":{"Ports":{"80/tcp":[{"HostIp":"0.0.0.0","HostPort":"8080"}],'
-                '"443/tcp":null}}}\n',
-                "",
-            ),
-            FakeCommandResult(
-                0,
-                '{"CPUPerc":"12.50%","MemUsage":"128MiB / 1GiB","MemPerc":"12.50%",'
-                '"BlockIO":"976.6kB / 4.74MB","NetIO":"872B / 126B"}\n',
+                fake_collection_output(
+                    [
+                        (
+                            "billing_production_billing_api",
+                            {
+                                "State": {
+                                    "Status": "running",
+                                    "Running": True,
+                                    "StartedAt": "2026-06-18T01:02:03Z",
+                                    "FinishedAt": "0001-01-01T00:00:00Z",
+                                    "RestartCount": 2,
+                                },
+                                "Config": {
+                                    "Image": "registry.example.com/billing/api:20260618",
+                                    "Entrypoint": ["./start.sh"],
+                                    "Cmd": ["--port", "8080"],
+                                    "Env": ["APP_ENV=prod", "FEATURE_FLAG=true"],
+                                    "Labels": {
+                                        "devops-control-plane.git.branch": "main",
+                                        "devops-control-plane.git.commit": "7e74ebc9a1",
+                                        "devops-control-plane.git.commit_info": "feat:添加项目列表的缩放和滑动动画效果",
+                                    },
+                                },
+                                "NetworkSettings": {
+                                    "Ports": {
+                                        "80/tcp": [
+                                            {"HostIp": "0.0.0.0", "HostPort": "8080"}
+                                        ],
+                                        "443/tcp": None,
+                                    }
+                                },
+                            },
+                            {
+                                "Name": "billing_production_billing_api",
+                                "CPUPerc": "12.50%",
+                                "MemUsage": "128MiB / 1GiB",
+                                "MemPerc": "12.50%",
+                                "BlockIO": "976.6kB / 4.74MB",
+                                "NetIO": "872B / 126B",
+                            },
+                        )
+                    ]
+                ),
                 "",
             ),
         ]
@@ -1349,7 +1578,6 @@ services:
             self.service_repo,
             self.project_repo,
             self.service_environment_repo,
-            self.environment_repo,
             self.executor,
             agent_online=lambda agent_id: agent_id == "agent-1",
         )
@@ -1379,56 +1607,37 @@ services:
         self.assertEqual(status.resources.disk_write_bytes, 4740000)
         self.assertEqual(status.resources.network_rx_bytes, 872)
         self.assertEqual(status.resources.network_tx_bytes, 126)
-        self.assertEqual(self.executor.commands[0], "docker inspect --format '{{json .}}' billing_production_billing_api")
-        self.assertEqual(self.executor.commands[1], "docker stats --no-stream --format '{{json .}}' billing_production_billing_api")
-
-    async def test_container_resource_parser_reads_disk_and_network_io(self):
-        from app.modules.container_runtime.service import ContainerRuntimeService
-
-        self.executor.results = [
-            FakeCommandResult(
-                0,
-                '{"CPUPerc":"7.25%","MemUsage":"64MiB / 512MiB","MemPerc":"12.50%",'
-                '"BlockIO":"1.5MB / 2kB","NetIO":"3kB / 4B"}\n',
-                "",
-            )
-        ]
-        runtime = ContainerRuntimeService(
-            self.service_repo,
-            self.project_repo,
-            self.service_environment_repo,
-            self.environment_repo,
-            self.executor,
-            agent_online=lambda agent_id: True,
-        )
-
-        resources = await runtime._read_resources("agent-1", "billing_production_billing_api")
-
-        self.assertIsNotNone(resources)
-        assert resources is not None
-        self.assertEqual(resources.cpu_percent, 7.25)
-        self.assertEqual(resources.memory_usage, "64MiB")
-        self.assertEqual(resources.memory_limit, "512MiB")
-        self.assertEqual(resources.memory_percent, 12.5)
-        self.assertEqual(resources.disk_read_bytes, 1500000)
-        self.assertEqual(resources.disk_write_bytes, 2000)
-        self.assertEqual(resources.network_rx_bytes, 3000)
-        self.assertEqual(resources.network_tx_bytes, 4)
+        self.assertEqual(len(self.executor.commands), 1)
+        self.assertIn("docker inspect", self.executor.commands[0])
+        self.assertIn("docker stats --no-stream", self.executor.commands[0])
 
     async def test_resource_sampler_stores_running_container_stats(self):
-        from app.modules.container_runtime.service import (
-            ContainerRuntimeService,
+        from app.modules.container_runtime.history import (
             InMemoryContainerResourceHistoryStore,
         )
+        from app.modules.container_runtime.service import ContainerRuntimeService
 
         project, service = self.create_service()
         now = datetime(2026, 6, 23, 12, 0, tzinfo=timezone.utc)
         self.executor.results = [
             FakeCommandResult(
                 0,
-                '{"Name":"billing_production_billing_api","CPUPerc":"22.25%",'
-                '"MemUsage":"256MiB / 2GiB","MemPerc":"12.50%",'
-                '"BlockIO":"1.25MB / 512kB","NetIO":"2.5kB / 1kB"}\n',
+                fake_collection_output(
+                    [
+                        (
+                            "billing_production_billing_api",
+                            running_inspect_payload(),
+                            {
+                                "Name": "billing_production_billing_api",
+                                "CPUPerc": "22.25%",
+                                "MemUsage": "256MiB / 2GiB",
+                                "MemPerc": "12.50%",
+                                "BlockIO": "1.25MB / 512kB",
+                                "NetIO": "2.5kB / 1kB",
+                            },
+                        )
+                    ]
+                ),
                 "",
             ),
         ]
@@ -1437,14 +1646,13 @@ services:
             self.service_repo,
             self.project_repo,
             self.service_environment_repo,
-            self.environment_repo,
             self.executor,
             agent_online=lambda agent_id: agent_id == "agent-1",
             history_store=history_store,
             now=lambda: now,
         )
 
-        await runtime.sample_all_running_containers()
+        await runtime.sample_all_containers()
         history = await runtime.get_resource_history(project.id, service.id)
 
         self.assertEqual(history.agent_id, "agent-1")
@@ -1459,19 +1667,15 @@ services:
         self.assertEqual(history.items[0].disk_write_bytes, 512000)
         self.assertEqual(history.items[0].network_rx_bytes, 2500)
         self.assertEqual(history.items[0].network_tx_bytes, 1000)
-        self.assertEqual(
-            self.executor.commands,
-            [
-                "docker stats --no-stream --format '{{json .}}' "
-                "billing_production_billing_api"
-            ],
-        )
+        self.assertEqual(len(self.executor.commands), 1)
+        self.assertIn("docker inspect", self.executor.commands[0])
+        self.assertIn("docker stats --no-stream", self.executor.commands[0])
 
     async def test_resource_sampler_groups_containers_by_agent(self):
-        from app.modules.container_runtime.service import (
-            ContainerRuntimeService,
+        from app.modules.container_runtime.history import (
             InMemoryContainerResourceHistoryStore,
         )
+        from app.modules.container_runtime.service import ContainerRuntimeService
 
         project, api_service = self.create_service()
         worker_service = self.create_service_record(project.id, "worker", "billing-worker")
@@ -1488,12 +1692,34 @@ services:
         self.executor.results = [
             FakeCommandResult(
                 0,
-                '{"Name":"billing_production_billing_api","CPUPerc":"10%",'
-                '"MemUsage":"128MiB / 1GiB","MemPerc":"12.5%",'
-                '"BlockIO":"1kB / 2kB","NetIO":"3kB / 4kB"}\n'
-                '{"Name":"billing_production_billing_worker","CPUPerc":"20%",'
-                '"MemUsage":"256MiB / 1GiB","MemPerc":"25%",'
-                '"BlockIO":"5kB / 6kB","NetIO":"7kB / 8kB"}\n',
+                fake_collection_output(
+                    [
+                        (
+                            "billing_production_billing_api",
+                            running_inspect_payload(),
+                            {
+                                "Name": "billing_production_billing_api",
+                                "CPUPerc": "10%",
+                                "MemUsage": "128MiB / 1GiB",
+                                "MemPerc": "12.5%",
+                                "BlockIO": "1kB / 2kB",
+                                "NetIO": "3kB / 4kB",
+                            },
+                        ),
+                        (
+                            "billing_production_billing_worker",
+                            running_inspect_payload(),
+                            {
+                                "Name": "billing_production_billing_worker",
+                                "CPUPerc": "20%",
+                                "MemUsage": "256MiB / 1GiB",
+                                "MemPerc": "25%",
+                                "BlockIO": "5kB / 6kB",
+                                "NetIO": "7kB / 8kB",
+                            },
+                        ),
+                    ]
+                ),
                 "",
             ),
         ]
@@ -1502,13 +1728,12 @@ services:
             self.service_repo,
             self.project_repo,
             self.service_environment_repo,
-            self.environment_repo,
             self.executor,
             agent_online=lambda agent_id: agent_id == "agent-1",
             history_store=history_store,
         )
 
-        await runtime.sample_all_running_containers()
+        await runtime.sample_all_containers()
 
         api_history = await history_store.list("agent-1", api_environment.container_name)
         worker_history = await history_store.list("agent-1", worker_environment.container_name)
@@ -1516,44 +1741,13 @@ services:
         self.assertEqual(api_history.items[0].cpu_percent, 10.0)
         self.assertEqual(len(worker_history.items), 1)
         self.assertEqual(worker_history.items[0].cpu_percent, 20.0)
-        self.assertEqual(
-            self.executor.commands,
-            [
-                "docker stats --no-stream --format '{{json .}}' "
-                "billing_production_billing_api billing_production_billing_worker"
-            ],
-        )
-
-
-    async def test_resource_sampler_lifecycle_starts_once_and_stops(self):
-        from app.modules.container_runtime.service import ContainerRuntimeService
-
-        runtime = ContainerRuntimeService(
-            self.service_repo,
-            self.project_repo,
-            self.service_environment_repo,
-            self.environment_repo,
-            self.executor,
-            agent_online=lambda agent_id: False,
-            sampler_interval_seconds=3600,
-        )
-
-        runtime.start_resource_history_sampler()
-        first_task = runtime._sampler_task
-        runtime.start_resource_history_sampler()
-
-        self.assertIs(runtime._sampler_task, first_task)
-        self.assertIsNotNone(first_task)
-        self.assertFalse(first_task.done())
-
-        await runtime.stop_resource_history_sampler()
-
-        self.assertIsNone(runtime._sampler_task)
-        self.assertTrue(first_task.cancelled())
+        self.assertEqual(len(self.executor.commands), 1)
+        self.assertIn("billing_production_billing_api", self.executor.commands[0])
+        self.assertIn("billing_production_billing_worker", self.executor.commands[0])
 
     async def test_container_resource_history_view_maps_domain_history(self):
         from app.bootstrap.presenters import _container_resource_history_view
-        from app.modules.container_runtime.service import (
+        from app.modules.container_runtime.domain import (
             ContainerResourceHistory,
             ContainerResourceHistorySample,
         )
@@ -1597,7 +1791,6 @@ services:
             self.service_repo,
             self.project_repo,
             self.service_environment_repo,
-            self.environment_repo,
             self.executor,
             agent_online=lambda agent_id: agent_id == "agent-1",
         )
@@ -1613,12 +1806,19 @@ services:
         from app.modules.container_runtime.service import ContainerRuntimeService
 
         project, service = self.create_service()
-        self.executor.results = [FakeCommandResult(1, "", "No such container\n")]
+        self.executor.results = [
+            FakeCommandResult(
+                0,
+                fake_collection_output(
+                    [("billing_production_billing_api", None, None)]
+                ),
+                "No such container\n",
+            )
+        ]
         runtime = ContainerRuntimeService(
             self.service_repo,
             self.project_repo,
             self.service_environment_repo,
-            self.environment_repo,
             self.executor,
             agent_online=lambda agent_id: agent_id == "agent-1",
         )
@@ -1643,7 +1843,6 @@ services:
             self.service_repo,
             self.project_repo,
             self.service_environment_repo,
-            self.environment_repo,
             self.executor,
             agent_online=lambda agent_id: agent_id == "agent-1",
         )
@@ -1673,7 +1872,6 @@ services:
             self.service_repo,
             self.project_repo,
             self.service_environment_repo,
-            self.environment_repo,
             self.executor,
             agent_online=lambda agent_id: agent_id == "agent-1",
         )
@@ -1686,6 +1884,33 @@ services:
         self.assertTrue(deleted.ok)
         self.assertEqual(deleted.message, "billing-api")
         self.assertEqual(self.executor.commands, ["docker rm -f billing_production_billing_api"])
+
+
+def running_inspect_payload() -> dict:
+    return {
+        "State": {"Status": "running", "Running": True},
+        "Config": {"Image": "example:latest", "Env": [], "Labels": {}},
+        "NetworkSettings": {"Ports": {}},
+    }
+
+
+def fake_collection_output(
+    items: list[tuple[str, dict | None, dict | None]],
+) -> str:
+    lines: list[str] = []
+    for container_name, inspect_payload, _stats_payload in items:
+        encoded_name = base64.urlsafe_b64encode(container_name.encode()).decode()
+        lines.append(f"__DCP_CONTAINER__{encoded_name}")
+        if inspect_payload is not None:
+            lines.append(json.dumps(inspect_payload, ensure_ascii=False))
+        else:
+            lines.append(f"Error: No such object: {container_name}")
+        lines.append(f"__DCP_INSPECT_END__{0 if inspect_payload is not None else 1}")
+    lines.append("__DCP_STATS__")
+    for _container_name, _inspect_payload, stats_payload in items:
+        if stats_payload is not None:
+            lines.append(json.dumps(stats_payload))
+    return "\n".join(lines) + "\n"
 
 
 class FakeCommandResult:

@@ -732,6 +732,7 @@ watch(activeTab, (tab) => {
             <DeliveryTab
               :project-id="projectId"
               :service-id="serviceId"
+              :github-repository-full-name="service?.build.github_repository_full_name || ''"
               :environment-statuses="deliveryEnvironmentStatuses"
             />
           </ElTabPane>

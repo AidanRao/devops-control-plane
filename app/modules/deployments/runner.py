@@ -28,7 +28,8 @@ class DockerDeploymentRunner:
         registry_auth: Mapping[str, str] | None = None,
         record_progress: Callable[[Deployment], None] | None = None,
     ) -> None:
-        image_pull_spec = self._image_pull_spec(deployment, registry_auth)
+        runtime_image = self._runtime_image_reference(deployment)
+        image_pull_spec = self._image_pull_spec(runtime_image, registry_auth)
         result = await self._execute_operation(
             deployment,
             "Pull image",
@@ -99,7 +100,7 @@ class DockerDeploymentRunner:
             deployment,
             "Run new container",
             "container.run",
-            self._container_run_spec(service_environment, deployment.resolved_image),
+            self._container_run_spec(service_environment, runtime_image),
             record_progress=record_progress,
         )
         if result.status != "Succeeded":
@@ -265,13 +266,24 @@ class DockerDeploymentRunner:
 
     def _image_pull_spec(
         self,
-        deployment: Deployment,
+        image: str,
         registry_auth: Mapping[str, str] | None = None,
     ) -> dict:
-        spec = {"image": deployment.resolved_image}
+        spec = {"image": image}
         if registry_auth:
             spec["registryAuth"] = dict(registry_auth)
         return spec
+
+    @staticmethod
+    def _runtime_image_reference(deployment: Deployment) -> str:
+        digest = str(deployment.image_digest or "").strip()
+        if not digest.startswith("sha256:"):
+            raise ValueError("deployment image digest is required")
+        suffix = f":{deployment.image_tag}"
+        if not deployment.resolved_image.endswith(suffix):
+            raise ValueError("deployment image reference does not match its tag")
+        repository = deployment.resolved_image[: -len(suffix)]
+        return f"{repository}@{digest}"
 
     def _redact_operation_spec(self, spec: dict) -> dict:
         redacted = dict(spec)

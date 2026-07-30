@@ -40,6 +40,7 @@ class ImageBuild:
     build_context_dir: str
     image_tag: str
     resolved_image: str
+    image_digest: str = ""
     dockerfile_path: str = "Dockerfile"
     github_installation_id: int = 0
     github_repository_id: int = 0

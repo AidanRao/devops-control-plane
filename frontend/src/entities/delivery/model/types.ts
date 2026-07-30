@@ -5,6 +5,23 @@ export interface DeliveryTarget {
   error_message: string
 }
 
+export interface GitHubUserMetadata {
+  login: string
+  avatar_url: string
+  profile_url: string
+}
+
+export interface CommitAuthorMetadata {
+  name: string
+  email: string
+  username: string
+}
+
+export interface GitHubMetadata {
+  github_user: GitHubUserMetadata
+  commit_author: CommitAuthorMetadata
+}
+
 export interface DeliveryRun {
   id: string
   project_id: string
@@ -12,6 +29,9 @@ export interface DeliveryRun {
   github_delivery_id: string
   git_branch: string
   commit_sha: string
+  commit_message: string
+  github_metadata: GitHubMetadata
+  pushed_at: string
   status: string
   image_build_id?: string | null
   trigger_payload: Record<string, unknown>
@@ -38,10 +58,12 @@ export interface DeliveryRecord {
   git_branch: string
   commit_sha: string
   commit_message: string
-  github_username: string
-  github_avatar_url: string
-  github_profile_url: string
+  github_metadata: GitHubMetadata
   pushed_at: string
+  image_repository: string
+  image_tag: string
+  image_digest: string
+  deployed_at?: string | null
   error_message: string
 }
 
@@ -82,6 +104,28 @@ export type RedeployImageStrategy = 'rebuild' | 'reuse_existing'
 export interface RedeployDeliveryRecordResult {
   id: string
   taskId?: string | null
+}
+
+export type RollbackConfigStrategy = 'latest' | 'target'
+
+export interface RollbackReleaseSummary {
+  id: string
+  environment: string
+  git_branch: string
+  commit_sha: string
+  commit_message: string
+  image_repository: string
+  image_tag: string
+  image_digest: string
+  deployed_at?: string | null
+}
+
+export interface RollbackPreview {
+  allowed: boolean
+  disabled_reason: string
+  environment: string
+  current?: RollbackReleaseSummary | null
+  target: RollbackReleaseSummary
 }
 
 export interface DeliveryRecordFilters {

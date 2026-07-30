@@ -301,6 +301,8 @@ def _deployment_view(deployment) -> DeploymentView:
         container_name=deployment.container_name,
         image_tag=deployment.image_tag,
         resolved_image=deployment.resolved_image,
+        image_digest=deployment.image_digest,
+        image_repository_id=deployment.image_repository_id,
         delivery_run_id=deployment.delivery_run_id,
         status=deployment.status,
         steps=[
@@ -343,6 +345,7 @@ def _image_build_view(build) -> ImageBuildView:
         build_context_dir=build.build_context_dir,
         image_tag=build.image_tag,
         resolved_image=build.resolved_image,
+        image_digest=build.image_digest,
         multi_platform_build_enabled=build.multi_platform_build_enabled,
         build_platforms=build.build_platforms,
         build_timeout_minutes=build.build_timeout_minutes,

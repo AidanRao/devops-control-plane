@@ -18,10 +18,14 @@ function record(
     git_branch: 'main',
     commit_sha: commitSha,
     commit_message: id,
-    github_username: 'octocat',
-    github_avatar_url: '',
-    github_profile_url: '',
+    github_metadata: {
+      github_user: { login: 'octocat', avatar_url: '', profile_url: '' },
+      commit_author: { name: '', email: '', username: '' },
+    },
     pushed_at: '2026-07-29T12:00:00Z',
+    image_repository: 'registry.example/api',
+    image_tag: 'release-1',
+    image_digest: 'sha256:abc',
     error_message: '',
   }
 }
@@ -36,7 +40,7 @@ function runtime(
     exists: true,
     running: true,
     status: 'running',
-    image: 'registry.example/api:latest',
+    image: 'registry.example/api@sha256:abc',
     command: '',
     started_at: '',
     finished_at: '',
@@ -78,6 +82,11 @@ describe('currentDeliveryRecordIds', () => {
     }).size).toBe(0)
     expect(currentDeliveryRecordIds(records, {
       production: runtime('', { image_build: null }),
+    }).size).toBe(0)
+    expect(currentDeliveryRecordIds(records, {
+      production: runtime('abc1234', {
+        image: 'registry.example/api@sha256:different',
+      }),
     }).size).toBe(0)
   })
 })

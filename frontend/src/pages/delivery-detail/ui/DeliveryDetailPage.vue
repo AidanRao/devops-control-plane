@@ -21,11 +21,10 @@ import {
 import {
   deleteDeliveryRecord,
   fetchDeliveryRecord,
-  redeployDeliveryRecord,
   type DeliveryRecordDetail,
   type DeliveryRecordStatus,
-  type RedeployImageStrategy,
 } from '@/entities/delivery'
+import DeliveryRedeployModal from '@/features/delivery-actions/ui/DeliveryRedeployModal.vue'
 import { fetchAgents, type AgentInfo } from '@/entities/agent'
 import type { DeploymentStep } from '@/entities/deployment'
 import type { ImageBuildStep } from '@/entities/image-build'
@@ -34,14 +33,13 @@ import {
   machineDisplayName,
 } from '../model/deliveryDetail'
 import { getErrorMessage } from '@/shared/lib/errors'
+import { shortCommitSha } from '@/shared/lib/githubLinks'
 import { formatDateTime } from '@/shared/lib/time'
 import { confirm, notify } from '@/shared/lib/uiFeedback'
 import {
-  UiButton,
   UiEnvironmentBadge,
   UiMenu,
   UiMenuItem,
-  UiModal,
 } from '@/shared/ui'
 
 const props = defineProps<{ deliveryTargetId: string }>()
@@ -51,7 +49,6 @@ const machines = ref<AgentInfo[]>([])
 const loading = ref(false)
 const actionBusy = ref(false)
 const redeployOpen = ref(false)
-const imageStrategy = ref<RedeployImageStrategy>('rebuild')
 const expanded = ref<string[]>([])
 let pollingTimer: number | undefined
 
@@ -63,10 +60,7 @@ const buildSnapshot = computed<Record<string, any>>(
 const healthSnapshot = computed<Record<string, any>>(
   () => serviceSnapshot.value.health_check ?? {},
 )
-const canReuseImage = computed(
-  () => record.value?.build?.status === 'Succeeded'
-    && Boolean(record.value.build.resolved_image),
-)
+const githubUser = computed(() => record.value?.github_metadata.github_user)
 const actionsLocked = computed(
   () => Boolean(record.value?.actions_locked)
     || isActive(record.value?.status),
@@ -204,29 +198,7 @@ function deploymentStatusText() {
 
 function openRedeploy() {
   if (!record.value || actionsLocked.value) return
-  imageStrategy.value = 'rebuild'
   redeployOpen.value = true
-}
-
-async function submitRedeploy() {
-  if (!record.value || actionBusy.value) return
-  actionBusy.value = true
-  try {
-    const result = await redeployDeliveryRecord(
-      record.value.id,
-      imageStrategy.value,
-    )
-    redeployOpen.value = false
-    notify.success('Redeployment started')
-    await router.push({
-      name: 'delivery-detail',
-      params: { deliveryTargetId: result.id },
-    })
-  } catch (error) {
-    notify.error(getErrorMessage(error, 'Failed to start redeployment'))
-  } finally {
-    actionBusy.value = false
-  }
 }
 
 async function removeRecord() {
@@ -310,17 +282,17 @@ onBeforeUnmount(() => {
             <div class="created-user">
               <span class="avatar-stack">
                 <span class="avatar-fallback">
-                  {{ (record.github_username || '?').slice(0, 2).toUpperCase() }}
+                  {{ (githubUser?.login || '?').slice(0, 2).toUpperCase() }}
                 </span>
                 <img
-                  v-if="record.github_avatar_url"
-                  :src="record.github_avatar_url"
-                  :alt="`${record.github_username} avatar`"
+                  v-if="githubUser?.avatar_url"
+                  :src="githubUser.avatar_url"
+                  :alt="`${githubUser.login || 'GitHub user'} avatar`"
                   @error="($event.currentTarget as HTMLImageElement).remove()"
                 >
               </span>
               <div>
-                <strong>{{ record.github_username || 'GitHub' }}</strong>
+                <strong>{{ githubUser?.login || 'GitHub' }}</strong>
                 <span>{{ formatDateTime(record.pushed_at) }}</span>
               </div>
             </div>
@@ -362,7 +334,7 @@ onBeforeUnmount(() => {
               <span><GitBranch :size="16" /><span class="font-mono">{{ record.git_branch }}</span></span>
               <span>
                 <GitCommitHorizontal :size="16" />
-                <span class="font-mono">{{ record.commit_sha }}</span>
+                <span class="font-mono" :title="record.commit_sha">{{ shortCommitSha(record.commit_sha) }}</span>
                 <span>{{ record.commit_message }}</span>
               </span>
             </div>
@@ -580,82 +552,11 @@ onBeforeUnmount(() => {
       {{ loading ? 'Loading deployment details…' : 'Deployment record was not found.' }}
     </section>
 
-    <UiModal
-      v-if="record"
+    <DeliveryRedeployModal
       :open="redeployOpen"
-      title="Redeploy"
-      description="Create a new deployment with the same source code as your current one but with the latest Project Settings."
-      size="lg"
-      :busy="actionBusy"
+      :record="record"
       @update:open="redeployOpen = $event"
-    >
-      <div class="redeploy-form">
-        <section class="redeploy-section">
-          <span class="redeploy-label">Environment</span>
-          <div class="redeploy-environment">
-            <UiEnvironmentBadge :name="record.environment" />
-            <span>Current environment</span>
-          </div>
-        </section>
-
-        <section class="redeploy-source">
-          <div class="redeploy-source__title">
-            <span class="source-radio" />
-            <strong>{{ record.commit_message || `Commit ${record.commit_sha.slice(0, 7)}` }}</strong>
-            <span>Current source</span>
-          </div>
-          <div><GitBranch :size="17" /><code>{{ record.git_branch }}</code></div>
-          <div>
-            <GitCommitHorizontal :size="17" />
-            <code>{{ record.commit_sha.slice(0, 12) }}</code>
-            <span>{{ record.commit_message }}</span>
-          </div>
-          <div><Clock3 :size="17" /><span>{{ formatDateTime(record.pushed_at) }}</span></div>
-        </section>
-
-        <fieldset class="redeploy-strategies">
-          <legend>Image strategy</legend>
-          <label
-            class="strategy-card"
-            :class="{ 'strategy-card--selected': imageStrategy === 'rebuild' }"
-          >
-            <input v-model="imageStrategy" type="radio" value="rebuild">
-            <span>
-              <strong>Rebuild from source</strong>
-              <small>Build the same commit again with the latest build settings.</small>
-            </span>
-          </label>
-          <label
-            class="strategy-card"
-            :class="{
-              'strategy-card--selected': imageStrategy === 'reuse_existing',
-              'strategy-card--disabled': !canReuseImage,
-            }"
-          >
-            <input
-              v-model="imageStrategy"
-              type="radio"
-              value="reuse_existing"
-              :disabled="!canReuseImage"
-            >
-            <span>
-              <strong>Use existing image</strong>
-              <small v-if="canReuseImage">
-                Skip the build and deploy <code>{{ record.build?.image_tag }}</code> with the latest runtime settings.
-              </small>
-              <small v-else>A successful existing image is not available for this deployment.</small>
-            </span>
-          </label>
-        </fieldset>
-      </div>
-
-      <template #footer>
-        <div class="redeploy-footer">
-          <UiButton :disabled="actionBusy" @click="redeployOpen = false">Cancel</UiButton>
-          <UiButton variant="primary" :loading="actionBusy" @click="submitRedeploy">Redeploy</UiButton>
-        </div>
-      </template>
-    </UiModal>
+    />
   </main>
 </template>
 

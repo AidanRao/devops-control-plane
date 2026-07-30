@@ -57,6 +57,14 @@ const deliveryDetailSource = readFileSync(
   resolve(currentDir, '../../delivery-detail/ui/DeliveryDetailPage.vue'),
   'utf8',
 )
+const deliveryRedeploySource = readFileSync(
+  resolve(currentDir, '../../../features/delivery-actions/ui/DeliveryRedeployModal.vue'),
+  'utf8',
+)
+const deliveryRollbackSource = readFileSync(
+  resolve(currentDir, '../../../features/delivery-actions/ui/DeliveryRollbackModal.vue'),
+  'utf8',
+)
 const githubRepositoryPickerSource = readFileSync(
   resolve(currentDir, '../../../features/github-app/ui/GitHubRepositoryPicker.vue'),
   'utf8',
@@ -208,8 +216,28 @@ describe('ServiceDetailPage tab information architecture', () => {
       deliveryTabSource.indexOf('v-for="status in facets.statuses"'),
     )
     expect(deliveryTabSource).toContain('grid-template-columns: minmax(190px, 1fr) 180px')
+    expect(deliveryTabSource).toContain('box-sizing: border-box;')
+    expect(deliveryTabSource).toContain('min-width: 980px;')
+    expect(deliveryTabSource).toContain('min-height: 58px;')
+    expect(deliveryTabSource).toContain(
+      'grid-template-columns: minmax(200px, 1fr) 108px 140px 452px 38px;',
+    )
+    expect(deliveryTabSource).toContain(
+      'grid-template-columns: 88px fit-content(200px) 140px;',
+    )
+    expect(deliveryTabSource).toContain("'has-records': records.length")
+    expect(deliveryTabSource).toContain('.delivery-list.has-records')
+    expect(deliveryTabSource).toContain('width: fit-content;')
+    expect(deliveryTabSource).toContain('justify-self: start;')
     expect(deliveryTabSource).toContain(':current="currentRecordIds.has(record.id)"')
     expect(componentSource).toContain(':environment-statuses="deliveryEnvironmentStatuses"')
+    expect(componentSource).toContain(':github-repository-full-name="service?.build.github_repository_full_name ||')
+    expect(deliveryTabSource).toContain('githubCommitUrl(githubRepositoryFullName, record.commit_sha)')
+    expect(deliveryTabSource).toContain('githubBranchUrl(githubRepositoryFullName, record.git_branch)')
+    expect(deliveryTabSource).toContain('shortCommitSha(record.commit_sha)')
+    expect(deliveryTabSource).toContain('@click.stop')
+    expect(deliveryTabSource).toContain('<DeliveryAuthorPopover :metadata="record.github_metadata"')
+    expect(deliveryTabSource).not.toContain('record.github_username')
     expect(deliveryTabSource).toContain('Create Deployment')
     expect(deliveryTabSource).toContain("settings: 'build-and-deployment'")
     expect(deliveryTabSource).toContain('deliveryTargetId: record.id')
@@ -221,11 +249,21 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(deliveryDetailSource).not.toContain('Domains')
     expect(deliveryDetailSource).toContain('Deployment actions')
     expect(deliveryDetailSource).toContain('Redeploy')
-    expect(deliveryDetailSource).toContain('Use existing image')
+    expect(deliveryRedeploySource).toContain('Use existing image')
     expect(deliveryDetailSource).toContain('Reused existing image')
     expect(deliveryDetailSource).toContain('Build Machine')
     expect(deliveryDetailSource).toContain('Running Machine')
+    expect(deliveryDetailSource).toContain('shortCommitSha(record.commit_sha)')
+    expect(deliveryDetailSource).not.toContain('{{ record.commit_sha }}')
     expect(deliveryDetailSource).toContain(':disabled="actionsLocked || actionBusy"')
+    expect(deliveryTabSource).toContain('Rollback')
+    expect(deliveryTabSource).toContain('UiMenuSeparator')
+    expect(deliveryTabSource).toContain('Inspect Deployment')
+    expect(deliveryTabSource).toContain('This Deployment Is Already In')
+    expect(deliveryTabSource).toContain('@click.stop')
+    expect(deliveryRollbackSource).toContain('Use latest configuration')
+    expect(deliveryRollbackSource).toContain('Use configuration from this deployment')
+    expect(deliveryRollbackSource).toContain("ref<RollbackConfigStrategy>('latest')")
     expect(configTabSource).toContain('route.query.settings')
   })
 

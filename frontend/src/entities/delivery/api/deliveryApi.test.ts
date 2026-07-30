@@ -14,7 +14,9 @@ import {
   deleteDeliveryRecord,
   fetchDeliveryRecord,
   fetchDeliveryRecords,
+  fetchRollbackPreview,
   redeployDeliveryRecord,
+  rollbackDeliveryRecord,
 } from './deliveryApi'
 
 describe('delivery record API', () => {
@@ -74,6 +76,23 @@ describe('delivery record API', () => {
       { image_strategy: 'reuse_existing' },
     )
     expect(result).toEqual({ id: 'target-2', taskId: 'task-1' })
+  })
+
+  it('loads rollback preview and submits the selected configuration strategy', async () => {
+    get.mockResolvedValue({ data: { allowed: true, target: { id: 'target-1' } } })
+    post.mockResolvedValue({ data: { id: 'target-3', taskId: 'task-2' } })
+
+    await fetchRollbackPreview('target/1')
+    const result = await rollbackDeliveryRecord('target/1', 'target')
+
+    expect(get).toHaveBeenCalledWith(
+      '/api/delivery-records/target%2F1/rollback-preview',
+    )
+    expect(post).toHaveBeenCalledWith(
+      '/api/delivery-records/target%2F1/rollback',
+      { config_strategy: 'target' },
+    )
+    expect(result).toEqual({ id: 'target-3', taskId: 'task-2' })
   })
 
   it('deletes a terminal delivery record', async () => {

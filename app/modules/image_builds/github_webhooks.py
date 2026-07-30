@@ -14,9 +14,7 @@ class GitHubPushEvent:
     installation_id: int
     repository_id: int
     commit_message: str
-    github_username: str
-    github_avatar_url: str
-    github_profile_url: str
+    github_metadata: dict[str, object]
     audit_payload: dict[str, object]
 
 
@@ -36,6 +34,7 @@ def parse_github_push(
     installation = payload.get("installation") or {}
     sender = payload.get("sender") or {}
     head_commit = payload.get("head_commit") or {}
+    commit_author = head_commit.get("author") or {}
     full_name = str(repository.get("full_name") or "")
     clone_url = str(repository.get("clone_url") or "")
     ssh_url = str(repository.get("ssh_url") or "")
@@ -49,9 +48,18 @@ def parse_github_push(
         installation_id=int(installation.get("id") or 0),
         repository_id=int(repository.get("id") or 0),
         commit_message=str(head_commit.get("message") or ""),
-        github_username=str(sender.get("login") or ""),
-        github_avatar_url=str(sender.get("avatar_url") or ""),
-        github_profile_url=str(sender.get("html_url") or ""),
+        github_metadata={
+            "github_user": {
+                "login": str(sender.get("login") or ""),
+                "avatar_url": str(sender.get("avatar_url") or ""),
+                "profile_url": str(sender.get("html_url") or ""),
+            },
+            "commit_author": {
+                "name": str(commit_author.get("name") or ""),
+                "email": str(commit_author.get("email") or ""),
+                "username": str(commit_author.get("username") or ""),
+            },
+        },
         audit_payload={
             "delivery_id": delivery_id,
             "event": event_name,
@@ -60,9 +68,6 @@ def parse_github_push(
             "repository_ssh_url": ssh_url,
             "ref": ref,
             "after": after,
-            "sender_login": str(sender.get("login") or ""),
-            "sender_avatar_url": str(sender.get("avatar_url") or ""),
-            "sender_profile_url": str(sender.get("html_url") or ""),
             "commit_message": str(head_commit.get("message") or ""),
         },
     )

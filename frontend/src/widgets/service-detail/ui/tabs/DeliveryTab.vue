@@ -10,23 +10,44 @@ import {
 import {
   GitBranch,
   GitCommitHorizontal,
+  MoreHorizontal,
   Plus,
+  RefreshCcw,
+  RotateCcw,
+  Search,
   Settings,
 } from 'lucide-vue-next'
 import {
+  fetchDeliveryRecord,
   fetchDeliveryRecords,
   type DeliveryRecord,
   type DeliveryRecordFacets,
   type DeliveryRecordStatus,
 } from '@/entities/delivery'
+import DeliveryRedeployModal from '@/features/delivery-actions/ui/DeliveryRedeployModal.vue'
+import DeliveryRollbackModal from '@/features/delivery-actions/ui/DeliveryRollbackModal.vue'
 import type { ContainerStatus } from '@/entities/service'
+import { getErrorMessage } from '@/shared/lib/errors'
+import {
+  githubBranchUrl,
+  githubCommitUrl,
+  shortCommitSha,
+} from '@/shared/lib/githubLinks'
 import { formatDateTime } from '@/shared/lib/time'
-import { UiEnvironmentBadge, UiMenu, UiMenuItem } from '@/shared/ui'
+import { notify } from '@/shared/lib/uiFeedback'
+import {
+  UiEnvironmentBadge,
+  UiMenu,
+  UiMenuItem,
+  UiMenuSeparator,
+} from '@/shared/ui'
 import { currentDeliveryRecordIds } from '../../model/currentDeliveryRecords'
+import DeliveryAuthorPopover from './DeliveryAuthorPopover.vue'
 
 const props = defineProps<{
   projectId: string
   serviceId: string
+  githubRepositoryFullName: string
   environmentStatuses: Record<string, ContainerStatus | null>
 }>()
 const router = useRouter()
@@ -48,6 +69,11 @@ const selectedBranches = ref<string[]>([])
 const selectedEnvironments = ref<string[]>([])
 const selectedStatuses = ref<DeliveryRecordStatus[]>([])
 const dateRange = ref<[Date, Date] | null>(null)
+const rollbackOpen = ref(false)
+const rollbackTarget = ref<DeliveryRecord | null>(null)
+const redeployOpen = ref(false)
+const redeployRecord = ref<import('@/entities/delivery').DeliveryRecordDetail | null>(null)
+const actionLoadingId = ref('')
 let pollingTimer: number | undefined
 
 const hasActiveRecords = computed(() => records.value.some(
@@ -66,10 +92,6 @@ function formatDuration(seconds?: number | null) {
 
 function statusClass(status: DeliveryRecordStatus) {
   return `status-${status.toLowerCase()}`
-}
-
-function initials(username: string) {
-  return (username || '?').slice(0, 2).toUpperCase()
 }
 
 function rangeBoundary(date: Date, end: boolean) {
@@ -131,6 +153,39 @@ function openRecord(record: DeliveryRecord) {
     name: 'delivery-detail',
     params: { deliveryTargetId: record.id },
   })
+}
+
+function rollbackDisabledReason(record: DeliveryRecord) {
+  if (currentRecordIds.value.has(record.id)) {
+    return `This Deployment Is Already In ${record.environment}`
+  }
+  if (record.status !== 'Ready') {
+    return 'Only Ready deployments can be rolled back'
+  }
+  return ''
+}
+
+function openRollback(record: DeliveryRecord) {
+  if (rollbackDisabledReason(record)) return
+  rollbackTarget.value = record
+  rollbackOpen.value = true
+}
+
+async function openRedeploy(record: DeliveryRecord) {
+  if (
+    actionLoadingId.value
+    || record.status === 'Pending'
+    || record.status === 'Running'
+  ) return
+  actionLoadingId.value = record.id
+  try {
+    redeployRecord.value = await fetchDeliveryRecord(record.id)
+    redeployOpen.value = true
+  } catch (error) {
+    notify.error(getErrorMessage(error, 'Failed to load deployment'))
+  } finally {
+    actionLoadingId.value = ''
+  }
 }
 
 function openSettings() {
@@ -226,14 +281,20 @@ onBeforeUnmount(() => {
       </UiMenu>
     </div>
 
-    <div class="delivery-list" :class="{ 'is-loading': loading }" aria-live="polite">
+    <div
+      class="delivery-list"
+      :class="{ 'has-records': records.length, 'is-loading': loading }"
+      aria-live="polite"
+    >
       <div v-if="records.length" class="delivery-list__scroll">
-        <button
+        <div
           v-for="record in records"
           :key="record.id"
-          type="button"
           class="delivery-row"
+          role="link"
+          tabindex="0"
           @click="openRecord(record)"
+          @keydown.enter="openRecord(record)"
         >
           <span class="commit-message" :title="record.commit_message">
             {{ record.commit_message || `Commit ${record.commit_sha.slice(0, 7)}` }}
@@ -247,30 +308,84 @@ onBeforeUnmount(() => {
             :name="record.environment"
             :current="currentRecordIds.has(record.id)"
           />
-          <span class="git-meta font-mono">
-            <GitCommitHorizontal :size="15" />
-            {{ record.commit_sha.slice(0, 7) }}
-          </span>
-          <span class="git-meta font-mono">
-            <GitBranch :size="15" />
-            {{ record.git_branch }}
-          </span>
-          <span class="push-meta">
-            <span class="push-time">{{ formatDateTime(record.pushed_at) }}</span>
-            <span class="author" :title="record.github_username">
-              <span class="avatar-stack">
-                <span class="avatar-fallback">{{ initials(record.github_username) }}</span>
-                <img
-                  v-if="record.github_avatar_url"
-                  :src="record.github_avatar_url"
-                  :alt="`${record.github_username} avatar`"
-                  @error="($event.currentTarget as HTMLImageElement).remove()"
-                >
-              </span>
-              <span>{{ record.github_username || 'GitHub' }}</span>
+          <span class="delivery-tail">
+            <a
+              v-if="githubCommitUrl(githubRepositoryFullName, record.commit_sha)"
+              class="git-meta git-link font-mono"
+              :href="githubCommitUrl(githubRepositoryFullName, record.commit_sha)"
+              target="_blank"
+              rel="noopener noreferrer"
+              :title="`View commit ${record.commit_sha} on GitHub`"
+              @click.stop
+              @keydown.stop
+            >
+              <GitCommitHorizontal :size="15" />
+              {{ shortCommitSha(record.commit_sha) }}
+            </a>
+            <span v-else class="git-meta font-mono">
+              <GitCommitHorizontal :size="15" />
+              {{ shortCommitSha(record.commit_sha) }}
+            </span>
+            <a
+              v-if="githubBranchUrl(githubRepositoryFullName, record.git_branch)"
+              class="git-meta git-link font-mono"
+              :href="githubBranchUrl(githubRepositoryFullName, record.git_branch)"
+              target="_blank"
+              rel="noopener noreferrer"
+              :title="`View branch ${record.git_branch} on GitHub`"
+              @click.stop
+              @keydown.stop
+            >
+              <GitBranch :size="15" />
+              {{ record.git_branch }}
+            </a>
+            <span v-else class="git-meta font-mono">
+              <GitBranch :size="15" />
+              {{ record.git_branch }}
+            </span>
+            <span class="push-meta">
+              <span class="push-time">{{ formatDateTime(record.pushed_at) }}</span>
+              <DeliveryAuthorPopover :metadata="record.github_metadata" />
             </span>
           </span>
-        </button>
+          <span class="row-actions" @click.stop @keydown.stop>
+            <UiMenu trigger-label="More deployment actions">
+              <template #trigger>
+                <button
+                  class="row-actions__trigger"
+                  type="button"
+                  aria-label="More deployment actions"
+                  @click.stop
+                  @keydown.stop
+                >
+                  <MoreHorizontal :size="18" />
+                </button>
+              </template>
+              <UiMenuItem
+                :disabled="Boolean(rollbackDisabledReason(record))"
+                :tooltip="rollbackDisabledReason(record)"
+                @select="openRollback(record)"
+              >
+                <RotateCcw :size="16" />
+                Rollback
+              </UiMenuItem>
+              <UiMenuSeparator />
+              <UiMenuItem @select="openRecord(record)">
+                <Search :size="16" />
+                Inspect Deployment
+              </UiMenuItem>
+              <UiMenuItem
+                :disabled="record.status === 'Pending'
+                  || record.status === 'Running'
+                  || actionLoadingId === record.id"
+                @select="openRedeploy(record)"
+              >
+                <RefreshCcw :size="16" />
+                Redeploy
+              </UiMenuItem>
+            </UiMenu>
+          </span>
+        </div>
       </div>
       <div v-else-if="!loading" class="empty-state">
         <strong>No deployments found</strong>
@@ -288,6 +403,17 @@ onBeforeUnmount(() => {
       layout="total, prev, pager, next"
       background
       @current-change="(value: number) => { page = value; load() }"
+    />
+
+    <DeliveryRollbackModal
+      :open="rollbackOpen"
+      :target="rollbackTarget"
+      @update:open="rollbackOpen = $event"
+    />
+    <DeliveryRedeployModal
+      :open="redeployOpen"
+      :record="redeployRecord"
+      @update:open="redeployOpen = $event"
     />
   </section>
 </template>
@@ -327,6 +453,10 @@ onBeforeUnmount(() => {
   background: #fff;
 }
 
+.delivery-list.has-records {
+  min-height: 0;
+}
+
 .delivery-list.is-loading {
   opacity: .72;
 }
@@ -336,14 +466,15 @@ onBeforeUnmount(() => {
 }
 
 .delivery-row {
+  box-sizing: border-box;
   width: 100%;
-  min-width: 1080px;
-  min-height: 64px;
+  min-width: 980px;
+  min-height: 58px;
   display: grid;
-  grid-template-columns: minmax(290px, 2fr) 180px 125px 104px 155px minmax(205px, .8fr);
+  grid-template-columns: minmax(200px, 1fr) 108px 140px 452px 38px;
   align-items: center;
-  gap: 14px;
-  padding: 11px 16px;
+  gap: 8px;
+  padding: 7px 12px;
   border: 0;
   border-bottom: 1px solid #e4e4e7;
   background: #fff;
@@ -378,10 +509,48 @@ onBeforeUnmount(() => {
 
 .deployment-status,
 .git-meta,
-.author,
 .push-meta {
   display: flex;
   align-items: center;
+}
+
+.delivery-tail {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 88px fit-content(200px) 140px;
+  justify-content: end;
+  align-items: center;
+  gap: 12px;
+}
+
+.row-actions {
+  display: inline-flex;
+  justify-content: flex-end;
+}
+
+.row-actions__trigger {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #52525b;
+  cursor: pointer;
+}
+
+.row-actions__trigger:hover,
+.row-actions__trigger[data-state='open'] {
+  background: #f4f4f5;
+  color: #27272a;
+}
+
+.row-actions__trigger:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
 }
 
 .deployment-status {
@@ -413,6 +582,9 @@ onBeforeUnmount(() => {
 
 .git-meta {
   min-width: 0;
+  width: fit-content;
+  max-width: 100%;
+  justify-self: start;
   gap: 7px;
   color: #52525b;
   font-size: 13px;
@@ -422,6 +594,23 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
 }
 
+.git-link {
+  border-radius: 5px;
+  text-decoration: none;
+  transition: color .16s ease, background .16s ease;
+}
+
+.git-link:hover {
+  color: #2563eb;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.git-link:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 3px;
+}
+
 .font-mono {
   font-family: "Geist Mono", monospace;
 }
@@ -429,56 +618,12 @@ onBeforeUnmount(() => {
 .push-meta {
   min-width: 0;
   justify-content: flex-end;
-  gap: 12px;
+  gap: 8px;
 }
 
 .push-time {
   color: #71717a;
   font-size: 12px;
-  white-space: nowrap;
-}
-
-.author {
-  min-width: 0;
-  gap: 7px;
-  color: #52525b;
-  font-size: 12px;
-}
-
-.avatar-stack,
-.author img,
-.avatar-fallback {
-  width: 26px;
-  height: 26px;
-  flex: 0 0 auto;
-  border: 1px solid #e4e4e7;
-  border-radius: 999px;
-}
-
-.author img {
-  position: absolute;
-  inset: 0;
-  object-fit: cover;
-}
-
-.avatar-stack {
-  position: relative;
-  overflow: hidden;
-}
-
-.avatar-fallback {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: #f4f4f5;
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.author > span:last-child {
-  max-width: 80px;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

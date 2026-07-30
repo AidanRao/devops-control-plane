@@ -6,6 +6,8 @@ import type {
   DeliveryRun,
   RedeployDeliveryRecordResult,
   RedeployImageStrategy,
+  RollbackConfigStrategy,
+  RollbackPreview,
 } from '../model/types'
 
 export async function fetchDeliveryRuns(projectId: string, serviceId: string): Promise<DeliveryRun[]> {
@@ -59,4 +61,24 @@ export async function redeployDeliveryRecord(
 
 export async function deleteDeliveryRecord(deliveryTargetId: string): Promise<void> {
   await http.delete(`/api/delivery-records/${encodeURIComponent(deliveryTargetId)}`)
+}
+
+export async function fetchRollbackPreview(
+  deliveryTargetId: string,
+): Promise<RollbackPreview> {
+  const { data } = await http.get<RollbackPreview>(
+    `/api/delivery-records/${encodeURIComponent(deliveryTargetId)}/rollback-preview`,
+  )
+  return data
+}
+
+export async function rollbackDeliveryRecord(
+  deliveryTargetId: string,
+  configStrategy: RollbackConfigStrategy,
+): Promise<RedeployDeliveryRecordResult> {
+  const { data } = await http.post<RedeployDeliveryRecordResult>(
+    `/api/delivery-records/${encodeURIComponent(deliveryTargetId)}/rollback`,
+    { config_strategy: configStrategy },
+  )
+  return data
 }

@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
+from ...infrastructure.registry import RegistryClientError
 from ...bootstrap.presenters import _deployment_view, _image_build_view
 from ...shared.deployment_snapshots import DeploymentSnapshotCodec
 from ..tasks.schemas import CreateTaskResponse
@@ -14,6 +15,8 @@ from .schemas import (
     DeliveryRunsResponse,
     DeliveryRunView,
     RedeployDeliveryRecordRequest,
+    RollbackDeliveryRecordRequest,
+    RollbackPreviewResponse,
 )
 from .service import DeliveryRecordActive
 
@@ -30,9 +33,7 @@ def delivery_view(run) -> DeliveryRunView:
         git_branch=run.git_branch,
         commit_sha=run.commit_sha,
         commit_message=run.commit_message,
-        github_username=run.github_username,
-        github_avatar_url=run.github_avatar_url,
-        github_profile_url=run.github_profile_url,
+        github_metadata=run.github_metadata,
         pushed_at=run.pushed_at,
         status=run.status,
         image_build_id=run.image_build_id,
@@ -109,6 +110,19 @@ def _record_view(record, delivery_service) -> DeliveryRecordView:
         if record.target.deployment_id
         else None
     )
+    build = (
+        delivery_service.image_build_service.get_build(record.run.image_build_id)
+        if record.run.image_build_id
+        else None
+    )
+    image_repository = ""
+    if build is not None:
+        suffix = f":{build.image_tag}"
+        image_repository = (
+            build.resolved_image[: -len(suffix)]
+            if build.resolved_image.endswith(suffix)
+            else build.resolved_image
+        )
     return DeliveryRecordView(
         id=record.target.id,
         delivery_run_id=record.run.id,
@@ -122,10 +136,18 @@ def _record_view(record, delivery_service) -> DeliveryRecordView:
         git_branch=record.run.git_branch,
         commit_sha=record.run.commit_sha,
         commit_message=record.run.commit_message,
-        github_username=record.run.github_username,
-        github_avatar_url=record.run.github_avatar_url,
-        github_profile_url=record.run.github_profile_url,
+        github_metadata=record.run.github_metadata,
         pushed_at=record.run.pushed_at,
+        image_repository=image_repository,
+        image_tag=build.image_tag if build else "",
+        image_digest=build.image_digest if build else "",
+        deployed_at=(
+            deployment.finished_at
+            if deployment and deployment.finished_at
+            else deployment.created_at
+            if deployment
+            else None
+        ),
         error_message=record.target.error_message or record.run.error_message,
     )
 
@@ -223,9 +245,12 @@ async def get_delivery_record(
         build=_image_build_view(build) if build else None,
         deployment=_deployment_view(deployment) if deployment else None,
         build_reused=(
-            isinstance(record.run.trigger_payload.get("redeploy"), dict)
-            and record.run.trigger_payload["redeploy"].get("image_strategy")
-            == "reuse_existing"
+            (
+                isinstance(record.run.trigger_payload.get("redeploy"), dict)
+                and record.run.trigger_payload["redeploy"].get("image_strategy")
+                == "reuse_existing"
+            )
+            or isinstance(record.run.trigger_payload.get("rollback"), dict)
         ),
         actions_locked=(
             record.public_status in {"Pending", "Running"}
@@ -268,6 +293,66 @@ async def redeploy_delivery_record(
             "trigger": "redeploy",
             "source_delivery_target_id": delivery_target_id,
             "image_strategy": body.image_strategy,
+        },
+    )
+    return CreateTaskResponse(id=run.targets[0].id, taskId=task.id)
+
+
+@router.get(
+    "/delivery-records/{delivery_target_id}/rollback-preview",
+    response_model=RollbackPreviewResponse,
+)
+async def preview_delivery_rollback(
+    delivery_target_id: str,
+    deps: DeliveryDependencies = Depends(get_delivery_dependencies),
+) -> RollbackPreviewResponse:
+    try:
+        preview = await deps.delivery_service.rollback_preview(
+            delivery_target_id
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+    except RegistryClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return RollbackPreviewResponse(**preview)
+
+
+@router.post(
+    "/delivery-records/{delivery_target_id}/rollback",
+    response_model=CreateTaskResponse,
+)
+async def rollback_delivery_record(
+    delivery_target_id: str,
+    body: RollbackDeliveryRecordRequest,
+    deps: DeliveryDependencies = Depends(get_delivery_dependencies),
+) -> CreateTaskResponse:
+    try:
+        run = await deps.delivery_service.rollback_record(
+            delivery_target_id,
+            config_strategy=body.config_strategy,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+    except DeliveryRecordActive as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except RegistryClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    task = deps.task_service.submit(
+        celery_task_name="devops.run_delivery",
+        task_type="delivery",
+        resource_type="delivery-run",
+        resource_id=run.id,
+        payload={
+            "project_id": run.project_id,
+            "service_id": run.service_id,
+            "trigger": "rollback",
+            "source_delivery_target_id": delivery_target_id,
+            "config_strategy": body.config_strategy,
         },
     )
     return CreateTaskResponse(id=run.targets[0].id, taskId=task.id)

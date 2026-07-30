@@ -9,7 +9,13 @@ from sqlalchemy.exc import IntegrityError
 
 from ...shared.utils import utcnow
 from ..deployments.models import deployment_steps, deployments
-from .domain import DeliveryRecord, DeliveryRecordPage, DeliveryRun, DeliveryTarget
+from .domain import (
+    DeliveryRecord,
+    DeliveryRecordPage,
+    DeliveryRun,
+    DeliveryTarget,
+    normalize_github_metadata,
+)
 from .models import delivery_runs, delivery_targets
 
 
@@ -54,9 +60,7 @@ class DeliveryRepository:
         trigger_payload: dict,
         environment_names: list[str],
         commit_message: str = "",
-        github_username: str = "",
-        github_avatar_url: str = "",
-        github_profile_url: str = "",
+        github_metadata: dict | None = None,
         pushed_at: datetime | None = None,
         service_config_snapshot: dict | None = None,
         environment_snapshots: dict[str, dict] | None = None,
@@ -71,9 +75,7 @@ class DeliveryRepository:
             git_branch=git_branch,
             commit_sha=commit_sha,
             commit_message=commit_message,
-            github_username=github_username,
-            github_avatar_url=github_avatar_url,
-            github_profile_url=github_profile_url,
+            github_metadata=normalize_github_metadata(github_metadata),
             pushed_at=captured_at,
             service_config_snapshot=dict(service_config_snapshot or {}),
             trigger_payload=dict(trigger_payload),
@@ -107,9 +109,7 @@ class DeliveryRepository:
             "git_branch": run.git_branch,
             "commit_sha": run.commit_sha,
             "commit_message": run.commit_message,
-            "github_username": run.github_username,
-            "github_avatar_url": run.github_avatar_url,
-            "github_profile_url": run.github_profile_url,
+            "github_metadata": normalize_github_metadata(run.github_metadata),
             "pushed_at": run.pushed_at,
             "service_config_snapshot": dict(run.service_config_snapshot),
             "trigger_payload": dict(run.trigger_payload),
@@ -260,6 +260,80 @@ class DeliveryRepository:
                 row["public_status"],
             )
 
+    def find_current_record(
+        self,
+        project_id: str,
+        service_id: str,
+        environment_name: str,
+        *,
+        runtime_image: str,
+        commit_sha: str,
+    ) -> DeliveryRecord | None:
+        statement = (
+            select(
+                delivery_targets.c.id.label("target_id"),
+                deployments.c.resolved_image,
+                deployments.c.image_tag,
+                deployments.c.image_digest,
+                delivery_runs.c.commit_sha,
+            )
+            .select_from(
+                delivery_targets.join(
+                    delivery_runs,
+                    delivery_targets.c.delivery_run_id == delivery_runs.c.id,
+                ).join(
+                    deployments,
+                    delivery_targets.c.deployment_id == deployments.c.id,
+                )
+            )
+            .where(delivery_runs.c.project_id == project_id)
+            .where(delivery_runs.c.service_id == service_id)
+            .where(delivery_targets.c.environment_name == environment_name)
+            .where(delivery_targets.c.status == "Succeeded")
+            .where(deployments.c.status == "Succeeded")
+            .order_by(
+                deployments.c.finished_at.desc(),
+                deployments.c.created_at.desc(),
+            )
+        )
+        normalized_image = str(runtime_image or "").strip()
+        normalized_commit = str(commit_sha or "").strip().lower()
+        with self.session_factory() as session:
+            rows = session.execute(statement).mappings().all()
+            for row in rows:
+                suffix = f":{row['image_tag']}"
+                resolved_image = str(row["resolved_image"] or "")
+                digest = str(row["image_digest"] or "")
+                if not resolved_image.endswith(suffix) or not digest:
+                    continue
+                candidate_image = f"{resolved_image[:-len(suffix)]}@{digest}"
+                candidate_commit = str(row["commit_sha"] or "").strip().lower()
+                same_commit = (
+                    bool(normalized_commit and candidate_commit)
+                    and (
+                        normalized_commit.startswith(candidate_commit)
+                        or candidate_commit.startswith(normalized_commit)
+                    )
+                )
+                if candidate_image == normalized_image and same_commit:
+                    return self._record_from_target_id(
+                        session,
+                        row["target_id"],
+                        "Ready",
+                    )
+        return None
+
+    def has_active_delivery(self, service_id: str) -> bool:
+        with self.session_factory() as session:
+            return bool(
+                session.scalar(
+                    select(delivery_runs.c.id)
+                    .where(delivery_runs.c.service_id == service_id)
+                    .where(delivery_runs.c.status.in_(["Queued", "Running"]))
+                    .limit(1)
+                )
+            )
+
     def delete_record(self, target_id: str) -> bool:
         with self.session_factory.begin() as session:
             target = session.execute(
@@ -362,9 +436,7 @@ class DeliveryRepository:
             github_delivery_id=row["github_delivery_id"], git_branch=row["git_branch"],
             commit_sha=row["commit_sha"],
             commit_message=row.get("commit_message") or "",
-            github_username=row.get("github_username") or "",
-            github_avatar_url=row.get("github_avatar_url") or "",
-            github_profile_url=row.get("github_profile_url") or "",
+            github_metadata=normalize_github_metadata(row.get("github_metadata")),
             pushed_at=row.get("pushed_at") or row["created_at"],
             service_config_snapshot=dict(row.get("service_config_snapshot") or {}),
             trigger_payload=dict(row["trigger_payload"] or {}),

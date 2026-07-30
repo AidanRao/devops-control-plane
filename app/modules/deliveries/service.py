@@ -6,9 +6,11 @@ from datetime import datetime
 from typing import Optional
 
 from ...core.config import settings
+from ...infrastructure.registry import RegistryClientError
 from ...shared.utils import utcnow
 from ..deployments.service import DeploymentService
 from ..image_builds.service import ImageBuildService
+from ..container_runtime.service import ContainerRuntimeService
 from ..services.repository import ServiceEnvironmentRepository
 from .domain import DeliveryRun, DeliveryTarget
 from .repository import DeliveryRepository
@@ -30,11 +32,13 @@ class DeliveryService:
         image_build_service: ImageBuildService,
         deployment_service: DeploymentService,
         service_environment_repository: ServiceEnvironmentRepository,
+        container_runtime_service: ContainerRuntimeService | None = None,
     ) -> None:
         self.repository = repository
         self.image_build_service = image_build_service
         self.deployment_service = deployment_service
         self.service_environment_repository = service_environment_repository
+        self.container_runtime_service = container_runtime_service
 
     def list_runs(self, project_id: str, service_id: str) -> list[DeliveryRun]:
         return self.repository.list_runs(project_id, service_id)
@@ -114,9 +118,7 @@ class DeliveryService:
             trigger_payload=trigger_payload,
             environment_names=[record.target.environment_name],
             commit_message=record.run.commit_message,
-            github_username=record.run.github_username,
-            github_avatar_url=record.run.github_avatar_url,
-            github_profile_url=record.run.github_profile_url,
+            github_metadata=record.run.github_metadata,
             pushed_at=captured_at,
             service_config_snapshot=service_snapshot,
             environment_snapshots=environment_snapshots,
@@ -125,6 +127,103 @@ class DeliveryService:
             run.image_build_id = existing_build.id
             self.repository.save(run)
         return run
+
+    async def rollback_preview(self, target_id: str) -> dict:
+        record = self.repository.get_record(target_id)
+        if record is None:
+            raise KeyError("delivery record not found")
+        current = await self._current_record(record)
+        target_summary = self._rollback_summary(record)
+        current_summary = self._rollback_summary(current) if current else None
+        reason = self._rollback_disabled_reason(record, current)
+        if not reason:
+            try:
+                await self._validate_rollback_image(record)
+            except (ValueError, RegistryClientError) as exc:
+                reason = str(exc) or "Rollback image validation failed"
+        return {
+            "allowed": not reason,
+            "disabled_reason": reason,
+            "environment": record.target.environment_name,
+            "current": current_summary,
+            "target": target_summary,
+        }
+
+    async def rollback_record(
+        self,
+        target_id: str,
+        *,
+        config_strategy: str,
+    ) -> DeliveryRun:
+        if config_strategy not in {"latest", "target"}:
+            raise ValueError("unsupported rollback configuration strategy")
+        record = self.repository.get_record(target_id)
+        if record is None:
+            raise KeyError("delivery record not found")
+        current = await self._current_record(record)
+        reason = self._rollback_disabled_reason(record, current)
+        if reason:
+            if current is not None and current.target.id == record.target.id:
+                raise DeliveryRecordActive(reason)
+            raise ValueError(reason)
+        if self.repository.has_active_delivery(record.run.service_id):
+            raise DeliveryRecordActive("another delivery is active for this service")
+        build = await self._validate_rollback_image(record)
+
+        service = self.image_build_service.service_repository.get_service(
+            record.run.service_id
+        )
+        if service is None or service.project_id != record.run.project_id:
+            raise KeyError("service not found")
+        environment = self.service_environment_repository.get_environment(
+            record.run.service_id,
+            record.target.environment_name,
+        )
+        if environment is None:
+            raise ValueError("service environment does not exist")
+
+        now = utcnow()
+        if config_strategy == "latest":
+            service_snapshot, environment_snapshots, _captured_at = (
+                self.capture_configuration(service, [environment])
+            )
+        else:
+            if (
+                not record.run.service_config_snapshot
+                or not record.target.environment_config_snapshot
+            ):
+                raise ValueError("target deployment configuration is unavailable")
+            service_snapshot = dict(record.run.service_config_snapshot)
+            environment_snapshots = {
+                record.target.environment_name: dict(
+                    record.target.environment_config_snapshot
+                )
+            }
+
+        trigger_payload = dict(record.run.trigger_payload)
+        trigger_payload["rollback"] = {
+            "source_delivery_target_id": record.target.id,
+            "source_delivery_run_id": record.run.id,
+            "current_delivery_target_id": current.target.id if current else "",
+            "config_strategy": config_strategy,
+            "image_digest": build.image_digest,
+        }
+        run, _created = self.repository.create(
+            project_id=record.run.project_id,
+            service_id=record.run.service_id,
+            github_delivery_id=f"rollback:{uuid.uuid4()}",
+            git_branch=record.run.git_branch,
+            commit_sha=record.run.commit_sha,
+            trigger_payload=trigger_payload,
+            environment_names=[record.target.environment_name],
+            commit_message=record.run.commit_message,
+            github_metadata=record.run.github_metadata,
+            pushed_at=now,
+            service_config_snapshot=service_snapshot,
+            environment_snapshots=environment_snapshots,
+        )
+        run.image_build_id = build.id
+        return self.repository.save(run)
 
     def delete_record(self, target_id: str) -> None:
         record = self.repository.get_record(target_id)
@@ -139,6 +238,102 @@ class DeliveryService:
             )
         if not self.repository.delete_record(target_id):
             raise KeyError("delivery record not found")
+
+    async def _current_record(self, record):
+        if self.container_runtime_service is None:
+            raise ValueError("container runtime service is not configured")
+        status = await self.container_runtime_service.refresh_status(
+            record.run.project_id,
+            record.run.service_id,
+            record.target.environment_name,
+        )
+        if not status.exists or not status.running:
+            return None
+        commit_sha = status.image_build.commit_sha if status.image_build else ""
+        return self.repository.find_current_record(
+            record.run.project_id,
+            record.run.service_id,
+            record.target.environment_name,
+            runtime_image=status.image,
+            commit_sha=commit_sha,
+        )
+
+    def _rollback_disabled_reason(self, record, current) -> str:
+        if record.public_status != "Ready":
+            return "Only Ready deployments can be rolled back"
+        if current is None:
+            return "The current running deployment could not be identified"
+        if current.target.environment_name != record.target.environment_name:
+            return "Rollback is only allowed within the same environment"
+        if current.target.id == record.target.id:
+            return (
+                "This Deployment Is Already In "
+                f"{record.target.environment_name}"
+            )
+        return ""
+
+    async def _validate_rollback_image(self, record):
+        build = (
+            self.image_build_service.get_build(record.run.image_build_id)
+            if record.run.image_build_id
+            else None
+        )
+        if build is None or build.status != "Succeeded":
+            raise ValueError("A successful image build is required for rollback")
+        if not build.image_repository_id or not build.image_digest:
+            raise ValueError("Rollback image identity is incomplete")
+        repository = (
+            self.image_build_service.image_registry_service.resolve_repository_full_name(
+                build.image_repository_id
+            )
+        )
+        if build.resolved_image != f"{repository}:{build.image_tag}":
+            raise ValueError("Rollback image repository or tag no longer matches")
+        remote_digest = await asyncio.to_thread(
+            self.image_build_service.image_registry_service.resolve_tag_digest,
+            build.image_repository_id,
+            build.image_tag,
+        )
+        if remote_digest != build.image_digest:
+            raise ValueError("Rollback image digest no longer matches")
+        return build
+
+    def _rollback_summary(self, record) -> dict:
+        build = (
+            self.image_build_service.get_build(record.run.image_build_id)
+            if record.run.image_build_id
+            else None
+        )
+        deployment = (
+            self.deployment_service.get_deployment(record.target.deployment_id)
+            if record.target.deployment_id
+            else None
+        )
+        repository = ""
+        if build is not None:
+            suffix = f":{build.image_tag}"
+            repository = (
+                build.resolved_image[: -len(suffix)]
+                if build.resolved_image.endswith(suffix)
+                else build.resolved_image
+            )
+        return {
+            "id": record.target.id,
+            "environment": record.target.environment_name,
+            "git_branch": record.run.git_branch,
+            "commit_sha": record.run.commit_sha,
+            "commit_message": record.run.commit_message,
+            "image_repository": repository,
+            "image_tag": build.image_tag if build else "",
+            "image_digest": build.image_digest if build else "",
+            "deployed_at": (
+                deployment.finished_at
+                if deployment and deployment.finished_at
+                else deployment.created_at
+                if deployment
+                else record.run.finished_at
+            ),
+        }
 
     def capture_configuration(self, service, environments) -> tuple[dict, dict[str, dict], datetime]:
         codec = self._snapshot_codec()
@@ -173,9 +368,7 @@ class DeliveryService:
         trigger_payload: dict,
         environment_names: list[str],
         commit_message: str = "",
-        github_username: str = "",
-        github_avatar_url: str = "",
-        github_profile_url: str = "",
+        github_metadata: dict | None = None,
         pushed_at: datetime | None = None,
         service_config_snapshot: dict | None = None,
         environment_snapshots: dict[str, dict] | None = None,
@@ -192,9 +385,7 @@ class DeliveryService:
             trigger_payload=trigger_payload,
             environment_names=environment_names,
             commit_message=commit_message,
-            github_username=github_username,
-            github_avatar_url=github_avatar_url,
-            github_profile_url=github_profile_url,
+            github_metadata=github_metadata,
             pushed_at=pushed_at,
             service_config_snapshot=service_config_snapshot,
             environment_snapshots=environment_snapshots,
@@ -338,6 +529,9 @@ class DeliveryService:
                         target.environment_name,
                         build.image_tag,
                         delivery_run_id=run.id,
+                        image_digest=build.image_digest,
+                        image_repository_id=build.image_repository_id,
+                        resolved_image=build.resolved_image,
                         **deployment_options,
                     )
                     target.deployment_id = deployment.id

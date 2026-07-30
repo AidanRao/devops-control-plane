@@ -34,6 +34,7 @@ image_builds = Table(
     Column("image_repository_id", String(64), nullable=False, default=""),
     Column("image_tag", String(200), nullable=False),
     Column("resolved_image", String(700), nullable=False),
+    Column("image_digest", String(100), nullable=False, default=""),
     Column("multi_platform_build_enabled", Boolean, nullable=False, default=False),
     Column("build_platforms", JSON, nullable=False, default=list),
     Column("build_timeout_minutes", Integer, nullable=False, default=10),

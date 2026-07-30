@@ -50,6 +50,14 @@ class RegistryClient(Protocol):
         repository: ImageRepository,
     ) -> list[ImageTagMetadata]: ...
 
+    def resolve_tag_digest(
+        self,
+        registry: ImageRegistry,
+        namespace: ImageNamespace,
+        repository: ImageRepository,
+        tag: str,
+    ) -> str: ...
+
     def create_remote_repository(
         self,
         registry: ImageRegistry,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -66,6 +67,34 @@ class AliyunAcrRegistryClient:
             [str(tag) for tag in tags if str(tag)],
             inspector,
         )
+
+    def resolve_tag_digest(
+        self,
+        registry: ImageRegistry,
+        namespace: ImageNamespace,
+        repository: ImageRepository,
+        tag: str,
+    ) -> str:
+        token = self._fetch_token(registry, namespace, repository)
+        repository_path = (
+            f"{quote(repository.namespace, safe='')}/"
+            f"{quote(repository.name, safe='')}"
+        )
+        url = (
+            f"https://{registry.registry_url}/v2/{repository_path}/manifests/"
+            f"{quote(tag, safe='')}"
+        )
+        body = self._request_body(
+            Request(
+                url,
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": ACCEPT_MANIFESTS,
+                },
+                method="GET",
+            )
+        )
+        return f"sha256:{hashlib.sha256(body).hexdigest()}"
 
     def check_namespace(
         self,
@@ -178,6 +207,21 @@ class AliyunAcrRegistryClient:
         )
 
     def _request_json(self, request: Request) -> dict:
+        body = self._request_body(request)
+        display_url = self._display_url(request.full_url)
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RegistryResponseError(
+                f"invalid JSON response from {display_url}"
+            ) from exc
+        if not isinstance(payload, dict):
+            raise RegistryResponseError(
+                f"JSON response from {display_url} must be an object"
+            )
+        return payload
+
+    def _request_body(self, request: Request) -> bytes:
         display_url = self._display_url(request.full_url)
         try:
             with self._urlopen(request, timeout=self._timeout_seconds) as response:
@@ -199,17 +243,7 @@ class AliyunAcrRegistryClient:
 
         if not body:
             raise RegistryResponseError(f"empty response from {display_url}")
-        try:
-            payload = json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise RegistryResponseError(
-                f"invalid JSON response from {display_url}"
-            ) from exc
-        if not isinstance(payload, dict):
-            raise RegistryResponseError(
-                f"JSON response from {display_url} must be an object"
-            )
-        return payload
+        return body
 
     @staticmethod
     def _token_url(realm: str, service: str, scope: str) -> str:

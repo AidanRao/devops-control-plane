@@ -110,6 +110,28 @@ def test_initial_revision_creates_expected_constraints_and_indexes(
         index["name"] for index in inspector.get_indexes("delivery_runs")
     }
     assert "ix_delivery_service_branch_status" in delivery_indexes
+    delivery_columns = {
+        column["name"]: column
+        for column in inspector.get_columns("delivery_runs")
+    }
+    assert delivery_columns["github_metadata"]["nullable"] is False
+    assert {
+        "github_username",
+        "github_avatar_url",
+        "github_profile_url",
+    }.isdisjoint(delivery_columns)
+
+    image_build_columns = {
+        column["name"]: column
+        for column in inspector.get_columns("image_builds")
+    }
+    deployment_columns = {
+        column["name"]: column
+        for column in inspector.get_columns("deployments")
+    }
+    assert image_build_columns["image_digest"]["nullable"] is False
+    assert deployment_columns["image_digest"]["nullable"] is False
+    assert deployment_columns["image_repository_id"]["nullable"] is False
 
     environment_columns = {
         column["name"]: column

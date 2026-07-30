@@ -9,6 +9,11 @@ function sameCommit(left: string, right: string) {
     || normalizedRight.startsWith(normalizedLeft)
 }
 
+function runtimeImage(record: DeliveryRecord) {
+  if (!record.image_repository || !record.image_digest) return ''
+  return `${record.image_repository}@${record.image_digest}`
+}
+
 export function currentDeliveryRecordIds(
   records: DeliveryRecord[],
   environmentStatuses: Record<string, ContainerStatus | null>,
@@ -20,7 +25,8 @@ export function currentDeliveryRecordIds(
     const currentCommit = status.image_build?.commit_sha || ''
     const currentRecord = records.find(record =>
       record.environment === environment
-      && sameCommit(record.commit_sha, currentCommit),
+      && sameCommit(record.commit_sha, currentCommit)
+      && runtimeImage(record) === status.image,
     )
     if (currentRecord) ids.add(currentRecord.id)
   }

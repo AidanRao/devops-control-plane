@@ -417,6 +417,26 @@ class ImageRegistryService:
     def resolve_repository_full_name(self, repository_id: str) -> str:
         return self._require_repository(repository_id).full_name
 
+    def resolve_tag_digest(self, repository_id: str, tag: str) -> str:
+        clean_tag = self._require_clean_string(tag, "image tag is required")
+        image_repository = self._require_repository(repository_id)
+        namespace = self._require_namespace(image_repository.namespace_id)
+        registry = self._require_registry(namespace.registry_id)
+        digest = str(
+            self.client_factory(registry).resolve_tag_digest(
+                registry,
+                namespace,
+                image_repository,
+                clean_tag,
+            )
+            or ""
+        ).strip()
+        if not digest.startswith("sha256:") or len(digest) <= len("sha256:"):
+            raise RegistryClientError(
+                f"image tag {clean_tag} returned an invalid digest"
+            )
+        return digest
+
     def resolve_repository_runtime_auth(self, repository_id: str) -> dict[str, str] | None:
         image_repository = self._require_repository(repository_id)
         namespace = self._require_namespace(image_repository.namespace_id)
