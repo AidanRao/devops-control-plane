@@ -3,12 +3,21 @@ import type {
   DeliveryRecordDetail,
   DeliveryRecordFilters,
   DeliveryRecordPage,
+  DeliveryRecordStatus,
   DeliveryRun,
   RedeployDeliveryRecordResult,
   RedeployImageStrategy,
   RollbackConfigStrategy,
   RollbackPreview,
 } from '../model/types'
+
+const DELIVERY_STATE_BY_STATUS: Record<DeliveryRecordStatus, string> = {
+  Ready: 'READY',
+  Error: 'ERROR',
+  Running: 'BUILDING',
+  Pending: 'INITIALIZING',
+  Canceled: 'BLOCKED',
+}
 
 export async function fetchDeliveryRuns(projectId: string, serviceId: string): Promise<DeliveryRun[]> {
   const { data } = await http.get<{ items: DeliveryRun[] }>(
@@ -32,7 +41,14 @@ export async function fetchDeliveryRecords(
   params.set('page_size', String(filters.pageSize ?? 10))
   for (const branch of filters.branches ?? []) params.append('branch', branch)
   for (const environment of filters.environments ?? []) params.append('environment', environment)
-  for (const status of filters.statuses ?? []) params.append('status', status)
+  if (filters.statuses) {
+    params.set(
+      'state',
+      filters.statuses.length
+        ? filters.statuses.map(status => DELIVERY_STATE_BY_STATUS[status]).join(',')
+        : 'empty',
+    )
+  }
   if (filters.pushedFrom) params.set('pushed_from', filters.pushedFrom)
   if (filters.pushedTo) params.set('pushed_to', filters.pushedTo)
   const { data } = await http.get<DeliveryRecordPage>(

@@ -332,11 +332,15 @@ onBeforeUnmount(() => {
                 @click.stop
                 @keydown.stop
               >
-                <GitCommitHorizontal :size="15" />
+                <span class="git-meta__icon" aria-hidden="true">
+                  <GitCommitHorizontal :size="15" />
+                </span>
                 {{ shortCommitSha(record.commit_sha) }}
               </a>
               <span v-else class="git-meta font-mono">
-                <GitCommitHorizontal :size="15" />
+                <span class="git-meta__icon" aria-hidden="true">
+                  <GitCommitHorizontal :size="15" />
+                </span>
                 {{ shortCommitSha(record.commit_sha) }}
               </span>
               <a
@@ -349,11 +353,15 @@ onBeforeUnmount(() => {
                 @click.stop
                 @keydown.stop
               >
-                <GitBranch :size="15" />
+                <span class="git-meta__icon" aria-hidden="true">
+                  <GitBranch :size="15" />
+                </span>
                 {{ record.git_branch }}
               </a>
               <span v-else class="git-meta font-mono">
-                <GitBranch :size="15" />
+                <span class="git-meta__icon" aria-hidden="true">
+                  <GitBranch :size="15" />
+                </span>
                 {{ record.git_branch }}
               </span>
             </template>
@@ -368,13 +376,17 @@ onBeforeUnmount(() => {
               @click.stop
               @keydown.stop
             >
-              <RefreshCcw v-if="record.trigger_type === 'redeploy'" :size="15" />
-              <RotateCcw v-else :size="15" />
+              <span class="git-meta__icon" aria-hidden="true">
+                <RefreshCcw v-if="record.trigger_type === 'redeploy'" :size="15" />
+                <RotateCcw v-else :size="15" />
+              </span>
               {{ sourceActionLabel(record) }}
             </RouterLink>
             <span v-else class="git-meta delivery-source-meta">
-              <RefreshCcw v-if="record.trigger_type === 'redeploy'" :size="15" />
-              <RotateCcw v-else :size="15" />
+              <span class="git-meta__icon" aria-hidden="true">
+                <RefreshCcw v-if="record.trigger_type === 'redeploy'" :size="15" />
+                <RotateCcw v-else :size="15" />
+              </span>
               {{ sourceActionLabel(record) }}
             </span>
             <span class="push-meta">
@@ -442,6 +454,7 @@ onBeforeUnmount(() => {
     <DeliveryRollbackModal
       :open="rollbackOpen"
       :target="rollbackTarget"
+      :github-repository-full-name="githubRepositoryFullName"
       @update:open="rollbackOpen = $event"
     />
     <DeliveryRedeployModal
@@ -551,8 +564,7 @@ onBeforeUnmount(() => {
 .delivery-tail {
   min-width: 0;
   display: grid;
-  grid-template-columns: 88px fit-content(200px) 140px;
-  justify-content: end;
+  grid-template-columns: 88px minmax(0, 200px) 140px;
   align-items: center;
   gap: 12px;
 }
@@ -624,7 +636,18 @@ onBeforeUnmount(() => {
   font-size: 13px;
 }
 
-.git-meta svg {
+.git-meta__icon {
+  width: 15px;
+  height: 15px;
+  display: inline-flex;
+  flex: 0 0 15px;
+  align-items: center;
+  justify-content: center;
+}
+
+.git-meta__icon svg {
+  width: 15px;
+  height: 15px;
   flex: 0 0 auto;
 }
 

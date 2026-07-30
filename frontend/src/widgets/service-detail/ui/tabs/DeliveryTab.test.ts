@@ -123,6 +123,7 @@ describe('DeliveryTab', () => {
     expect(sourceLink.attributes('title')).toContain(
       '12345678-abcd-4321-abcd-1234567890ab',
     )
+    expect(sourceLink.findAll('.git-meta__icon')).toHaveLength(1)
 
     await sourceLink.trigger('click')
     await flushPromises()
@@ -140,6 +141,7 @@ describe('DeliveryTab', () => {
 
     const gitLinks = wrapper.findAll('a.git-link[target="_blank"]')
     expect(gitLinks).toHaveLength(2)
+    expect(wrapper.findAll('.git-meta__icon')).toHaveLength(2)
     expect(gitLinks[0].text()).toContain('abcdef1')
     expect(gitLinks[1].text()).toContain('main')
     expect(fetchDeliveryRecords).toHaveBeenCalledWith(

@@ -26,7 +26,7 @@ describe('delivery record API', () => {
     remove.mockReset()
   })
 
-  it('serializes pagination and repeatable filters', async () => {
+  it('serializes pagination and filters with a comma-separated state', async () => {
     get.mockResolvedValue({
       data: {
         items: [],
@@ -42,7 +42,7 @@ describe('delivery record API', () => {
       pageSize: 10,
       branches: ['main', 'release'],
       environments: ['production'],
-      statuses: ['Ready', 'Error'],
+      statuses: ['Ready', 'Error', 'Running', 'Pending', 'Canceled'],
       pushedFrom: '2026-07-01T00:00:00.000Z',
       pushedTo: '2026-07-31T23:59:59.999Z',
     })
@@ -53,9 +53,30 @@ describe('delivery record API', () => {
     expect(params.get('page')).toBe('2')
     expect(params.getAll('branch')).toEqual(['main', 'release'])
     expect(params.getAll('environment')).toEqual(['production'])
-    expect(params.getAll('status')).toEqual(['Ready', 'Error'])
+    expect(params.get('state')).toBe(
+      'READY,ERROR,BUILDING,INITIALIZING,BLOCKED',
+    )
+    expect(params.has('status')).toBe(false)
     expect(params.get('pushed_from')).toBe('2026-07-01T00:00:00.000Z')
     expect(params.get('pushed_to')).toBe('2026-07-31T23:59:59.999Z')
+  })
+
+  it('serializes an empty state selection explicitly', async () => {
+    get.mockResolvedValue({
+      data: {
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 10,
+        facets: { branches: [], environments: [], statuses: [] },
+      },
+    })
+
+    await fetchDeliveryRecords('project-1', 'service-1', { statuses: [] })
+
+    const url = String(get.mock.calls[0][0])
+    const params = new URLSearchParams(url.split('?')[1])
+    expect(params.get('state')).toBe('empty')
   })
 
   it('loads detail by stable target id', async () => {

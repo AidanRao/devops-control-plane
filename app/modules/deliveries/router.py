@@ -23,6 +23,40 @@ from .service import DeliveryRecordActive
 
 router = APIRouter()
 
+_DELIVERY_STATE_TO_PUBLIC_STATUS = {
+    "READY": "Ready",
+    "ERROR": "Error",
+    "BUILDING": "Running",
+    "INITIALIZING": "Pending",
+    "BLOCKED": "Canceled",
+}
+_EMPTY_DELIVERY_STATUS = "__empty__"
+
+
+def _delivery_statuses_from_state(state: str | None) -> list[str]:
+    if state is None:
+        return []
+    normalized = state.strip()
+    if normalized == "empty":
+        return [_EMPTY_DELIVERY_STATUS]
+    states = [value.strip().upper() for value in normalized.split(",")]
+    invalid = next(
+        (
+            value
+            for value in states
+            if not value or value not in _DELIVERY_STATE_TO_PUBLIC_STATUS
+        ),
+        None,
+    )
+    if invalid is not None:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unsupported delivery state: {invalid}",
+        )
+    return list(
+        dict.fromkeys(_DELIVERY_STATE_TO_PUBLIC_STATUS[value] for value in states)
+    )
+
 
 def delivery_view(run) -> DeliveryRunView:
     return DeliveryRunView(
@@ -180,18 +214,12 @@ async def list_delivery_records(
     page_size: int = Query(10, ge=1, le=100),
     branch: list[str] = Query(default=[]),
     environment: list[str] = Query(default=[]),
-    status: list[str] = Query(default=[]),
+    state: str | None = None,
     pushed_from: datetime | None = None,
     pushed_to: datetime | None = None,
     deps: DeliveryDependencies = Depends(get_delivery_dependencies),
 ) -> DeliveryRecordsResponse:
-    allowed_statuses = {"Ready", "Error", "Running", "Pending", "Canceled"}
-    invalid = set(status) - allowed_statuses
-    if invalid:
-        raise HTTPException(
-            status_code=422,
-            detail=f"unsupported delivery status: {sorted(invalid)[0]}",
-        )
+    statuses = _delivery_statuses_from_state(state)
     result = deps.delivery_service.list_records(
         project_id,
         service_id,
@@ -199,7 +227,7 @@ async def list_delivery_records(
         page_size=page_size,
         branches=branch,
         environments=environment,
-        statuses=status,
+        statuses=statuses,
         pushed_from=pushed_from,
         pushed_to=pushed_to,
     )

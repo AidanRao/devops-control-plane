@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from nacl.secret import SecretBox
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -14,6 +15,7 @@ from app.infrastructure.database import model_registry as _model_registry
 from app.infrastructure.database.base import metadata
 from app.modules.deliveries.repository import DeliveryRepository
 from app.modules.deliveries.router import (
+    _delivery_statuses_from_state,
     _record_view,
     delivery_view,
     redeploy_delivery_record,
@@ -192,6 +194,14 @@ def test_delivery_records_are_paginated_filtered_and_status_normalized():
     assert ready.items[0].run.id == older.id
     assert ready.items[0].public_status == "Ready"
 
+    empty = repository.list_records(
+        "project-1",
+        "service-1",
+        statuses=_delivery_statuses_from_state("empty"),
+    )
+    assert empty.total == 0
+    assert empty.items == []
+
     filtered = repository.list_records(
         "project-1",
         "service-1",
@@ -205,6 +215,17 @@ def test_delivery_records_are_paginated_filtered_and_status_normalized():
     assert filtered.items[0].public_status == "Pending"
 
     engine.dispose()
+
+
+def test_delivery_record_state_filter_maps_api_values_and_rejects_invalid_values():
+    assert _delivery_statuses_from_state(
+        "READY,ERROR,BUILDING,INITIALIZING,BLOCKED"
+    ) == ["Ready", "Error", "Running", "Pending", "Canceled"]
+    assert _delivery_statuses_from_state(None) == []
+
+    with pytest.raises(HTTPException) as exc_info:
+        _delivery_statuses_from_state("READY,UNKNOWN")
+    assert exc_info.value.status_code == 422
 
 
 def test_record_view_exposes_current_delivery_trigger_and_source():

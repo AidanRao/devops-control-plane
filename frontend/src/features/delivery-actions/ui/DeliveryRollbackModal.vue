@@ -16,7 +16,11 @@ import {
   type RollbackReleaseSummary,
 } from '@/entities/delivery'
 import { getErrorMessage } from '@/shared/lib/errors'
-import { shortCommitSha } from '@/shared/lib/githubLinks'
+import {
+  githubBranchUrl,
+  githubCommitUrl,
+  shortCommitSha,
+} from '@/shared/lib/githubLinks'
 import { formatDateTime } from '@/shared/lib/time'
 import { notify } from '@/shared/lib/uiFeedback'
 import {
@@ -28,6 +32,7 @@ import {
 const props = defineProps<{
   open: boolean
   target: DeliveryRecord | null
+  githubRepositoryFullName: string
 }>()
 
 const emit = defineEmits<{
@@ -129,11 +134,40 @@ function shortImage(item: RollbackReleaseSummary) {
             <span class="release-icon"><span class="current-dot" /></span>
             <div class="release-content">
               <strong>{{ preview.current.commit_message || `Commit ${shortCommitSha(preview.current.commit_sha)}` }}</strong>
-              <span><GitBranch :size="15" /><code>{{ preview.current.git_branch }}</code></span>
-              <span>
-                <GitCommitHorizontal :size="15" />
-                <code :title="preview.current.commit_sha">{{ shortCommitSha(preview.current.commit_sha) }}</code>
-                <span>{{ preview.current.commit_message }}</span>
+              <span class="release-git-row">
+                <a
+                  v-if="githubBranchUrl(githubRepositoryFullName, preview.current.git_branch)"
+                  class="release-git-link"
+                  :href="githubBranchUrl(githubRepositoryFullName, preview.current.git_branch)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  :title="`View branch ${preview.current.git_branch} on GitHub`"
+                >
+                  <span class="release-git-icon" aria-hidden="true"><GitBranch :size="15" /></span>
+                  <code>{{ preview.current.git_branch }}</code>
+                </a>
+                <span v-else class="release-git-meta">
+                  <span class="release-git-icon" aria-hidden="true"><GitBranch :size="15" /></span>
+                  <code>{{ preview.current.git_branch }}</code>
+                </span>
+              </span>
+              <span class="release-git-row">
+                <a
+                  v-if="githubCommitUrl(githubRepositoryFullName, preview.current.commit_sha)"
+                  class="release-git-link release-git-link--commit"
+                  :href="githubCommitUrl(githubRepositoryFullName, preview.current.commit_sha)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  :title="`View commit ${preview.current.commit_sha} on GitHub`"
+                >
+                  <span class="release-git-icon" aria-hidden="true"><GitCommitHorizontal :size="15" /></span>
+                  <code>{{ shortCommitSha(preview.current.commit_sha) }}</code>
+                </a>
+                <span v-else class="release-git-meta release-git-meta--commit">
+                  <span class="release-git-icon" aria-hidden="true"><GitCommitHorizontal :size="15" /></span>
+                  <code :title="preview.current.commit_sha">{{ shortCommitSha(preview.current.commit_sha) }}</code>
+                </span>
+                <span class="release-commit-message">{{ preview.current.commit_message }}</span>
               </span>
               <span><Clock3 :size="15" />{{ formatDateTime(preview.current.deployed_at) }}</span>
             </div>
@@ -156,11 +190,40 @@ function shortImage(item: RollbackReleaseSummary) {
             <span class="release-icon"><RotateCcw :size="20" /></span>
             <div class="release-content">
               <strong>{{ preview.target.commit_message || `Commit ${shortCommitSha(preview.target.commit_sha)}` }}</strong>
-              <span><GitBranch :size="15" /><code>{{ preview.target.git_branch }}</code></span>
-              <span>
-                <GitCommitHorizontal :size="15" />
-                <code :title="preview.target.commit_sha">{{ shortCommitSha(preview.target.commit_sha) }}</code>
-                <span>{{ preview.target.commit_message }}</span>
+              <span class="release-git-row">
+                <a
+                  v-if="githubBranchUrl(githubRepositoryFullName, preview.target.git_branch)"
+                  class="release-git-link"
+                  :href="githubBranchUrl(githubRepositoryFullName, preview.target.git_branch)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  :title="`View branch ${preview.target.git_branch} on GitHub`"
+                >
+                  <span class="release-git-icon" aria-hidden="true"><GitBranch :size="15" /></span>
+                  <code>{{ preview.target.git_branch }}</code>
+                </a>
+                <span v-else class="release-git-meta">
+                  <span class="release-git-icon" aria-hidden="true"><GitBranch :size="15" /></span>
+                  <code>{{ preview.target.git_branch }}</code>
+                </span>
+              </span>
+              <span class="release-git-row">
+                <a
+                  v-if="githubCommitUrl(githubRepositoryFullName, preview.target.commit_sha)"
+                  class="release-git-link release-git-link--commit"
+                  :href="githubCommitUrl(githubRepositoryFullName, preview.target.commit_sha)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  :title="`View commit ${preview.target.commit_sha} on GitHub`"
+                >
+                  <span class="release-git-icon" aria-hidden="true"><GitCommitHorizontal :size="15" /></span>
+                  <code>{{ shortCommitSha(preview.target.commit_sha) }}</code>
+                </a>
+                <span v-else class="release-git-meta release-git-meta--commit">
+                  <span class="release-git-icon" aria-hidden="true"><GitCommitHorizontal :size="15" /></span>
+                  <code :title="preview.target.commit_sha">{{ shortCommitSha(preview.target.commit_sha) }}</code>
+                </span>
+                <span class="release-commit-message">{{ preview.target.commit_message }}</span>
               </span>
               <span><Clock3 :size="15" />{{ formatDateTime(preview.target.deployed_at) }}</span>
             </div>
@@ -318,6 +381,64 @@ function shortImage(item: RollbackReleaseSummary) {
   display: flex;
   align-items: center;
   gap: 7px;
+}
+
+.release-git-link,
+.release-git-meta {
+  min-width: 0;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.release-git-link {
+  border-radius: 4px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.release-git-link:hover {
+  color: #2563eb;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.release-git-link:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.release-git-link--commit,
+.release-git-meta--commit {
+  flex: 0 0 auto;
+}
+
+.release-git-icon {
+  width: 15px;
+  height: 15px;
+  display: inline-flex;
+  flex: 0 0 15px;
+  align-items: center;
+  justify-content: center;
+}
+
+.release-git-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.release-git-link code,
+.release-git-meta code,
+.release-commit-message {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.release-commit-message {
+  flex: 1 1 auto;
 }
 
 .release-side {

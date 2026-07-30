@@ -227,7 +227,7 @@ describe('ServiceDetailPage tab information architecture', () => {
       'grid-template-columns: minmax(200px, 1fr) 108px 140px 452px 38px;',
     )
     expect(deliveryTabSource).toContain(
-      'grid-template-columns: 88px fit-content(200px) 140px;',
+      'grid-template-columns: 88px minmax(0, 200px) 140px;',
     )
     expect(deliveryTabSource).toContain("'has-records': records.length")
     expect(deliveryTabSource).toContain('.delivery-list.has-records')
