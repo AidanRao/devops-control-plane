@@ -16,6 +16,7 @@ function record(
     environment,
     status: 'Ready',
     git_branch: 'main',
+    source_type: 'branch',
     commit_sha: commitSha,
     commit_message: id,
     trigger_type: 'push',

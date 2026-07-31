@@ -35,6 +35,7 @@ services = Table(
     Column("github_installation_id", Integer, nullable=False, default=0),
     Column("github_repository_id", Integer, nullable=False, default=0),
     Column("github_repository_full_name", String(300), nullable=False, default=""),
+    Column("github_repository_connected_at", DateTime(timezone=True), nullable=True),
     Column("dockerfile_path", Text, nullable=False, default="Dockerfile"),
     Column("build_context_dir", Text, nullable=False, default="."),
     Column("multi_platform_build_enabled", Boolean, nullable=False, default=False),

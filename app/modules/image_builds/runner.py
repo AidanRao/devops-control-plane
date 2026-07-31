@@ -72,7 +72,7 @@ class DockerImageBuildRunner:
                 "sync GitHub App repository",
             ),
         ]
-        if build.trigger_type == "GithubWebhook" and build.commit_sha:
+        if build.trigger_type in {"GithubWebhook", "ManualDelivery"} and build.commit_sha:
             commands.extend(
                 [
                     (

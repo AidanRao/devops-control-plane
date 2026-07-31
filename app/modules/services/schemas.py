@@ -74,6 +74,10 @@ class BuildConfigPayload(StrictPayload):
         return self
 
 
+class BuildConfigView(BuildConfigPayload):
+    github_repository_connected_at: Optional[datetime] = None
+
+
 class HealthCheckPayload(StrictPayload):
     enabled: bool = False
     port: int = Field(default=0, ge=0, le=65535)
@@ -176,7 +180,7 @@ class ServiceView(BaseModel):
     image_repository: str = ""
     network_ids: List[str] = Field(default_factory=list)
     networks: List[ProjectNetworkView] = Field(default_factory=list)
-    build: BuildConfigPayload
+    build: BuildConfigView
     health_check: HealthCheckPayload
     environments: List[ServiceEnvironmentView] = Field(default_factory=list)
     created_at: datetime

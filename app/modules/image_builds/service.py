@@ -170,6 +170,7 @@ class ImageBuildService:
         trigger_payload: dict,
         delivery_run_id: str | None = None,
         service_override: DockerService | None = None,
+        trigger_type: str = "GithubWebhook",
     ) -> ImageBuild:
         service = service_override or self._require_buildable_service(project_id, service_id)
         if service.id != service_id or service.project_id != project_id:
@@ -213,7 +214,7 @@ class ImageBuildService:
             build_timeout_minutes=service.build_timeout_minutes,
             build_number=build_number,
             commit_sha=clean_commit,
-            trigger_type="GithubWebhook",
+            trigger_type=trigger_type,
             trigger_ref=git_ref,
             trigger_payload=trigger_payload,
             delivery_run_id=delivery_run_id,

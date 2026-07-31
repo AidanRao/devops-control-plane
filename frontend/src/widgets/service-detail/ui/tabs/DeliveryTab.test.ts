@@ -45,6 +45,7 @@ function record(overrides: Partial<DeliveryRecord> = {}): DeliveryRecord {
     status: 'Ready',
     duration_seconds: 8,
     git_branch: 'main',
+    source_type: 'branch',
     commit_sha: 'abcdef1234567890',
     commit_message: 'Keep this commit title',
     trigger_type: 'redeploy',

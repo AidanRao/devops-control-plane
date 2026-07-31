@@ -1266,13 +1266,18 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
     def test_create_deployment_request_requires_environment_name(self) -> None:
         from pydantic import ValidationError
 
-        from app.modules.deployments.schemas import CreateDeploymentRequest
+        from app.modules.deployment_creation.schemas import CreateDeploymentRequest
 
         with self.assertRaises(ValidationError):
-            CreateDeploymentRequest.model_validate({"image_tag": "v1"})
+            CreateDeploymentRequest.model_validate(
+                {"source": {"type": "image", "image_tag": "v1"}}
+            )
 
         request = CreateDeploymentRequest.model_validate(
-            {"environment_name": "production", "image_tag": "v1"}
+            {
+                "environment_name": "production",
+                "source": {"type": "image", "image_tag": "v1"},
+            }
         )
         self.assertEqual(request.environment_name, "production")
 

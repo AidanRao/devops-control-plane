@@ -52,6 +52,9 @@ const props = defineProps<{
   githubRepositoryFullName: string
   environmentStatuses: Record<string, ContainerStatus | null>
 }>()
+const emit = defineEmits<{
+  'create-deployment': []
+}>()
 const router = useRouter()
 const PAGE_SIZE = 10
 const ALL_BRANCHES_OPTION = '__all_branches__'
@@ -286,7 +289,7 @@ onBeforeUnmount(() => {
           <Settings :size="16" />
           Settings
         </UiMenuItem>
-        <UiMenuItem disabled>
+        <UiMenuItem @select="emit('create-deployment')">
           <Plus :size="16" />
           Create Deployment
         </UiMenuItem>
@@ -321,7 +324,7 @@ onBeforeUnmount(() => {
             :current="currentRecordIds.has(record.id)"
           />
           <span class="delivery-tail">
-            <template v-if="record.trigger_type === 'push'">
+            <template v-if="record.trigger_type === 'push' || record.trigger_type === 'manual'">
               <a
                 v-if="githubCommitUrl(githubRepositoryFullName, record.commit_sha)"
                 class="git-meta git-link font-mono"
@@ -344,7 +347,7 @@ onBeforeUnmount(() => {
                 {{ shortCommitSha(record.commit_sha) }}
               </span>
               <a
-                v-if="githubBranchUrl(githubRepositoryFullName, record.git_branch)"
+                v-if="record.source_type === 'branch' && githubBranchUrl(githubRepositoryFullName, record.git_branch)"
                 class="git-meta git-link font-mono"
                 :href="githubBranchUrl(githubRepositoryFullName, record.git_branch)"
                 target="_blank"
@@ -362,7 +365,7 @@ onBeforeUnmount(() => {
                 <span class="git-meta__icon" aria-hidden="true">
                   <GitBranch :size="15" />
                 </span>
-                {{ record.git_branch }}
+                {{ record.source_type === 'commit' ? 'Detached commit' : record.git_branch }}
               </span>
             </template>
             <RouterLink

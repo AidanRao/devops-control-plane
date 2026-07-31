@@ -39,6 +39,7 @@ from ..infrastructure.agent_execution import DurableAgentCommandExecutor
 from ..modules.deployments.runner import DockerDeploymentRunner
 from ..modules.image_builds.runner import DockerImageBuildRunner
 from ..modules.deployments.service import DeploymentService
+from ..modules.deployment_creation.service import DeploymentCreationService
 from ..modules.deliveries.service import DeliveryService
 from ..modules.image_builds.service import ImageBuildService
 from ..modules.projects.service import ProjectEnvironmentService, ProjectNetworkService, ProjectService
@@ -334,6 +335,25 @@ class ApplicationProvider(Provider):
             deployment_service,
             service_environment_repository,
             container_runtime_service,
+        )
+
+    @provide
+    def deployment_creation_service(
+        self,
+        service_repository: PostgresServiceRepository,
+        service_environment_repository: PostgresServiceEnvironmentRepository,
+        image_registry_service: ImageRegistryService,
+        github_client: GitHubAppClient,
+        delivery_service: DeliveryService,
+        deployment_service: DeploymentService,
+    ) -> DeploymentCreationService:
+        return DeploymentCreationService(
+            service_repository,
+            service_environment_repository,
+            image_registry_service,
+            github_client,
+            delivery_service,
+            deployment_service,
         )
 
     @provide

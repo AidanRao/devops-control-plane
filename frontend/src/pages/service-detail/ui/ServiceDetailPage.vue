@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { ElButton, ElInput, ElTabPane, ElTabs } from 'element-plus'
+import { ElTabPane, ElTabs } from 'element-plus'
 import {
   fetchContainerLogs,
   fetchContainerStatus,
@@ -19,7 +19,7 @@ import {
   type CreateServiceEnvironmentPayload,
   type ServiceEnvironment,
 } from '@/entities/service'
-import { createDeployment, fetchDeployments, type Deployment } from '@/entities/deployment'
+import { fetchDeployments, type Deployment } from '@/entities/deployment'
 import {
   createImageBuild,
   fetchImageBuildBranches,
@@ -42,7 +42,6 @@ import { fetchAgents, type AgentInfo } from '@/entities/agent'
 import ServiceHeader from '@/widgets/service-detail/ui/ServiceHeader.vue'
 import BuildsTab from '@/widgets/service-detail/ui/tabs/BuildsTab.vue'
 import ConfigTab from '@/widgets/service-detail/ui/tabs/ConfigTab.vue'
-import DeployTab from '@/widgets/service-detail/ui/tabs/DeployTab.vue'
 import DeliveryTab from '@/widgets/service-detail/ui/tabs/DeliveryTab.vue'
 import OverviewTab from '@/widgets/service-detail/ui/tabs/OverviewTab.vue'
 import RuntimeTab from '@/widgets/service-detail/ui/tabs/RuntimeTab.vue'
@@ -60,6 +59,7 @@ import {
 } from '@/features/services/config/model/serviceConfigForm'
 import type { EnvRowInput } from '@/features/services/config/model/serviceConfigForm'
 import { resolveBuildBranch } from '@/features/services/create/model/serviceCreateWizard'
+import CreateDeploymentModal from '@/features/deployment-create/ui/CreateDeploymentModal.vue'
 import { confirm, notify } from '@/shared/lib/uiFeedback'
 
 const props = defineProps<{ projectId: string; serviceId: string }>()
@@ -67,7 +67,7 @@ const router = useRouter()
 const route = useRoute()
 const IMAGE_BUILD_PAGE_SIZE = 10
 
-const validTabs = ['overview', 'deploy', 'delivery', 'builds', 'runtime', 'config']
+const validTabs = ['overview', 'delivery', 'builds', 'runtime', 'config']
 const activeTab = computed({
   get: () => (validTabs.includes(route.query.tab as string) ? (route.query.tab as string) : 'overview'),
   set: (value: string) => {
@@ -89,7 +89,6 @@ const configMetadataLoadingProjectId = ref('')
 const agents = ref<AgentInfo[]>([])
 const networks = ref<ProjectNetwork[]>([])
 const loading = ref(false)
-const deploying = ref(false)
 const buildingImage = ref(false)
 const branchesLoading = ref(false)
 const savingService = ref(false)
@@ -102,8 +101,7 @@ const containerError = ref('')
 const logsError = ref('')
 const stopping = ref(false)
 const restarting = ref(false)
-const imageTag = ref('')
-const deployEnvironmentName = ref('')
+const deploymentModalOpen = ref(false)
 const buildBranch = ref('')
 const buildTag = ref('')
 const buildTagMode = ref<'Auto' | 'Manual'>('Auto')
@@ -303,7 +301,6 @@ async function load() {
     ])
     project.value = projectData
     service.value = serviceData
-    deployEnvironmentName.value = selectedEnvironmentName.value
     buildBranch.value = productionBranch(serviceData)
     imageBuildBranches.value = []
     branchesLoaded.value = false
@@ -361,7 +358,6 @@ async function loadImageBuilds(page = imageBuildPage.value) {
 
 async function refreshEnvironmentData(showMessage = false) {
   if (!service.value) return
-  deployEnvironmentName.value = selectedEnvironmentName.value
   containerLogs.value = null
   await Promise.all([
     refreshContainerStatus(showMessage, false),
@@ -474,8 +470,7 @@ function openEnvironmentLogs(environmentName: string) {
 }
 
 function openEnvironmentDeployments(environmentName: string) {
-  deployEnvironmentName.value = environmentName
-  router.replace({ query: { ...route.query, env: environmentName, tab: 'deploy' } })
+  router.replace({ query: { ...route.query, env: environmentName, tab: 'delivery' } })
 }
 
 function openEnvironmentConfig(environmentName: string) {
@@ -487,7 +482,6 @@ async function enableEnvironment(payload: CreateServiceEnvironmentPayload) {
     await createServiceEnvironment(props.projectId, props.serviceId, payload)
     service.value = await fetchService(props.projectId, props.serviceId)
     selectedEnvironmentName.value = payload.environment_name
-    deployEnvironmentName.value = payload.environment_name
     notify.success('服务环境已添加')
     await refreshAllEnvironmentStatuses()
   } catch (error: any) {
@@ -514,40 +508,10 @@ async function deleteEnvironment() {
     service.value = await fetchService(props.projectId, props.serviceId)
     selectedEnvironmentName.value = serviceEnvironments.value.find((item) => item.environment_name === 'production')?.environment_name
       || serviceEnvironments.value[0]?.environment_name || 'production'
-    deployEnvironmentName.value = selectedEnvironmentName.value
     notify.success('服务环境已删除')
     await refreshAllEnvironmentStatuses()
   } catch (error: any) {
     notify.error(error?.response?.data?.detail || '删除服务环境失败')
-  }
-}
-
-async function submitDeployment() {
-  const environmentName = deployEnvironmentName.value.trim()
-  if (!environmentName) {
-    notify.warning('请选择发布环境')
-    return
-  }
-  const tag = imageTag.value.trim()
-  if (!tag) {
-    notify.warning('镜像 tag 不能为空')
-    return
-  }
-  if (tag.includes('/') || tag.includes(':')) {
-    notify.warning('只填写 tag，不填写完整镜像')
-    return
-  }
-  deploying.value = true
-  try {
-    const deployment = await createDeployment(props.projectId, props.serviceId, environmentName, tag)
-    selectedEnvironmentName.value = environmentName
-    imageTag.value = ''
-    await load()
-    await router.push({ name: 'deployment-detail', params: { deploymentId: deployment.id } })
-  } catch (e: any) {
-    notify.error(e?.response?.data?.detail || '发布失败')
-  } finally {
-    deploying.value = false
   }
 }
 
@@ -691,7 +655,7 @@ watch(activeTab, (tab) => {
       :can-restart="canRestart"
       :can-stop="canStop"
       @back="goBack"
-      @deploy="() => { activeTab = 'deploy' }"
+      @deploy="deploymentModalOpen = true"
       @restart="restartContainer"
       @stop="stopContainer"
       @edit-config="() => { activeTab = 'config' }"
@@ -707,7 +671,7 @@ watch(activeTab, (tab) => {
               :image-builds="imageBuilds"
               :environment-statuses="environmentStatuses"
               :restarting="restarting"
-              @view-all-deployments="() => { activeTab = 'deploy' }"
+              @view-all-deployments="() => { activeTab = 'delivery' }"
               @view-all-builds="() => { activeTab = 'builds' }"
               @view-logs="openEnvironmentLogs"
               @view-deployments="openEnvironmentDeployments"
@@ -716,24 +680,13 @@ watch(activeTab, (tab) => {
               @stop-environment="stopContainer"
             />
           </ElTabPane>
-          <ElTabPane label="发布" name="deploy">
-            <DeployTab
-              :service="service"
-              :deployments="deployments"
-              :environments="serviceEnvironments"
-              v-model:environment-name="deployEnvironmentName"
-              v-model:image-tag="imageTag"
-              :deploying="deploying"
-              @deploy="submitDeployment"
-              @rollback="() => notify.info('发布回滚功能开发中')"
-            />
-          </ElTabPane>
           <ElTabPane label="Delivery" name="delivery">
             <DeliveryTab
               :project-id="projectId"
               :service-id="serviceId"
               :github-repository-full-name="service?.build.github_repository_full_name || ''"
               :environment-statuses="deliveryEnvironmentStatuses"
+              @create-deployment="deploymentModalOpen = true"
             />
           </ElTabPane>
           <ElTabPane label="构建" name="builds">
@@ -807,5 +760,12 @@ watch(activeTab, (tab) => {
         </ElTabs>
       </div>
     </div>
+
+    <CreateDeploymentModal
+      v-model:open="deploymentModalOpen"
+      :project-id="projectId"
+      :service-id="serviceId"
+      :current-environment="selectedEnvironmentName"
+    />
     </div>
 </template>

@@ -26,6 +26,23 @@ class GitHubRepositoryBranch:
     commit_sha: str
 
 
+@dataclass(frozen=True)
+class GitHubRepositoryCommit:
+    sha: str
+    message: str
+    committed_at: str
+    github_user: dict[str, str]
+    commit_author: dict[str, str]
+
+
+class GitHubClientError(RuntimeError):
+    pass
+
+
+class GitHubResourceNotFound(GitHubClientError):
+    pass
+
+
 class GitHubAppCredentialProvider(Protocol):
     def issue_repository_credential(
         self, installation_id: int, repository_id: int, repository_full_name: str
@@ -206,6 +223,99 @@ class GitHubAppClient:
             page += 1
         return branches
 
+    def get_repository_branch(
+        self,
+        installation_id: int,
+        repository_id: int,
+        repository_full_name: str,
+        branch: str,
+    ) -> GitHubRepositoryBranch:
+        _full_name, credential, encoded_repository = self._repository_request_context(
+            installation_id,
+            repository_id,
+            repository_full_name,
+        )
+        clean_branch = str(branch or "").strip()
+        if not clean_branch:
+            raise ValueError("branch is required")
+        payload = self._request(
+            "GET",
+            f"/repos/{encoded_repository}/branches/{quote(clean_branch, safe='')}",
+            authorization=f"Bearer {credential.token}",
+        )
+        if not isinstance(payload, dict) or not isinstance(payload.get("commit"), dict):
+            raise GitHubClientError("GitHub branch response is invalid")
+        commit_sha = str(payload["commit"].get("sha") or "")
+        name = str(payload.get("name") or clean_branch)
+        if not commit_sha:
+            raise GitHubClientError("GitHub branch response did not contain a commit")
+        return GitHubRepositoryBranch(name=name, commit_sha=commit_sha)
+
+    def get_repository_commit(
+        self,
+        installation_id: int,
+        repository_id: int,
+        repository_full_name: str,
+        commit: str,
+    ) -> GitHubRepositoryCommit:
+        _full_name, credential, encoded_repository = self._repository_request_context(
+            installation_id,
+            repository_id,
+            repository_full_name,
+        )
+        clean_commit = str(commit or "").strip()
+        if not clean_commit:
+            raise ValueError("commit is required")
+        payload = self._request(
+            "GET",
+            f"/repos/{encoded_repository}/commits/{quote(clean_commit, safe='')}",
+            authorization=f"Bearer {credential.token}",
+        )
+        if not isinstance(payload, dict):
+            raise GitHubClientError("GitHub commit response is invalid")
+        commit_payload = payload.get("commit")
+        commit_payload = commit_payload if isinstance(commit_payload, dict) else {}
+        author_payload = payload.get("author")
+        author_payload = author_payload if isinstance(author_payload, dict) else {}
+        commit_author = commit_payload.get("author")
+        commit_author = commit_author if isinstance(commit_author, dict) else {}
+        sha = str(payload.get("sha") or "")
+        if not sha:
+            raise GitHubClientError("GitHub commit response did not contain a SHA")
+        return GitHubRepositoryCommit(
+            sha=sha,
+            message=str(commit_payload.get("message") or "").splitlines()[0],
+            committed_at=str(commit_author.get("date") or ""),
+            github_user={
+                "login": str(author_payload.get("login") or ""),
+                "avatar_url": str(author_payload.get("avatar_url") or ""),
+                "profile_url": str(author_payload.get("html_url") or ""),
+            },
+            commit_author={
+                "name": str(commit_author.get("name") or ""),
+                "email": str(commit_author.get("email") or ""),
+                "username": str(author_payload.get("login") or ""),
+            },
+        )
+
+    def _repository_request_context(
+        self,
+        installation_id: int,
+        repository_id: int,
+        repository_full_name: str,
+    ) -> tuple[str, GitHubRepositoryCredential, str]:
+        repository_full_name = self._normalize_repository_full_name(
+            repository_full_name
+        )
+        credential = self.issue_repository_credential(
+            installation_id,
+            repository_id,
+            repository_full_name,
+        )
+        owner, repository = repository_full_name.split("/", 1)
+        encoded_repository = f"{quote(owner, safe='')}/{quote(repository, safe='')}"
+        return repository_full_name, credential, encoded_repository
+
     def _app_request(self, method: str, path: str, body: dict | None = None):
         return self._request(
             method,
@@ -306,6 +416,8 @@ class GitHubAppClient:
                 return self._read_json_response(response)
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode(errors="replace")
-            raise RuntimeError(f"GitHub API request failed ({exc.code}): {detail}") from exc
+            if exc.code == 404:
+                raise GitHubResourceNotFound("GitHub branch or commit was not found") from exc
+            raise GitHubClientError(f"GitHub API request failed ({exc.code}): {detail}") from exc
         except urllib.error.URLError as exc:
-            raise RuntimeError(f"GitHub API request failed: {exc.reason}") from exc
+            raise GitHubClientError(f"GitHub API request failed: {exc.reason}") from exc

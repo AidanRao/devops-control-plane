@@ -68,6 +68,7 @@ class DeliveryRunView(BaseModel):
     service_id: str
     github_delivery_id: str
     git_branch: str
+    source_type: Literal["branch", "commit"] = "branch"
     commit_sha: str
     commit_message: str = ""
     github_metadata: GitHubMetadataView = Field(default_factory=GitHubMetadataView)
@@ -98,9 +99,10 @@ class DeliveryRecordView(BaseModel):
     status: str
     duration_seconds: Optional[int] = None
     git_branch: str
+    source_type: Literal["branch", "commit"] = "branch"
     commit_sha: str
     commit_message: str = ""
-    trigger_type: Literal["push", "redeploy", "rollback"] = "push"
+    trigger_type: Literal["push", "manual", "redeploy", "rollback"] = "push"
     source_delivery_target_id: Optional[str] = None
     github_metadata: GitHubMetadataView = Field(default_factory=GitHubMetadataView)
     pushed_at: datetime

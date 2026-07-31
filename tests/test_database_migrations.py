@@ -144,8 +144,12 @@ def test_initial_revision_creates_expected_constraints_and_indexes(
     ):
         assert environment_columns[column_name]["nullable"] is False
 
-    service_columns = {column["name"] for column in inspector.get_columns("services")}
+    service_column_details = {
+        column["name"]: column for column in inspector.get_columns("services")
+    }
+    service_columns = set(service_column_details)
     assert "default_git_branch" not in service_columns
+    assert service_column_details["github_repository_connected_at"]["nullable"] is True
     assert {
         "default_agent_id",
         "container_name",

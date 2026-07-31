@@ -59,12 +59,18 @@ def _delivery_statuses_from_state(state: str | None) -> list[str]:
 
 
 def delivery_view(run) -> DeliveryRunView:
+    manual = run.trigger_payload.get("manual")
     return DeliveryRunView(
         id=run.id,
         project_id=run.project_id,
         service_id=run.service_id,
         github_delivery_id=run.github_delivery_id,
         git_branch=run.git_branch,
+        source_type=(
+            "commit"
+            if isinstance(manual, dict) and manual.get("source_type") == "commit"
+            else "branch"
+        ),
         commit_sha=run.commit_sha,
         commit_message=run.commit_message,
         github_metadata=run.github_metadata,
@@ -137,6 +143,8 @@ def _duration_seconds(record, deployment=None) -> int | None:
 
 
 def _record_trigger(run) -> tuple[str, str | None]:
+    if run.github_delivery_id.startswith("manual:"):
+        return "manual", None
     for trigger_type in ("redeploy", "rollback"):
         if not run.github_delivery_id.startswith(f"{trigger_type}:"):
             continue
@@ -148,6 +156,13 @@ def _record_trigger(run) -> tuple[str, str | None]:
         )
         return trigger_type, str(source_id) if source_id else None
     return "push", None
+
+
+def _source_type(run) -> str:
+    manual = run.trigger_payload.get("manual")
+    if isinstance(manual, dict) and manual.get("source_type") == "commit":
+        return "commit"
+    return "branch"
 
 
 def _record_view(record, delivery_service) -> DeliveryRecordView:
@@ -183,6 +198,7 @@ def _record_view(record, delivery_service) -> DeliveryRecordView:
         status=record.public_status,
         duration_seconds=_duration_seconds(record, deployment),
         git_branch=record.run.git_branch,
+        source_type=_source_type(record.run),
         commit_sha=record.run.commit_sha,
         commit_message=record.run.commit_message,
         trigger_type=trigger_type,

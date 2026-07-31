@@ -4,10 +4,6 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
-class CreateDeploymentRequest(BaseModel):
-    environment_name: str = Field(..., max_length=80)
-    image_tag: str = Field(..., max_length=200)
-
 class DeploymentStepView(BaseModel):
     id: str
     deployment_id: str

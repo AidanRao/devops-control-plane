@@ -169,6 +169,36 @@ class GitHubAppBuildAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(redacted)
         self.assertTrue(all("secret-installation-token" not in display for display in redacted))
 
+    async def test_manual_delivery_checks_out_the_resolved_commit(self):
+        executor = RecordingExecutor()
+        runner = DockerImageBuildRunner(executor)
+        commit_sha = "a" * 40
+        build = ImageBuild(
+            id="build-1",
+            project_id="project-1",
+            service_id="service-1",
+            agent_id="agent-1",
+            git_repository="https://github.com/acme/api.git",
+            git_branch="main",
+            build_context_dir=".",
+            image_tag="1-aaaaaaa",
+            resolved_image="registry/acme/api:1-aaaaaaa",
+            commit_sha=commit_sha,
+            trigger_type="ManualDelivery",
+        )
+        service = DockerService(
+            id="service-1",
+            project_id="project-1",
+            name="api",
+            image_repository_id="image-repo-1",
+        )
+
+        await runner.run(build, service, "secret-installation-token")
+
+        commands = [command for command, _display in executor.calls]
+        self.assertTrue(any(f"git checkout --detach {commit_sha}" in command for command in commands))
+        self.assertFalse(any("git pull --ff-only" in command for command in commands))
+
     async def test_webhook_build_checks_out_and_verifies_exact_commit(self):
         executor = RecordingExecutor()
         runner = DockerImageBuildRunner(executor)

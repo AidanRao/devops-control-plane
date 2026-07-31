@@ -331,7 +331,12 @@ onBeforeUnmount(() => {
           <div class="summary-item summary-item--wide">
             <span class="summary-label">Source</span>
             <div class="source-lines">
-              <span><GitBranch :size="16" /><span class="font-mono">{{ record.git_branch }}</span></span>
+              <span>
+                <GitBranch :size="16" />
+                <span class="font-mono">
+                  {{ record.source_type === 'commit' ? 'Detached commit' : record.git_branch }}
+                </span>
+              </span>
               <span>
                 <GitCommitHorizontal :size="16" />
                 <span class="font-mono" :title="record.commit_sha">{{ shortCommitSha(record.commit_sha) }}</span>

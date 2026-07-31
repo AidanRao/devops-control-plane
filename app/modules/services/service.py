@@ -361,6 +361,7 @@ class ServiceService:
             image_repository_id="",
         )
         self._apply_service_definition(entity, service)
+        self._sync_github_repository_connected_at(entity, (0, 0, ""))
         self._validate_service(entity)
         production_environment = self._build_service_environment(
             project, entity, "production", production
@@ -386,7 +387,9 @@ class ServiceService:
         service = self.get_service(project_id, service_id)
         if service is None:
             raise KeyError("service not found")
+        previous_repository = self._github_repository_identity(service)
         self._apply_service_definition(service, values)
+        self._sync_github_repository_connected_at(service, previous_repository)
         environments = self.service_environment_repository.list_environments(service.id)
         if not service.build_enabled and any(item.branch_tracking.enabled for item in environments):
             raise ValueError("disable branch tracking before disabling image build")
@@ -601,6 +604,34 @@ class ServiceService:
         service.health_check_timeout_seconds = int(health.get("timeout_seconds") or 5)
         service.health_check_interval_seconds = int(health.get("interval_seconds") or 0)
         service.health_check_retries = int(health.get("retries") or 5)
+
+    @staticmethod
+    def _github_repository_identity(service: DockerService) -> tuple[int, int, str]:
+        return (
+            service.github_installation_id,
+            service.github_repository_id,
+            service.github_repository_full_name.casefold(),
+        )
+
+    @staticmethod
+    def _sync_github_repository_connected_at(
+        service: DockerService,
+        previous_repository: tuple[int, int, str],
+    ) -> None:
+        current_repository = ServiceService._github_repository_identity(service)
+        has_repository = (
+            current_repository[0] > 0
+            and current_repository[1] > 0
+            and "/" in current_repository[2]
+        )
+        if not has_repository:
+            service.github_repository_connected_at = None
+            return
+        if (
+            current_repository != previous_repository
+            or service.github_repository_connected_at is None
+        ):
+            service.github_repository_connected_at = utcnow()
 
     def _validate_service_environment(self, environment: ServiceEnvironment) -> None:
         if not environment.environment_name:

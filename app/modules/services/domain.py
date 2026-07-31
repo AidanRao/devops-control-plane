@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from ...shared.utils import utcnow
 from ..projects.domain import ProjectNetwork
@@ -61,6 +61,7 @@ class DockerService:
     github_installation_id: int = 0
     github_repository_id: int = 0
     github_repository_full_name: str = ""
+    github_repository_connected_at: Optional[datetime] = None
     dockerfile_path: str = "Dockerfile"
     build_context_dir: str = "."
     multi_platform_build_enabled: bool = False

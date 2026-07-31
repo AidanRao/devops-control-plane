@@ -57,6 +57,54 @@ class DeliveryService:
     def get_record(self, target_id: str):
         return self.repository.get_record(target_id)
 
+    def create_manual_delivery(
+        self,
+        *,
+        project_id: str,
+        service_id: str,
+        source_type: str,
+        git_branch: str,
+        commit_sha: str,
+        commit_message: str,
+        committed_at: str,
+        github_metadata: dict,
+        environment_name: str,
+    ) -> DeliveryRun:
+        if source_type not in {"branch", "commit"}:
+            raise ValueError("unsupported Git source type")
+        service = self.image_build_service.service_repository.get_service(service_id)
+        if service is None or service.project_id != project_id:
+            raise KeyError("service not found")
+        environment = self.service_environment_repository.get_environment(
+            service_id,
+            environment_name,
+        )
+        if environment is None:
+            raise ValueError("service environment does not exist")
+        service_snapshot, environment_snapshots, captured_at = (
+            self.capture_configuration(service, [environment])
+        )
+        run, _created = self.repository.create(
+            project_id=project_id,
+            service_id=service_id,
+            github_delivery_id=f"manual:{uuid.uuid4()}",
+            git_branch=git_branch if source_type == "branch" else "",
+            commit_sha=commit_sha,
+            commit_message=commit_message,
+            github_metadata=github_metadata,
+            pushed_at=captured_at,
+            trigger_payload={
+                "manual": {
+                    "source_type": source_type,
+                    "committed_at": committed_at,
+                }
+            },
+            environment_names=[environment_name],
+            service_config_snapshot=service_snapshot,
+            environment_snapshots=environment_snapshots,
+        )
+        return run
+
     def redeploy_record(
         self,
         target_id: str,
@@ -445,6 +493,8 @@ class DeliveryService:
                     if run.service_config_snapshot
                     else {}
                 )
+                if isinstance(run.trigger_payload.get("manual"), dict):
+                    build_options["trigger_type"] = "ManualDelivery"
                 build = self.image_build_service.start_auto_build_from_commit(
                     run.project_id,
                     run.service_id,

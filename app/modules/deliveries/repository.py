@@ -33,6 +33,25 @@ class DeliveryRepository:
             ).mappings().all()
             return [self._from_row(session, row) for row in rows]
 
+    def list_recent_branches(self, service_id: str, limit: int = 3) -> list[str]:
+        with self.session_factory() as session:
+            rows = session.execute(
+                select(delivery_runs.c.git_branch)
+                .where(delivery_runs.c.service_id == service_id)
+                .where(delivery_runs.c.git_branch != "")
+                .order_by(
+                    delivery_runs.c.pushed_at.desc(),
+                    delivery_runs.c.created_at.desc(),
+                )
+            ).scalars()
+            branches: list[str] = []
+            for branch in rows:
+                if branch not in branches:
+                    branches.append(branch)
+                if len(branches) >= max(0, limit):
+                    break
+            return branches
+
     def get(self, delivery_run_id: str) -> Optional[DeliveryRun]:
         with self.session_factory() as session:
             row = session.execute(

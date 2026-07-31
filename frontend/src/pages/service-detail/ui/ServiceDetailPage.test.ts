@@ -21,8 +21,8 @@ const runtimeTabSource = readFileSync(
   resolve(currentDir, '../../../widgets/service-detail/ui/tabs/RuntimeTab.vue'),
   'utf8',
 )
-const deployTabSource = readFileSync(
-  resolve(currentDir, '../../../widgets/service-detail/ui/tabs/DeployTab.vue'),
+const createDeploymentModalSource = readFileSync(
+  resolve(currentDir, '../../../features/deployment-create/ui/CreateDeploymentModal.vue'),
   'utf8',
 )
 const buildsTabSource = readFileSync(
@@ -119,13 +119,15 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(componentSource).toContain("if (tab === 'config')")
   })
 
-  it('keeps the existing tabs and adds delivery history', () => {
+  it('uses delivery history and opens deployment creation in a modal', () => {
     expect(componentSource).toContain('<ElTabPane label="概览" name="overview">')
-    expect(componentSource).toContain('<ElTabPane label="发布" name="deploy">')
+    expect(componentSource).not.toContain('<ElTabPane label="发布" name="deploy">')
     expect(componentSource).toContain('<ElTabPane label="构建" name="builds">')
     expect(componentSource).toContain('<ElTabPane label="运行情况" name="runtime"')
     expect(componentSource).toContain('<ElTabPane label="配置" name="config">')
     expect(componentSource).toContain('<ElTabPane label="Delivery" name="delivery">')
+    expect(componentSource).toContain('<CreateDeploymentModal')
+    expect(componentSource).toContain('@deploy="deploymentModalOpen = true"')
     expect(componentSource).not.toContain('label="日志"')
     expect(componentSource).not.toContain('label="资源监控"')
   })
@@ -354,8 +356,10 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(overviewStylesSource).not.toContain('.environment-management')
   })
 
-  it('puts rollback on deployments instead of builds', () => {
-    expect(deployTabSource).toContain('回滚到此版本')
+  it('moves creation into a source-switching deployment modal', () => {
+    expect(createDeploymentModalSource).toContain('Git Repository')
+    expect(createDeploymentModalSource).toContain('Container Image')
+    expect(createDeploymentModalSource).toContain('Create ${activeEnvironment.value} Deployment')
     expect(buildsTabSource).not.toContain('回滚')
   })
 })
