@@ -104,7 +104,6 @@ describe('CreateDeploymentModal', () => {
           UiInput,
           UiSelect,
           UiEnvironmentBadge: { props: ['name'], template: '<span>{{ name }}</span>' },
-          Github: true,
           GitBranch: true,
           GitCommitHorizontal: true,
           Box: true,

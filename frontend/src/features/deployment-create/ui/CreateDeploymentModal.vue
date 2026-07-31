@@ -8,7 +8,6 @@ import {
   ExternalLink,
   GitBranch,
   GitCommitHorizontal,
-  Github,
   Info,
   LoaderCircle,
 } from 'lucide-vue-next'
@@ -88,6 +87,21 @@ const suggestedTags = computed(() => (options.value?.image.tags ?? []).slice(0, 
 const repositoryPlaceholder = computed(() => {
   const repository = options.value?.git.repository_full_name
   return repository ? `https://github.com/${repository}/tree/main` : 'Branch, commit, or GitHub URL'
+})
+
+const repositoryBaseUrl = computed(() => {
+  const url = options.value?.git.repository_url ?? ''
+  return url.replace(/\/+$/, '')
+})
+const sourceBranchUrl = computed(() => {
+  const ref = resolvedReference.value
+  if (!ref || ref.source.type !== 'branch' || !ref.source.branch) return ''
+  return `${repositoryBaseUrl.value}/tree/${ref.source.branch}`
+})
+const sourceCommitUrl = computed(() => {
+  const ref = resolvedReference.value
+  if (!ref || !ref.source.commit_sha) return ''
+  return `${repositoryBaseUrl.value}/commit/${ref.source.commit_sha}`
 })
 
 function connectedLabel(value?: string | null) {
@@ -259,7 +273,7 @@ watch(sourceMode, () => {
           :disabled="submitting || !gitEnabled"
           @click="sourceMode = 'git'"
         >
-          <GitBranch :size="18" />
+          <GitBranch :size="16" />
           <span>Git Repository</span>
         </button>
         <button
@@ -268,7 +282,7 @@ watch(sourceMode, () => {
           :disabled="submitting"
           @click="sourceMode = 'image'"
         >
-          <Box :size="18" />
+          <Box :size="16" />
           <span>Container Image</span>
         </button>
       </div>
@@ -285,7 +299,9 @@ watch(sourceMode, () => {
       <template v-else-if="options">
         <section v-if="sourceMode === 'git'" class="source-panel">
           <div class="repository-card">
-            <Github :size="38" fill="currentColor" />
+            <svg class="github-icon" viewBox="0 0 14 14" width="38" height="38" fill="currentColor" aria-label="github">
+              <path d="M7 .175c-3.872 0-7 3.128-7 7 0 3.084 2.013 5.71 4.79 6.65.35.066.482-.153.482-.328v-1.181c-1.947.415-2.363-.941-2.363-.941-.328-.81-.787-1.028-.787-1.028-.634-.438.044-.416.044-.416.7.044 1.071.722 1.071.722.635 1.072 1.641.766 2.035.59.066-.459.24-.765.437-.94-1.553-.175-3.193-.787-3.193-3.456 0-.766.262-1.378.721-1.881-.065-.175-.306-.897.066-1.86 0 0 .59-.197 1.925.722a6.754 6.754 0 0 1 1.75-.24c.59 0 1.203.087 1.75.24 1.335-.897 1.925-.722 1.925-.722.372.963.131 1.685.066 1.86.46.48.722 1.115.722 1.88 0 2.691-1.641 3.282-3.194 3.457.24.219.481.634.481 1.29v1.926c0 .197.131.415.481.328C11.988 12.884 14 10.259 14 7.175c0-3.872-3.128-7-7-7z" fill-rule="nonzero" />
+            </svg>
             <div>
               <a
                 :href="options.git.repository_url"
@@ -336,11 +352,17 @@ watch(sourceMode, () => {
             <div class="resolved-row resolved-row--source">
               <GitBranch v-if="resolvedReference.source.type === 'branch'" :size="19" />
               <GitCommitHorizontal v-else :size="19" />
-              <strong>
-                {{ resolvedReference.source.type === 'branch'
-                  ? resolvedReference.source.branch
-                  : 'Detached commit' }}
-              </strong>
+              <a
+                v-if="sourceBranchUrl"
+                :href="sourceBranchUrl"
+                class="source-link"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <strong>{{ resolvedReference.source.branch }}</strong>
+                <ExternalLink :size="15" />
+              </a>
+              <strong v-else>Detached commit</strong>
               <UiEnvironmentBadge
                 v-if="resolvedReference.environment.mode === 'resolved' && gitEnvironment"
                 :name="gitEnvironment"
@@ -357,14 +379,22 @@ watch(sourceMode, () => {
             </div>
             <div class="resolved-row">
               <GitCommitHorizontal :size="18" />
-              <code :title="resolvedReference.source.commit_sha">
-                {{ resolvedReference.source.short_commit }}
-              </code>
+              <a
+                :href="sourceCommitUrl"
+                class="source-link"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <code :title="resolvedReference.source.commit_sha">
+                  {{ resolvedReference.source.short_commit }}
+                </code>
+                <ExternalLink :size="15" />
+              </a>
               <span>{{ resolvedReference.source.message || 'No commit message' }}</span>
             </div>
           </div>
 
-          <div v-if="options.git.suggested_branches.length" class="suggestions">
+          <div v-if="options.git.suggested_branches.length && !reference.trim()" class="suggestions">
             <button
               v-for="branch in options.git.suggested_branches"
               :key="branch"
@@ -413,7 +443,7 @@ watch(sourceMode, () => {
             </div>
           </div>
 
-          <div v-if="suggestedTags.length" class="suggestions">
+          <div v-if="suggestedTags.length && !imageTag.trim()" class="suggestions">
             <button
               v-for="item in suggestedTags"
               :key="item.tag"
@@ -474,7 +504,7 @@ watch(sourceMode, () => {
 }
 
 .source-switch button {
-  min-height: 46px;
+  min-height: 38px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -484,7 +514,7 @@ watch(sourceMode, () => {
   color: #71717a;
   background: transparent;
   font: inherit;
-  font-size: 14px;
+  font-size: 13px;
   cursor: pointer;
 }
 
@@ -600,7 +630,22 @@ watch(sourceMode, () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 13px;
 }
+
+.github-icon { flex: 0 0 auto; }
+
+.source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.source-link:hover { text-decoration: underline; }
+.source-link svg { flex: 0 0 auto; }
 
 .image-fields {
   display: grid;
