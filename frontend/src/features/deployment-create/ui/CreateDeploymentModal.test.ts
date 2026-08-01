@@ -69,7 +69,7 @@ describe('CreateDeploymentModal', () => {
       image: {
         repository_id: 'repository-1',
         repository: 'registry.example/acme/api',
-        tags: [{ tag: 'latest', updated_at: '2026-07-30T08:00:00Z' }],
+        tags: [{ tag: 'latest', created_at: '2026-07-30T08:00:00Z' }],
       },
       environments: ['production', 'preview'],
     })
@@ -103,6 +103,7 @@ describe('CreateDeploymentModal', () => {
           UiButton,
           UiInput,
           UiSelect,
+          ElOption: { props: ['label', 'value'], template: '<div><slot /></div>' },
           UiEnvironmentBadge: { props: ['name'], template: '<span>{{ name }}</span>' },
           GitBranch: true,
           GitCommitHorizontal: true,
@@ -138,5 +139,6 @@ describe('CreateDeploymentModal', () => {
     await imageButton?.trigger('click')
     expect(wrapper.text()).toContain('registry.example/acme/api')
     expect(wrapper.text()).toContain('latest')
+    expect(wrapper.text()).toContain('07/30 16:00:00')
   })
 })

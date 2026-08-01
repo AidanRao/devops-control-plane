@@ -2,9 +2,11 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
+  Box,
   Clock3,
   GitBranch,
   GitCommitHorizontal,
+  Tag,
 } from 'lucide-vue-next'
 import {
   redeployDeliveryRecord,
@@ -34,12 +36,18 @@ const router = useRouter()
 const busy = ref(false)
 const imageStrategy = ref<RedeployImageStrategy>('rebuild')
 const canReuseImage = computed(
-  () => props.record?.build?.status === 'Succeeded'
-    && Boolean(props.record.build.resolved_image),
+  () => props.record?.source.type === 'image'
+    ? Boolean(props.record.source.digest)
+    : props.record?.build?.status === 'Succeeded'
+      && Boolean(props.record.build.resolved_image),
 )
 
 watch(() => props.open, (open) => {
-  if (open) imageStrategy.value = 'rebuild'
+  if (open) {
+    imageStrategy.value = props.record?.source.type === 'image'
+      ? 'reuse_existing'
+      : 'rebuild'
+  }
 })
 
 async function submit() {
@@ -69,7 +77,9 @@ async function submit() {
     v-if="record"
     :open="open"
     title="Redeploy"
-    description="Create a new deployment with the same source code as your current one but with the latest Project Settings."
+    :description="record.source.type === 'image'
+      ? 'Create a new deployment with the exact same image and the latest Project Settings.'
+      : 'Create a new deployment with the same source code as your current one but with the latest Project Settings.'"
     size="lg"
     :busy="busy"
     @update:open="emit('update:open', $event)"
@@ -84,21 +94,33 @@ async function submit() {
       </section>
 
       <section class="redeploy-source">
+        <template v-if="record.source.type === 'git'">
         <div class="redeploy-source__title">
           <span class="source-radio" />
-          <strong>{{ record.commit_message || `Commit ${record.commit_sha.slice(0, 7)}` }}</strong>
+          <strong>{{ record.source.message || `Commit ${record.source.commit_sha.slice(0, 7)}` }}</strong>
           <span>Current source</span>
         </div>
-        <div><GitBranch :size="17" /><code>{{ record.git_branch }}</code></div>
+        <div><GitBranch :size="17" /><code>{{ record.source.branch || 'Detached commit' }}</code></div>
         <div>
           <GitCommitHorizontal :size="17" />
-          <code :title="record.commit_sha">{{ shortCommitSha(record.commit_sha) }}</code>
-          <span>{{ record.commit_message }}</span>
+          <code :title="record.source.commit_sha">{{ shortCommitSha(record.source.commit_sha) }}</code>
+          <span>{{ record.source.message }}</span>
         </div>
         <div><Clock3 :size="17" /><span>{{ formatDateTime(record.pushed_at) }}</span></div>
+        </template>
+        <template v-else>
+          <div class="redeploy-source__title">
+            <span class="source-radio" />
+            <strong>Deploy {{ record.source.short_repository }}:{{ record.source.tag }}</strong>
+            <span>Current source</span>
+          </div>
+          <div><Box :size="17" /><code>{{ record.source.repository }}</code></div>
+          <div><Tag :size="17" /><code>{{ record.source.tag }}</code></div>
+          <div><Clock3 :size="17" /><span>{{ formatDateTime(record.pushed_at) }}</span></div>
+        </template>
       </section>
 
-      <fieldset class="redeploy-strategies">
+      <fieldset v-if="record.source.type === 'git'" class="redeploy-strategies">
         <legend>Image strategy</legend>
         <label
           class="strategy-card"
@@ -132,6 +154,9 @@ async function submit() {
           </span>
         </label>
       </fieldset>
+      <div v-else class="reused-image-note">
+        The original image digest will be reused exactly; no build will run.
+      </div>
     </div>
 
     <template #footer>
@@ -153,6 +178,14 @@ async function submit() {
 .redeploy-strategies {
   display: grid;
   gap: 12px;
+}
+
+.reused-image-note {
+  padding: 13px 14px;
+  border-radius: 9px;
+  background: #f4f4f5;
+  color: #52525b;
+  font-size: 13px;
 }
 
 .redeploy-label,

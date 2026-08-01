@@ -12,6 +12,8 @@ from app.modules.deployment_creation.service import (
     DeploymentCreationConflict,
     DeploymentCreationService,
 )
+from app.modules.deployment_creation.router import create_deployment_request
+from app.modules.deployment_creation.schemas import CreateDeploymentRequest
 from app.modules.services.domain import (
     BranchTracking,
     DockerService,
@@ -94,6 +96,8 @@ class DeploymentCreationTests(unittest.IsolatedAsyncioTestCase):
             repository=SimpleNamespace(list_recent_branches=lambda *_args, **_kwargs: []),
             create_manual_delivery=lambda **kwargs: self.manual_calls.append(kwargs)
             or SimpleNamespace(id="run-1", targets=[SimpleNamespace(id="target-1")]),
+            create_image_delivery=lambda **kwargs: self.manual_calls.append(kwargs)
+            or SimpleNamespace(id="run-image", targets=[SimpleNamespace(id="target-image")]),
         )
         self.github = FakeGitHub()
         self.creation = DeploymentCreationService(
@@ -171,6 +175,25 @@ class DeploymentCreationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["git"]["suggested_branches"], ["main", "release"])
         self.assertEqual(result["image"]["repository"], "registry.example/acme/api")
 
+    def test_image_creation_is_delegated_to_delivery(self):
+        run = self.creation.create_image(
+            "project-1",
+            "service-1",
+            image_tag="release-42",
+            environment_name="production",
+        )
+
+        self.assertEqual(run.id, "run-image")
+        self.assertEqual(
+            self.manual_calls[-1],
+            {
+                "project_id": "project-1",
+                "service_id": "service-1",
+                "image_tag": "release-42",
+                "environment_name": "production",
+            },
+        )
+
     def test_repository_connected_at_changes_only_with_binding_identity(self):
         service = self.service
         original = service.github_repository_connected_at
@@ -189,3 +212,33 @@ class DeploymentCreationTests(unittest.IsolatedAsyncioTestCase):
             service, ServiceService._github_repository_identity(service)
         )
         self.assertIsNone(service.github_repository_connected_at)
+
+    async def test_image_request_submits_delivery_task_and_returns_target(self):
+        submitted = []
+        dependencies = SimpleNamespace(
+            service=SimpleNamespace(
+                create_image=lambda *_args, **_kwargs: SimpleNamespace(
+                    id="run-image",
+                    targets=[SimpleNamespace(id="target-image")],
+                )
+            ),
+            task_service=SimpleNamespace(
+                submit=lambda **kwargs: submitted.append(kwargs)
+                or SimpleNamespace(id="task-image")
+            ),
+        )
+
+        response = await create_deployment_request(
+            "project-1",
+            "service-1",
+            CreateDeploymentRequest(
+                source={"type": "image", "image_tag": "release-42"},
+                environment_name="production",
+            ),
+            dependencies,
+        )
+
+        self.assertEqual(response.model_dump(), {"id": "target-image", "taskId": "task-image"})
+        self.assertEqual(submitted[0]["celery_task_name"], "devops.run_delivery")
+        self.assertEqual(submitted[0]["resource_type"], "delivery-run")
+        self.assertEqual(submitted[0]["resource_id"], "run-image")

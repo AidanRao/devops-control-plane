@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional, Union
 
 from pydantic import BaseModel, Field
 
@@ -12,26 +12,6 @@ class RedeployDeliveryRecordRequest(BaseModel):
 
 class RollbackDeliveryRecordRequest(BaseModel):
     config_strategy: Literal["latest", "target"] = "latest"
-
-
-class RollbackReleaseSummary(BaseModel):
-    id: str
-    environment: str
-    git_branch: str
-    commit_sha: str
-    commit_message: str = ""
-    image_repository: str = ""
-    image_tag: str = ""
-    image_digest: str = ""
-    deployed_at: Optional[datetime] = None
-
-
-class RollbackPreviewResponse(BaseModel):
-    allowed: bool
-    disabled_reason: str = ""
-    environment: str
-    current: Optional[RollbackReleaseSummary] = None
-    target: RollbackReleaseSummary
 
 
 class DeliveryTargetView(BaseModel):
@@ -62,16 +42,54 @@ class GitHubMetadataView(BaseModel):
     )
 
 
+class GitDeliverySourceView(BaseModel):
+    type: Literal["git"] = "git"
+    reference_type: Literal["branch", "commit"] = "branch"
+    branch: Optional[str] = None
+    commit_sha: str
+    message: str = ""
+    github_metadata: GitHubMetadataView = Field(default_factory=GitHubMetadataView)
+
+
+class ImageDeliverySourceView(BaseModel):
+    type: Literal["image"] = "image"
+    repository_id: str
+    repository: str
+    short_repository: str
+    tag: str
+    digest: str
+
+
+DeliverySourceView = Annotated[
+    Union[GitDeliverySourceView, ImageDeliverySourceView],
+    Field(discriminator="type"),
+]
+
+
+class RollbackReleaseSummary(BaseModel):
+    id: str
+    environment: str
+    source: DeliverySourceView
+    image_repository: str = ""
+    image_tag: str = ""
+    image_digest: str = ""
+    deployed_at: Optional[datetime] = None
+
+
+class RollbackPreviewResponse(BaseModel):
+    allowed: bool
+    disabled_reason: str = ""
+    environment: str
+    current: Optional[RollbackReleaseSummary] = None
+    target: RollbackReleaseSummary
+
+
 class DeliveryRunView(BaseModel):
     id: str
     project_id: str
     service_id: str
-    github_delivery_id: str
-    git_branch: str
-    source_type: Literal["branch", "commit"] = "branch"
-    commit_sha: str
-    commit_message: str = ""
-    github_metadata: GitHubMetadataView = Field(default_factory=GitHubMetadataView)
+    trigger_id: str
+    source: DeliverySourceView
     pushed_at: datetime
     status: str
     image_build_id: Optional[str] = None
@@ -98,13 +116,9 @@ class DeliveryRecordView(BaseModel):
     environment: str
     status: str
     duration_seconds: Optional[int] = None
-    git_branch: str
-    source_type: Literal["branch", "commit"] = "branch"
-    commit_sha: str
-    commit_message: str = ""
+    source: DeliverySourceView
     trigger_type: Literal["push", "manual", "redeploy", "rollback"] = "push"
     source_delivery_target_id: Optional[str] = None
-    github_metadata: GitHubMetadataView = Field(default_factory=GitHubMetadataView)
     pushed_at: datetime
     image_repository: str = ""
     image_tag: str = ""
@@ -136,7 +150,7 @@ class DeliveryRecordsResponse(BaseModel):
 
 
 class DeliveryRecordDetailView(DeliveryRecordView):
-    github_delivery_id: str
+    trigger_id: str
     snapshot: dict = Field(default_factory=dict)
     build: Optional[ImageBuildView] = None
     deployment: Optional[DeploymentView] = None

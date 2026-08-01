@@ -12,6 +12,7 @@ from sqlalchemy.orm import sessionmaker
 from app.infrastructure.database.base import metadata
 from app.infrastructure.database import model_registry as _model_registry
 from app.modules.deliveries.repository import DeliveryRepository
+from app.modules.deliveries.domain import ImageDeliverySource
 from app.modules.deliveries.service import DeliveryService
 from app.modules.deployments.domain import Deployment
 from app.modules.image_builds.domain import ImageBuild
@@ -181,6 +182,36 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(completed.status, "Failed")
         self.assertEqual(deployments, {})
+
+    async def test_image_delivery_skips_build_and_deploys_exact_digest(self):
+        service, builds, deployments = self.make_service()
+        run, _ = self.repository.create(
+            project_id="project-1",
+            service_id="service-1",
+            trigger_id="manual-image:1",
+            source=ImageDeliverySource(
+                repository_id="repository-1",
+                repository="registry.example/api",
+                tag="release-42",
+                digest="sha256:" + ("a" * 64),
+            ),
+            trigger_payload={"manual": {"source_type": "image"}},
+            environment_names=["production"],
+        )
+
+        completed = await service.run(run.id)
+
+        self.assertEqual(completed.status, "Succeeded")
+        self.assertEqual(builds, {})
+        self.assertEqual(set(deployments), {"deploy-production"})
+        self.assertEqual(
+            service.test_deployment_options[0]["image_digest"],
+            "sha256:" + ("a" * 64),
+        )
+        self.assertEqual(
+            service.test_deployment_options[0]["resolved_image"],
+            "registry.example/api:release-42",
+        )
 
     async def test_latest_queued_commit_supersedes_previous_run(self):
         service, _builds, _deployments = self.make_service()

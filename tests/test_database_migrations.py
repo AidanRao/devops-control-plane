@@ -114,7 +114,11 @@ def test_initial_revision_creates_expected_constraints_and_indexes(
         column["name"]: column
         for column in inspector.get_columns("delivery_runs")
     }
-    assert delivery_columns["github_metadata"]["nullable"] is False
+    assert delivery_columns["source_kind"]["nullable"] is False
+    assert delivery_columns["trigger_id"]["nullable"] is False
+    assert delivery_columns["github_metadata"]["nullable"] is True
+    assert delivery_columns["git_branch"]["nullable"] is True
+    assert delivery_columns["image_digest"]["nullable"] is True
     assert {
         "github_username",
         "github_avatar_url",

@@ -2,10 +2,12 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
+  Box,
   Clock3,
   GitBranch,
   GitCommitHorizontal,
   RotateCcw,
+  Tag,
 } from 'lucide-vue-next'
 import {
   fetchRollbackPreview,
@@ -105,6 +107,12 @@ function shortImage(item: RollbackReleaseSummary) {
     || item.image_repository
   return item.image_tag ? `${repository}:${item.image_tag}` : repository || '—'
 }
+
+function releaseTitle(item: RollbackReleaseSummary) {
+  return item.source.type === 'image'
+    ? `Deploy ${item.source.short_repository}:${item.source.tag}`
+    : item.source.message || `Commit ${shortCommitSha(item.source.commit_sha)}`
+}
 </script>
 
 <template>
@@ -133,42 +141,48 @@ function shortImage(item: RollbackReleaseSummary) {
           <div class="release-card release-card--current">
             <span class="release-icon"><span class="current-dot" /></span>
             <div class="release-content">
-              <strong>{{ preview.current.commit_message || `Commit ${shortCommitSha(preview.current.commit_sha)}` }}</strong>
+              <strong>{{ releaseTitle(preview.current) }}</strong>
+              <template v-if="preview.current.source.type === 'git'">
               <span class="release-git-row">
                 <a
-                  v-if="githubBranchUrl(githubRepositoryFullName, preview.current.git_branch)"
+                  v-if="githubBranchUrl(githubRepositoryFullName, preview.current.source.branch || '')"
                   class="release-git-link"
-                  :href="githubBranchUrl(githubRepositoryFullName, preview.current.git_branch)"
+                  :href="githubBranchUrl(githubRepositoryFullName, preview.current.source.branch || '')"
                   target="_blank"
                   rel="noopener noreferrer"
-                  :title="`View branch ${preview.current.git_branch} on GitHub`"
+                  :title="`View branch ${preview.current.source.branch} on GitHub`"
                 >
                   <span class="release-git-icon" aria-hidden="true"><GitBranch :size="15" /></span>
-                  <code>{{ preview.current.git_branch }}</code>
+                  <code>{{ preview.current.source.branch }}</code>
                 </a>
                 <span v-else class="release-git-meta">
                   <span class="release-git-icon" aria-hidden="true"><GitBranch :size="15" /></span>
-                  <code>{{ preview.current.git_branch }}</code>
+                  <code>{{ preview.current.source.reference_type === 'commit' ? 'Detached commit' : preview.current.source.branch }}</code>
                 </span>
               </span>
               <span class="release-git-row">
                 <a
-                  v-if="githubCommitUrl(githubRepositoryFullName, preview.current.commit_sha)"
+                  v-if="githubCommitUrl(githubRepositoryFullName, preview.current.source.commit_sha)"
                   class="release-git-link release-git-link--commit"
-                  :href="githubCommitUrl(githubRepositoryFullName, preview.current.commit_sha)"
+                  :href="githubCommitUrl(githubRepositoryFullName, preview.current.source.commit_sha)"
                   target="_blank"
                   rel="noopener noreferrer"
-                  :title="`View commit ${preview.current.commit_sha} on GitHub`"
+                  :title="`View commit ${preview.current.source.commit_sha} on GitHub`"
                 >
                   <span class="release-git-icon" aria-hidden="true"><GitCommitHorizontal :size="15" /></span>
-                  <code>{{ shortCommitSha(preview.current.commit_sha) }}</code>
+                  <code>{{ shortCommitSha(preview.current.source.commit_sha) }}</code>
                 </a>
                 <span v-else class="release-git-meta release-git-meta--commit">
                   <span class="release-git-icon" aria-hidden="true"><GitCommitHorizontal :size="15" /></span>
-                  <code :title="preview.current.commit_sha">{{ shortCommitSha(preview.current.commit_sha) }}</code>
+                  <code :title="preview.current.source.commit_sha">{{ shortCommitSha(preview.current.source.commit_sha) }}</code>
                 </span>
-                <span class="release-commit-message">{{ preview.current.commit_message }}</span>
+                <span class="release-commit-message">{{ preview.current.source.message }}</span>
               </span>
+              </template>
+              <template v-else>
+                <span class="release-git-row"><Box :size="15" /><code>{{ preview.current.source.repository }}</code></span>
+                <span class="release-git-row"><Tag :size="15" /><code>{{ preview.current.source.tag }}</code></span>
+              </template>
               <span><Clock3 :size="15" />{{ formatDateTime(preview.current.deployed_at) }}</span>
             </div>
             <div class="release-side">
@@ -189,42 +203,48 @@ function shortImage(item: RollbackReleaseSummary) {
           <div class="release-card">
             <span class="release-icon"><RotateCcw :size="20" /></span>
             <div class="release-content">
-              <strong>{{ preview.target.commit_message || `Commit ${shortCommitSha(preview.target.commit_sha)}` }}</strong>
+              <strong>{{ releaseTitle(preview.target) }}</strong>
+              <template v-if="preview.target.source.type === 'git'">
               <span class="release-git-row">
                 <a
-                  v-if="githubBranchUrl(githubRepositoryFullName, preview.target.git_branch)"
+                  v-if="githubBranchUrl(githubRepositoryFullName, preview.target.source.branch || '')"
                   class="release-git-link"
-                  :href="githubBranchUrl(githubRepositoryFullName, preview.target.git_branch)"
+                  :href="githubBranchUrl(githubRepositoryFullName, preview.target.source.branch || '')"
                   target="_blank"
                   rel="noopener noreferrer"
-                  :title="`View branch ${preview.target.git_branch} on GitHub`"
+                  :title="`View branch ${preview.target.source.branch} on GitHub`"
                 >
                   <span class="release-git-icon" aria-hidden="true"><GitBranch :size="15" /></span>
-                  <code>{{ preview.target.git_branch }}</code>
+                  <code>{{ preview.target.source.branch }}</code>
                 </a>
                 <span v-else class="release-git-meta">
                   <span class="release-git-icon" aria-hidden="true"><GitBranch :size="15" /></span>
-                  <code>{{ preview.target.git_branch }}</code>
+                  <code>{{ preview.target.source.reference_type === 'commit' ? 'Detached commit' : preview.target.source.branch }}</code>
                 </span>
               </span>
               <span class="release-git-row">
                 <a
-                  v-if="githubCommitUrl(githubRepositoryFullName, preview.target.commit_sha)"
+                  v-if="githubCommitUrl(githubRepositoryFullName, preview.target.source.commit_sha)"
                   class="release-git-link release-git-link--commit"
-                  :href="githubCommitUrl(githubRepositoryFullName, preview.target.commit_sha)"
+                  :href="githubCommitUrl(githubRepositoryFullName, preview.target.source.commit_sha)"
                   target="_blank"
                   rel="noopener noreferrer"
-                  :title="`View commit ${preview.target.commit_sha} on GitHub`"
+                  :title="`View commit ${preview.target.source.commit_sha} on GitHub`"
                 >
                   <span class="release-git-icon" aria-hidden="true"><GitCommitHorizontal :size="15" /></span>
-                  <code>{{ shortCommitSha(preview.target.commit_sha) }}</code>
+                  <code>{{ shortCommitSha(preview.target.source.commit_sha) }}</code>
                 </a>
                 <span v-else class="release-git-meta release-git-meta--commit">
                   <span class="release-git-icon" aria-hidden="true"><GitCommitHorizontal :size="15" /></span>
-                  <code :title="preview.target.commit_sha">{{ shortCommitSha(preview.target.commit_sha) }}</code>
+                  <code :title="preview.target.source.commit_sha">{{ shortCommitSha(preview.target.source.commit_sha) }}</code>
                 </span>
-                <span class="release-commit-message">{{ preview.target.commit_message }}</span>
+                <span class="release-commit-message">{{ preview.target.source.message }}</span>
               </span>
+              </template>
+              <template v-else>
+                <span class="release-git-row"><Box :size="15" /><code>{{ preview.target.source.repository }}</code></span>
+                <span class="release-git-row"><Tag :size="15" /><code>{{ preview.target.source.tag }}</code></span>
+              </template>
               <span><Clock3 :size="15" />{{ formatDateTime(preview.target.deployed_at) }}</span>
             </div>
             <div class="release-side">

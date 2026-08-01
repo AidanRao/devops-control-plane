@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional
+from typing import Optional, TypeAlias
 
 from ...shared.utils import utcnow
 
@@ -52,16 +52,37 @@ class DeliveryTarget:
     error_message: str = ""
 
 
+@dataclass(frozen=True)
+class GitDeliverySource:
+    reference_type: str
+    commit_sha: str
+    branch: Optional[str] = None
+    message: str = ""
+    github_metadata: dict[str, object] = field(default_factory=empty_github_metadata)
+
+
+@dataclass(frozen=True)
+class ImageDeliverySource:
+    repository_id: str
+    repository: str
+    tag: str
+    digest: str
+
+    @property
+    def short_repository(self) -> str:
+        return self.repository.rstrip("/").rsplit("/", 1)[-1]
+
+
+DeliverySource: TypeAlias = GitDeliverySource | ImageDeliverySource
+
+
 @dataclass
 class DeliveryRun:
     id: str
     project_id: str
     service_id: str
-    github_delivery_id: str
-    git_branch: str
-    commit_sha: str
-    commit_message: str = ""
-    github_metadata: dict[str, object] = field(default_factory=empty_github_metadata)
+    trigger_id: str
+    source: DeliverySource
     pushed_at: datetime = field(default_factory=utcnow)
     service_config_snapshot: dict[str, object] = field(default_factory=dict)
     trigger_payload: dict[str, object] = field(default_factory=dict)
@@ -73,6 +94,34 @@ class DeliveryRun:
     updated_at: datetime = field(default_factory=utcnow)
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
+
+    @property
+    def source_kind(self) -> str:
+        return "git" if isinstance(self.source, GitDeliverySource) else "image"
+
+    @property
+    def git_branch(self) -> str:
+        return (
+            self.source.branch or ""
+            if isinstance(self.source, GitDeliverySource)
+            else ""
+        )
+
+    @property
+    def commit_sha(self) -> str:
+        return self.source.commit_sha if isinstance(self.source, GitDeliverySource) else ""
+
+    @property
+    def commit_message(self) -> str:
+        return self.source.message if isinstance(self.source, GitDeliverySource) else ""
+
+    @property
+    def github_metadata(self) -> dict[str, object]:
+        return (
+            self.source.github_metadata
+            if isinstance(self.source, GitDeliverySource)
+            else empty_github_metadata()
+        )
 
 
 @dataclass

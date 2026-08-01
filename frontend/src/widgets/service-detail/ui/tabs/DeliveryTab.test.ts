@@ -44,16 +44,19 @@ function record(overrides: Partial<DeliveryRecord> = {}): DeliveryRecord {
     environment: 'production',
     status: 'Ready',
     duration_seconds: 8,
-    git_branch: 'main',
-    source_type: 'branch',
-    commit_sha: 'abcdef1234567890',
-    commit_message: 'Keep this commit title',
+    source: {
+      type: 'git',
+      reference_type: 'branch',
+      branch: 'main',
+      commit_sha: 'abcdef1234567890',
+      message: 'Keep this commit title',
+      github_metadata: {
+        github_user: { login: 'octocat', avatar_url: '', profile_url: '' },
+        commit_author: { name: 'Octocat', email: '', username: 'octocat' },
+      },
+    },
     trigger_type: 'redeploy',
     source_delivery_target_id: '12345678-abcd-4321-abcd-1234567890ab',
-    github_metadata: {
-      github_user: { login: 'octocat', avatar_url: '', profile_url: '' },
-      commit_author: { name: 'Octocat', email: '', username: 'octocat' },
-    },
     pushed_at: '2026-07-30T08:00:00Z',
     image_repository: 'registry.example/api',
     image_tag: 'release-1',
@@ -76,6 +79,11 @@ async function mountTab(item: DeliveryRecord, configureFetch = true) {
       {
         path: '/delivery-records/:deliveryTargetId',
         name: 'delivery-detail',
+        component: { template: '<div />' },
+      },
+      {
+        path: '/image-registries/repositories/:repositoryId',
+        name: 'image-repository-detail',
         component: { template: '<div />' },
       },
     ],
@@ -143,8 +151,8 @@ describe('DeliveryTab', () => {
     const gitLinks = wrapper.findAll('a.git-link[target="_blank"]')
     expect(gitLinks).toHaveLength(2)
     expect(wrapper.findAll('.git-meta__icon')).toHaveLength(2)
-    expect(gitLinks[0].text()).toContain('abcdef1')
-    expect(gitLinks[1].text()).toContain('main')
+    expect(gitLinks[0].text()).toContain('main')
+    expect(gitLinks[1].text()).toContain('abcdef1')
     expect(fetchDeliveryRecords).toHaveBeenCalledWith(
       'project-1',
       'service-1',
@@ -153,6 +161,30 @@ describe('DeliveryTab', () => {
         environments: [],
         statuses: ['Ready', 'Error', 'Running', 'Pending'],
       }),
+    )
+    wrapper.unmount()
+  })
+
+  it('shows image name and tag without Git author metadata', async () => {
+    const { wrapper } = await mountTab(record({
+      trigger_type: 'manual',
+      source_delivery_target_id: null,
+      source: {
+        type: 'image',
+        repository_id: 'repository-1',
+        repository: 'registry.example/acme/api',
+        short_repository: 'api',
+        tag: 'release-42',
+        digest: 'sha256:abc',
+      },
+    }))
+
+    expect(wrapper.get('.commit-message').text()).toBe('Deploy api:release-42')
+    expect(wrapper.text()).toContain('api')
+    expect(wrapper.text()).toContain('release-42')
+    expect(wrapper.findComponent({ name: 'DeliveryAuthorPopover' }).exists()).toBe(false)
+    expect(wrapper.get('a.git-link').attributes('href')).toBe(
+      '/image-registries/repositories/repository-1',
     )
     wrapper.unmount()
   })

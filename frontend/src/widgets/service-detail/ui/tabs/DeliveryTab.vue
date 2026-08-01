@@ -10,12 +10,14 @@ import {
 import {
   GitBranch,
   GitCommitHorizontal,
+  Box,
   MoreHorizontal,
   Plus,
   RefreshCcw,
   RotateCcw,
   Search,
   Settings,
+  Tag,
 } from 'lucide-vue-next'
 import {
   fetchDeliveryRecord,
@@ -157,7 +159,12 @@ async function load(showLoading = true) {
     })
     records.value = result.items
     total.value = result.total
-    facets.value = result.facets
+    facets.value = {
+      ...result.facets,
+      branches: result.facets.branches
+        .map(branch => branch.trim())
+        .filter(Boolean),
+    }
     syncPolling()
   } finally {
     loadInFlight = false
@@ -187,6 +194,13 @@ function sourceActionLabel(record: DeliveryRecord) {
   return record.trigger_type === 'redeploy'
     ? `Redeploy of${shortId ? ` ${shortId}` : ''}`
     : `Rollback to${shortId ? ` ${shortId}` : ''}`
+}
+
+function recordTitle(record: DeliveryRecord) {
+  if (record.source.type === 'image') {
+    return `Deploy ${record.source.short_repository}:${record.source.tag}`
+  }
+  return record.source.message || `Commit ${record.source.commit_sha.slice(0, 7)}`
 }
 
 function rollbackDisabledReason(record: DeliveryRecord) {
@@ -311,8 +325,8 @@ onBeforeUnmount(() => {
           @click="openRecord(record)"
           @keydown.enter="openRecord(record)"
         >
-          <span class="commit-message" :title="record.commit_message">
-            {{ record.commit_message || `Commit ${record.commit_sha.slice(0, 7)}` }}
+          <span class="commit-message" :title="recordTitle(record)">
+            {{ recordTitle(record) }}
           </span>
           <span class="deployment-status">
             <span class="status-dot" :class="statusClass(record.status)" />
@@ -324,48 +338,64 @@ onBeforeUnmount(() => {
             :current="currentRecordIds.has(record.id)"
           />
           <span class="delivery-tail">
-            <template v-if="record.trigger_type === 'push' || record.trigger_type === 'manual'">
+            <template v-if="(record.trigger_type === 'push' || record.trigger_type === 'manual') && record.source.type === 'git'">
               <a
-                v-if="githubCommitUrl(githubRepositoryFullName, record.commit_sha)"
+                v-if="record.source.reference_type === 'branch' && githubBranchUrl(githubRepositoryFullName, record.source.branch || '')"
                 class="git-meta git-link font-mono"
-                :href="githubCommitUrl(githubRepositoryFullName, record.commit_sha)"
+                :href="githubBranchUrl(githubRepositoryFullName, record.source.branch || '')"
                 target="_blank"
                 rel="noopener noreferrer"
-                :title="`View commit ${record.commit_sha} on GitHub`"
+                :title="`View branch ${record.source.branch} on GitHub`"
                 @click.stop
                 @keydown.stop
               >
                 <span class="git-meta__icon" aria-hidden="true">
-                  <GitCommitHorizontal :size="15" />
+                  <GitBranch :size="15" />
                 </span>
-                {{ shortCommitSha(record.commit_sha) }}
+                {{ record.source.branch }}
               </a>
               <span v-else class="git-meta font-mono">
                 <span class="git-meta__icon" aria-hidden="true">
-                  <GitCommitHorizontal :size="15" />
+                  <GitBranch :size="15" />
                 </span>
-                {{ shortCommitSha(record.commit_sha) }}
+                {{ record.source.reference_type === 'commit' ? 'Detached commit' : record.source.branch }}
               </span>
               <a
-                v-if="record.source_type === 'branch' && githubBranchUrl(githubRepositoryFullName, record.git_branch)"
+                v-if="githubCommitUrl(githubRepositoryFullName, record.source.commit_sha)"
                 class="git-meta git-link font-mono"
-                :href="githubBranchUrl(githubRepositoryFullName, record.git_branch)"
+                :href="githubCommitUrl(githubRepositoryFullName, record.source.commit_sha)"
                 target="_blank"
                 rel="noopener noreferrer"
-                :title="`View branch ${record.git_branch} on GitHub`"
+                :title="`View commit ${record.source.commit_sha} on GitHub`"
                 @click.stop
                 @keydown.stop
               >
                 <span class="git-meta__icon" aria-hidden="true">
-                  <GitBranch :size="15" />
+                  <GitCommitHorizontal :size="15" />
                 </span>
-                {{ record.git_branch }}
+                {{ shortCommitSha(record.source.commit_sha) }}
               </a>
               <span v-else class="git-meta font-mono">
                 <span class="git-meta__icon" aria-hidden="true">
-                  <GitBranch :size="15" />
+                  <GitCommitHorizontal :size="15" />
                 </span>
-                {{ record.source_type === 'commit' ? 'Detached commit' : record.git_branch }}
+                {{ shortCommitSha(record.source.commit_sha) }}
+              </span>
+            </template>
+            <template v-else-if="record.source.type === 'image' && record.trigger_type === 'manual'">
+              <RouterLink
+                class="git-meta git-link font-mono"
+                :to="{ name: 'image-repository-detail', params: { repositoryId: record.source.repository_id } }"
+                :title="record.source.repository"
+                @click.stop
+                @keydown.stop
+              >
+                <span class="git-meta__icon" aria-hidden="true"><Box :size="15" /></span>
+                {{ record.source.short_repository }}
+              </RouterLink>
+              <span class="git-meta font-mono" :title="record.source.digest">
+                <span class="git-meta__icon" aria-hidden="true"><Tag :size="15" /></span>
+                {{ record.source.tag }}
               </span>
             </template>
             <RouterLink
@@ -394,7 +424,10 @@ onBeforeUnmount(() => {
             </span>
             <span class="push-meta">
               <span class="push-time">{{ formatDateTime(record.pushed_at) }}</span>
-              <DeliveryAuthorPopover :metadata="record.github_metadata" />
+              <DeliveryAuthorPopover
+                v-if="record.source.type === 'git'"
+                :metadata="record.source.github_metadata"
+              />
             </span>
           </span>
           <span class="row-actions" @click.stop @keydown.stop>
@@ -518,10 +551,10 @@ onBeforeUnmount(() => {
 .delivery-row {
   box-sizing: border-box;
   width: 100%;
-  min-width: 980px;
+  min-width: 1080px;
   min-height: 58px;
   display: grid;
-  grid-template-columns: minmax(200px, 1fr) 108px 140px 452px 38px;
+  grid-template-columns: minmax(200px, 1fr) 108px 140px 556px 38px;
   align-items: center;
   gap: 8px;
   padding: 7px 12px;
@@ -567,7 +600,7 @@ onBeforeUnmount(() => {
 .delivery-tail {
   min-width: 0;
   display: grid;
-  grid-template-columns: 88px minmax(0, 200px) 140px;
+  grid-template-columns: minmax(0, 260px) 132px 140px;
   align-items: center;
   gap: 12px;
 }
@@ -637,6 +670,8 @@ onBeforeUnmount(() => {
   gap: 7px;
   color: #52525b;
   font-size: 13px;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .git-meta__icon {

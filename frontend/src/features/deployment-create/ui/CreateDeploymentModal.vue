@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElOption } from 'element-plus'
 import {
   AlertOctagon,
   Box,
@@ -19,6 +20,8 @@ import {
   type ResolvedDeploymentCodeReference,
 } from '@/entities/deployment'
 import { getErrorMessage } from '@/shared/lib/errors'
+import { githubBranchUrl, githubCommitUrl } from '@/shared/lib/githubLinks'
+import { formatDateTime } from '@/shared/lib/time'
 import { notify } from '@/shared/lib/uiFeedback'
 import {
   UiButton,
@@ -80,29 +83,26 @@ const gitEnvironmentOptions = computed(() =>
   (resolvedReference.value?.environment.candidates ?? [])
     .map(name => ({ label: name, value: name })),
 )
-const imageTagOptions = computed(() =>
-  (options.value?.image.tags ?? []).map(item => ({ label: item.tag, value: item.tag })),
-)
 const suggestedTags = computed(() => (options.value?.image.tags ?? []).slice(0, 3))
 const repositoryPlaceholder = computed(() => {
   const repository = options.value?.git.repository_full_name
   return repository ? `https://github.com/${repository}/tree/main` : 'Branch, commit, or GitHub URL'
 })
 
-const repositoryBaseUrl = computed(() => {
-  const url = options.value?.git.repository_url ?? ''
-  return url.replace(/\/+$/, '')
-})
 const sourceBranchUrl = computed(() => {
   const ref = resolvedReference.value
   if (!ref || ref.source.type !== 'branch' || !ref.source.branch) return ''
-  return `${repositoryBaseUrl.value}/tree/${ref.source.branch}`
+  return githubBranchUrl(options.value?.git.repository_full_name ?? '', ref.source.branch)
 })
 const sourceCommitUrl = computed(() => {
   const ref = resolvedReference.value
   if (!ref || !ref.source.commit_sha) return ''
-  return `${repositoryBaseUrl.value}/commit/${ref.source.commit_sha}`
+  return githubCommitUrl(options.value?.git.repository_full_name ?? '', ref.source.commit_sha)
 })
+
+function tagCreatedAt(value?: string | null) {
+  return value ? formatDateTime(value) : '—'
+}
 
 function connectedLabel(value?: string | null) {
   if (!value) return 'Connected date unavailable'
@@ -222,11 +222,10 @@ async function submit() {
         )
     emit('update:open', false)
     notify.success('Deployment created')
-    await router.push(
-      result.detail_type === 'delivery'
-        ? { name: 'delivery-detail', params: { deliveryTargetId: result.id } }
-        : { name: 'deployment-detail', params: { deploymentId: result.id } },
-    )
+    await router.push({
+      name: 'delivery-detail',
+      params: { deliveryTargetId: result.id },
+    })
   } catch (error) {
     submitError.value = getErrorMessage(error, 'Failed to create deployment')
   } finally {
@@ -423,13 +422,24 @@ watch(sourceMode, () => {
               <label class="field-label">Tag</label>
               <UiSelect
                 v-model="imageTag"
-                :options="imageTagOptions"
                 placeholder="Select or enter a tag"
                 :disabled="submitting"
                 filterable
                 allow-create
                 default-first-option
-              />
+              >
+                <ElOption
+                  v-for="item in options.image.tags"
+                  :key="item.tag"
+                  :label="item.tag"
+                  :value="item.tag"
+                >
+                  <span class="tag-option">
+                    <code>{{ item.tag }}</code>
+                    <span>{{ tagCreatedAt(item.created_at) }}</span>
+                  </span>
+                </ElOption>
+              </UiSelect>
             </div>
             <div>
               <label class="field-label">Environment</label>
@@ -453,6 +463,7 @@ watch(sourceMode, () => {
             >
               <Box :size="15" />
               <code>{{ item.tag }}</code>
+              <span class="suggestion-time">{{ tagCreatedAt(item.created_at) }}</span>
             </button>
           </div>
         </section>
@@ -618,6 +629,24 @@ watch(sourceMode, () => {
 
 .suggestions button:hover { border-color: #a1a1aa; background: #fafafa; }
 .suggestions button:disabled { cursor: not-allowed; opacity: .55; }
+.suggestion-time {
+  margin-left: 4px;
+  color: #a1a1aa;
+  font-size: 11px;
+}
+
+.tag-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.tag-option > span {
+  color: #a1a1aa;
+  font-size: 12px;
+}
 
 .image-repository > div {
   min-width: 0;

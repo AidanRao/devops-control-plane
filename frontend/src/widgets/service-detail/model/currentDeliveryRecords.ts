@@ -25,7 +25,10 @@ export function currentDeliveryRecordIds(
     const currentCommit = status.image_build?.commit_sha || ''
     const currentRecord = records.find(record =>
       record.environment === environment
-      && sameCommit(record.commit_sha, currentCommit)
+      && (
+        record.source.type === 'image'
+        || sameCommit(record.source.commit_sha, currentCommit)
+      )
       && runtimeImage(record) === status.image,
     )
     if (currentRecord) ids.add(currentRecord.id)

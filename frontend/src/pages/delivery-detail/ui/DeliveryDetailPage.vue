@@ -60,7 +60,11 @@ const buildSnapshot = computed<Record<string, any>>(
 const healthSnapshot = computed<Record<string, any>>(
   () => serviceSnapshot.value.health_check ?? {},
 )
-const githubUser = computed(() => record.value?.github_metadata.github_user)
+const githubUser = computed(() => (
+  record.value?.source.type === 'git'
+    ? record.value.source.github_metadata.github_user
+    : null
+))
 const actionsLocked = computed(
   () => Boolean(record.value?.actions_locked)
     || isActive(record.value?.status),
@@ -279,7 +283,7 @@ onBeforeUnmount(() => {
         <div class="summary-grid">
           <div class="summary-item">
             <span class="summary-label">Created</span>
-            <div class="created-user">
+            <div v-if="record.source.type === 'git'" class="created-user">
               <span class="avatar-stack">
                 <span class="avatar-fallback">
                   {{ (githubUser?.login || '?').slice(0, 2).toUpperCase() }}
@@ -296,6 +300,7 @@ onBeforeUnmount(() => {
                 <span>{{ formatDateTime(record.pushed_at) }}</span>
               </div>
             </div>
+            <strong v-else class="summary-value">{{ formatDateTime(record.pushed_at) }}</strong>
           </div>
           <div class="summary-item">
             <span class="summary-label">Status</span>
@@ -318,29 +323,42 @@ onBeforeUnmount(() => {
               <Box :size="17" />
               <div>
                 <strong class="font-mono">
-                  {{ imageAddress(record.build?.resolved_image, record.build?.image_tag) }}
+                  {{ record.image_repository && record.image_tag
+                    ? `${record.image_repository}:${record.image_tag}`
+                    : imageAddress(record.build?.resolved_image, record.build?.image_tag) }}
                 </strong>
-                <span v-if="record.build">
-                  tag: <span class="font-mono">{{ record.build.image_tag }}</span>
+                <span v-if="record.image_tag">
+                  tag: <span class="font-mono">{{ record.image_tag }}</span>
+                  <template v-if="record.source.type === 'image'"> · digest {{ record.image_digest.slice(0, 19) }}…</template>
+                  <template v-else-if="record.build">
                   <template v-if="record.build.build_number"> · build #{{ record.build.build_number }}</template>
                   <template v-if="record.build.build_platforms.length"> · {{ record.build.build_platforms.join(', ') }}</template>
+                  </template>
                 </span>
               </div>
             </div>
           </div>
           <div class="summary-item summary-item--wide">
             <span class="summary-label">Source</span>
-            <div class="source-lines">
+            <div v-if="record.source.type === 'git'" class="source-lines">
               <span>
                 <GitBranch :size="16" />
                 <span class="font-mono">
-                  {{ record.source_type === 'commit' ? 'Detached commit' : record.git_branch }}
+                  {{ record.source.reference_type === 'commit' ? 'Detached commit' : record.source.branch }}
                 </span>
               </span>
               <span>
                 <GitCommitHorizontal :size="16" />
-                <span class="font-mono" :title="record.commit_sha">{{ shortCommitSha(record.commit_sha) }}</span>
-                <span>{{ record.commit_message }}</span>
+                <span class="font-mono" :title="record.source.commit_sha">{{ shortCommitSha(record.source.commit_sha) }}</span>
+                <span>{{ record.source.message }}</span>
+              </span>
+            </div>
+            <div v-else class="source-lines">
+              <span><Box :size="16" /><span class="font-mono">{{ record.source.repository }}</span></span>
+              <span>
+                <Box :size="16" />
+                <span class="font-mono">{{ record.source.tag }}</span>
+                <span class="font-mono" :title="record.source.digest">{{ record.source.digest.slice(0, 19) }}…</span>
               </span>
             </div>
           </div>
@@ -367,11 +385,13 @@ onBeforeUnmount(() => {
                       {{ machineLabel(buildSnapshot.agent_id) }}
                     </dd>
                   </div>
-                  <div><dt>GitHub repository</dt><dd>{{ buildSnapshot.github_repository_full_name || '—' }}</dd></div>
-                  <div><dt>Dockerfile</dt><dd class="font-mono">{{ buildSnapshot.dockerfile_path || 'Dockerfile' }}</dd></div>
-                  <div><dt>Build context</dt><dd class="font-mono">{{ buildSnapshot.context_dir || '.' }}</dd></div>
-                  <div><dt>Build platforms</dt><dd>{{ snapshotList(buildSnapshot.platforms).join(', ') || 'default' }}</dd></div>
-                  <div><dt>Build timeout</dt><dd>{{ buildSnapshot.timeout_minutes || 10 }} minutes</dd></div>
+                  <template v-if="record.source.type === 'git'">
+                    <div><dt>GitHub repository</dt><dd>{{ buildSnapshot.github_repository_full_name || '—' }}</dd></div>
+                    <div><dt>Dockerfile</dt><dd class="font-mono">{{ buildSnapshot.dockerfile_path || 'Dockerfile' }}</dd></div>
+                    <div><dt>Build context</dt><dd class="font-mono">{{ buildSnapshot.context_dir || '.' }}</dd></div>
+                    <div><dt>Build platforms</dt><dd>{{ snapshotList(buildSnapshot.platforms).join(', ') || 'default' }}</dd></div>
+                    <div><dt>Build timeout</dt><dd>{{ buildSnapshot.timeout_minutes || 10 }} minutes</dd></div>
+                  </template>
                 </dl>
               </section>
 
@@ -445,7 +465,7 @@ onBeforeUnmount(() => {
 
       <section class="pipeline-card">
         <ElCollapse v-model="expanded" class="pipeline-collapse">
-          <ElCollapseItem name="build">
+          <ElCollapseItem v-if="record.source.type === 'git'" name="build">
             <template #title>
               <div class="pipeline-title">
                 <Box :size="19" />

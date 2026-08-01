@@ -107,7 +107,7 @@ class DeploymentCreationService:
                 "tags": [
                     {
                         "tag": tag.tag,
-                        "updated_at": self._tag_updated_at(tag),
+                        "created_at": self._tag_created_at(tag),
                     }
                     for tag in tags
                 ],
@@ -205,11 +205,11 @@ class DeploymentCreationService:
         image_tag: str,
         environment_name: str,
     ):
-        return self.deployment_service.start_deployment(
-            project_id,
-            service_id,
-            environment_name,
-            image_tag,
+        return self.delivery_service.create_image_delivery(
+            project_id=project_id,
+            service_id=service_id,
+            image_tag=image_tag,
+            environment_name=environment_name,
         )
 
     async def _resolve_reference(
@@ -341,16 +341,15 @@ class DeploymentCreationService:
         return service
 
     @staticmethod
-    def _tag_updated_at(tag) -> datetime | None:
+    def _tag_created_at(tag) -> datetime | None:
         values = [
-            value
+            platform.created_at
             for platform in tag.platforms
-            for value in (platform.updated_at, platform.created_at)
-            if value is not None
+            if platform.created_at is not None
         ]
-        return max(values) if values else tag.synced_at
+        return max(values) if values else None
 
     @staticmethod
     def _tag_timestamp(tag) -> float:
-        value = DeploymentCreationService._tag_updated_at(tag)
+        value = DeploymentCreationService._tag_created_at(tag)
         return value.timestamp() if value is not None else 0

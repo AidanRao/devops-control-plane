@@ -18,7 +18,7 @@ class DeploymentCreationGitOptions(BaseModel):
 
 class DeploymentCreationImageTag(BaseModel):
     tag: str
-    updated_at: datetime | None = None
+    created_at: datetime | None = None
 
 
 class DeploymentCreationImageOptions(BaseModel):
@@ -83,4 +83,3 @@ class CreateDeploymentRequest(StrictRequest):
 class CreateDeploymentResponse(BaseModel):
     id: str
     taskId: str | None = None
-    detail_type: Literal["delivery", "deployment"]

@@ -312,11 +312,17 @@ def upgrade() -> None:
     sa.Column('id', sa.String(length=64), nullable=False),
     sa.Column('project_id', sa.String(length=64), nullable=False),
     sa.Column('service_id', sa.String(length=64), nullable=False),
-    sa.Column('github_delivery_id', sa.String(length=100), nullable=False),
-    sa.Column('git_branch', sa.String(length=300), nullable=False),
-    sa.Column('commit_sha', sa.String(length=80), nullable=False),
-    sa.Column('commit_message', sa.Text(), nullable=False),
-    sa.Column('github_metadata', sa.JSON(), nullable=False),
+    sa.Column('trigger_id', sa.String(length=100), nullable=False),
+    sa.Column('source_kind', sa.String(length=20), nullable=False),
+    sa.Column('git_reference_type', sa.String(length=20), nullable=True),
+    sa.Column('git_branch', sa.String(length=300), nullable=True),
+    sa.Column('commit_sha', sa.String(length=80), nullable=True),
+    sa.Column('commit_message', sa.Text(), nullable=True),
+    sa.Column('github_metadata', sa.JSON(), nullable=True),
+    sa.Column('image_repository_id', sa.String(length=64), nullable=True),
+    sa.Column('image_repository', sa.String(length=700), nullable=True),
+    sa.Column('image_tag', sa.String(length=200), nullable=True),
+    sa.Column('image_digest', sa.String(length=100), nullable=True),
     sa.Column('pushed_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('service_config_snapshot', sa.JSON(), nullable=False),
     sa.Column('trigger_payload', sa.JSON(), nullable=False),
@@ -330,7 +336,7 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['project_id'], ['projects.id'], name=op.f('fk_delivery_runs_project_id_projects'), ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['service_id'], ['services.id'], name=op.f('fk_delivery_runs_service_id_services'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_delivery_runs')),
-    sa.UniqueConstraint('github_delivery_id', 'service_id', name='uq_delivery_github_service')
+    sa.UniqueConstraint('trigger_id', 'service_id', name='uq_delivery_trigger_service')
     )
     with op.batch_alter_table('delivery_runs', schema=None) as batch_op:
         batch_op.create_index(batch_op.f('ix_delivery_runs_project_id'), ['project_id'], unique=False)

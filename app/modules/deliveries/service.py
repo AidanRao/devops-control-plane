@@ -12,7 +12,12 @@ from ..deployments.service import DeploymentService
 from ..image_builds.service import ImageBuildService
 from ..container_runtime.service import ContainerRuntimeService
 from ..services.repository import ServiceEnvironmentRepository
-from .domain import DeliveryRun, DeliveryTarget
+from .domain import (
+    DeliveryRun,
+    DeliveryTarget,
+    GitDeliverySource,
+    ImageDeliverySource,
+)
 from .repository import DeliveryRepository
 from ...shared.deployment_snapshots import DeploymentSnapshotCodec
 
@@ -87,11 +92,14 @@ class DeliveryService:
         run, _created = self.repository.create(
             project_id=project_id,
             service_id=service_id,
-            github_delivery_id=f"manual:{uuid.uuid4()}",
-            git_branch=git_branch if source_type == "branch" else "",
-            commit_sha=commit_sha,
-            commit_message=commit_message,
-            github_metadata=github_metadata,
+            trigger_id=f"manual:{uuid.uuid4()}",
+            source=GitDeliverySource(
+                reference_type=source_type,
+                branch=git_branch if source_type == "branch" else None,
+                commit_sha=commit_sha,
+                message=commit_message,
+                github_metadata=github_metadata,
+            ),
             pushed_at=captured_at,
             trigger_payload={
                 "manual": {
@@ -100,6 +108,52 @@ class DeliveryService:
                 }
             },
             environment_names=[environment_name],
+            service_config_snapshot=service_snapshot,
+            environment_snapshots=environment_snapshots,
+        )
+        return run
+
+    def create_image_delivery(
+        self,
+        *,
+        project_id: str,
+        service_id: str,
+        image_tag: str,
+        environment_name: str,
+    ) -> DeliveryRun:
+        service = self.image_build_service.service_repository.get_service(service_id)
+        if service is None or service.project_id != project_id:
+            raise KeyError("service not found")
+        environment = self.service_environment_repository.get_environment(
+            service_id,
+            environment_name,
+        )
+        if environment is None:
+            raise ValueError("service environment does not exist")
+        clean_tag = image_tag.strip()
+        if not clean_tag or "/" in clean_tag or ":" in clean_tag:
+            raise ValueError("image tag must not include a repository or ':'")
+        registry = self.image_build_service.image_registry_service
+        repository = registry.resolve_repository_full_name(service.image_repository_id)
+        digest = registry.resolve_tag_digest(service.image_repository_id, clean_tag)
+        if not digest.startswith("sha256:"):
+            raise ValueError("image digest is required")
+        service_snapshot, environment_snapshots, captured_at = (
+            self.capture_configuration(service, [environment])
+        )
+        run, _created = self.repository.create(
+            project_id=project_id,
+            service_id=service_id,
+            trigger_id=f"manual-image:{uuid.uuid4()}",
+            source=ImageDeliverySource(
+                repository_id=service.image_repository_id,
+                repository=repository,
+                tag=clean_tag,
+                digest=digest,
+            ),
+            trigger_payload={"manual": {"source_type": "image"}},
+            environment_names=[environment_name],
+            pushed_at=captured_at,
             service_config_snapshot=service_snapshot,
             environment_snapshots=environment_snapshots,
         )
@@ -123,6 +177,9 @@ class DeliveryService:
             )
         if image_strategy not in {"rebuild", "reuse_existing"}:
             raise ValueError("unsupported redeploy image strategy")
+        is_image_source = isinstance(record.run.source, ImageDeliverySource)
+        if is_image_source:
+            image_strategy = "reuse_existing"
 
         service = self.image_build_service.service_repository.get_service(
             record.run.service_id
@@ -137,7 +194,7 @@ class DeliveryService:
             raise ValueError("service environment does not exist")
 
         existing_build = None
-        if image_strategy == "reuse_existing":
+        if image_strategy == "reuse_existing" and not is_image_source:
             existing_build = (
                 self.image_build_service.get_build(record.run.image_build_id)
                 if record.run.image_build_id
@@ -160,13 +217,10 @@ class DeliveryService:
         run, _created = self.repository.create(
             project_id=record.run.project_id,
             service_id=record.run.service_id,
-            github_delivery_id=f"redeploy:{uuid.uuid4()}",
-            git_branch=record.run.git_branch,
-            commit_sha=record.run.commit_sha,
+            trigger_id=f"redeploy:{uuid.uuid4()}",
+            source=record.run.source,
             trigger_payload=trigger_payload,
             environment_names=[record.target.environment_name],
-            commit_message=record.run.commit_message,
-            github_metadata=record.run.github_metadata,
             pushed_at=captured_at,
             service_config_snapshot=service_snapshot,
             environment_snapshots=environment_snapshots,
@@ -216,7 +270,7 @@ class DeliveryService:
             raise ValueError(reason)
         if self.repository.has_active_delivery(record.run.service_id):
             raise DeliveryRecordActive("another delivery is active for this service")
-        build = await self._validate_rollback_image(record)
+        image_source = await self._validate_rollback_image(record)
 
         service = self.image_build_service.service_repository.get_service(
             record.run.service_id
@@ -254,23 +308,21 @@ class DeliveryService:
             "source_delivery_run_id": record.run.id,
             "current_delivery_target_id": current.target.id if current else "",
             "config_strategy": config_strategy,
-            "image_digest": build.image_digest,
+            "image_digest": image_source.digest,
         }
         run, _created = self.repository.create(
             project_id=record.run.project_id,
             service_id=record.run.service_id,
-            github_delivery_id=f"rollback:{uuid.uuid4()}",
-            git_branch=record.run.git_branch,
-            commit_sha=record.run.commit_sha,
+            trigger_id=f"rollback:{uuid.uuid4()}",
+            source=record.run.source,
             trigger_payload=trigger_payload,
             environment_names=[record.target.environment_name],
-            commit_message=record.run.commit_message,
-            github_metadata=record.run.github_metadata,
             pushed_at=now,
             service_config_snapshot=service_snapshot,
             environment_snapshots=environment_snapshots,
         )
-        run.image_build_id = build.id
+        if isinstance(record.run.source, GitDeliverySource):
+            run.image_build_id = record.run.image_build_id
         return self.repository.save(run)
 
     def delete_record(self, target_id: str) -> None:
@@ -321,6 +373,13 @@ class DeliveryService:
         return ""
 
     async def _validate_rollback_image(self, record):
+        if isinstance(record.run.source, ImageDeliverySource):
+            source = record.run.source
+            if not source.repository_id or not source.repository or not source.tag:
+                raise ValueError("Rollback image identity is incomplete")
+            if not source.digest.startswith("sha256:"):
+                raise ValueError("Rollback image digest is incomplete")
+            return source
         build = (
             self.image_build_service.get_build(record.run.image_build_id)
             if record.run.image_build_id
@@ -344,7 +403,12 @@ class DeliveryService:
         )
         if remote_digest != build.image_digest:
             raise ValueError("Rollback image digest no longer matches")
-        return build
+        return ImageDeliverySource(
+            repository_id=build.image_repository_id,
+            repository=repository,
+            tag=build.image_tag,
+            digest=build.image_digest,
+        )
 
     def _rollback_summary(self, record) -> dict:
         build = (
@@ -357,8 +421,11 @@ class DeliveryService:
             if record.target.deployment_id
             else None
         )
-        repository = ""
-        if build is not None:
+        source = record.run.source
+        repository = source.repository if isinstance(source, ImageDeliverySource) else ""
+        image_tag = source.tag if isinstance(source, ImageDeliverySource) else ""
+        image_digest = source.digest if isinstance(source, ImageDeliverySource) else ""
+        if build is not None and not repository:
             suffix = f":{build.image_tag}"
             repository = (
                 build.resolved_image[: -len(suffix)]
@@ -368,12 +435,10 @@ class DeliveryService:
         return {
             "id": record.target.id,
             "environment": record.target.environment_name,
-            "git_branch": record.run.git_branch,
-            "commit_sha": record.run.commit_sha,
-            "commit_message": record.run.commit_message,
             "image_repository": repository,
-            "image_tag": build.image_tag if build else "",
-            "image_digest": build.image_digest if build else "",
+            "image_tag": build.image_tag if build else image_tag,
+            "image_digest": build.image_digest if build else image_digest,
+            "source": self._source_summary(record.run.source),
             "deployed_at": (
                 deployment.finished_at
                 if deployment and deployment.finished_at
@@ -421,19 +486,22 @@ class DeliveryService:
         service_config_snapshot: dict | None = None,
         environment_snapshots: dict[str, dict] | None = None,
     ) -> DeliveryRun:
-        existing = self.repository.find_by_github_delivery(github_delivery_id, service_id)
+        existing = self.repository.find_by_trigger(github_delivery_id, service_id)
         if existing is not None:
             return existing
         run, created = self.repository.create(
             project_id=project_id,
             service_id=service_id,
-            github_delivery_id=github_delivery_id,
-            git_branch=git_branch,
-            commit_sha=commit_sha,
+            trigger_id=github_delivery_id,
+            source=GitDeliverySource(
+                reference_type="branch",
+                branch=git_branch,
+                commit_sha=commit_sha,
+                message=commit_message,
+                github_metadata=github_metadata or {},
+            ),
             trigger_payload=trigger_payload,
             environment_names=environment_names,
-            commit_message=commit_message,
-            github_metadata=github_metadata,
             pushed_at=pushed_at,
             service_config_snapshot=service_config_snapshot,
             environment_snapshots=environment_snapshots,
@@ -462,8 +530,11 @@ class DeliveryService:
         if run.status == "Queued":
             redeploy_metadata = run.trigger_payload.get("redeploy")
             build_reused = (
-                isinstance(redeploy_metadata, dict)
-                and redeploy_metadata.get("image_strategy") == "reuse_existing"
+                isinstance(run.source, ImageDeliverySource)
+                or (
+                    isinstance(redeploy_metadata, dict)
+                    and redeploy_metadata.get("image_strategy") == "reuse_existing"
+                )
             )
             if (
                 not build_reused
@@ -483,40 +554,41 @@ class DeliveryService:
 
         build = None
         try:
-            if run.image_build_id:
-                build = self.image_build_service.get_build(run.image_build_id)
-                if build is None:
-                    raise ValueError("delivery image build not found")
-            else:
-                build_options = (
-                    {"service_override": service}
-                    if run.service_config_snapshot
-                    else {}
-                )
-                if isinstance(run.trigger_payload.get("manual"), dict):
-                    build_options["trigger_type"] = "ManualDelivery"
-                build = self.image_build_service.start_auto_build_from_commit(
-                    run.project_id,
-                    run.service_id,
-                    f"refs/heads/{run.git_branch}",
-                    run.commit_sha,
-                    run.trigger_payload,
-                    delivery_run_id=run.id,
-                    **build_options,
-                )
-                run.image_build_id = build.id
-                self.repository.save(run)
+            if isinstance(run.source, GitDeliverySource):
+                if run.image_build_id:
+                    build = self.image_build_service.get_build(run.image_build_id)
+                    if build is None:
+                        raise ValueError("delivery image build not found")
+                else:
+                    build_options = (
+                        {"service_override": service}
+                        if run.service_config_snapshot
+                        else {}
+                    )
+                    if isinstance(run.trigger_payload.get("manual"), dict):
+                        build_options["trigger_type"] = "ManualDelivery"
+                    build = self.image_build_service.start_auto_build_from_commit(
+                        run.project_id,
+                        run.service_id,
+                        f"refs/heads/{run.git_branch}",
+                        run.commit_sha,
+                        run.trigger_payload,
+                        delivery_run_id=run.id,
+                        **build_options,
+                    )
+                    run.image_build_id = build.id
+                    self.repository.save(run)
 
-            if build.status in {"Pending", "Failed", "Cancelled"}:
-                build.status = "Running"
-                self.image_build_service.repository.save_build(build)
-            if build.status == "Running":
-                build = await self.image_build_service.run_build_job(build.id)
-            if build.status != "Succeeded":
-                run.status = "Failed"
-                run.error_message = "image build failed"
-                run.finished_at = utcnow()
-                return self.repository.save(run)
+                if build.status in {"Pending", "Failed", "Cancelled"}:
+                    build.status = "Running"
+                    self.image_build_service.repository.save_build(build)
+                if build.status == "Running":
+                    build = await self.image_build_service.run_build_job(build.id)
+                if build.status != "Succeeded":
+                    run.status = "Failed"
+                    run.error_message = "image build failed"
+                    run.finished_at = utcnow()
+                    return self.repository.save(run)
         except (ConnectionError, TimeoutError):
             self.repository.save(run)
             raise
@@ -548,7 +620,7 @@ class DeliveryService:
                 environment = self.service_environment_repository.get_environment(
                     run.service_id, target.environment_name
                 )
-                if (
+                if isinstance(run.source, GitDeliverySource) and (
                     environment is None
                     or not environment.branch_tracking.matches(run.git_branch)
                 ):
@@ -573,15 +645,26 @@ class DeliveryService:
                         and target.environment_config_snapshot
                         else {}
                     )
+                    if isinstance(run.source, ImageDeliverySource):
+                        image_tag = run.source.tag
+                        image_digest = run.source.digest
+                        image_repository_id = run.source.repository_id
+                        resolved_image = f"{run.source.repository}:{run.source.tag}"
+                    else:
+                        assert build is not None
+                        image_tag = build.image_tag
+                        image_digest = build.image_digest
+                        image_repository_id = build.image_repository_id
+                        resolved_image = build.resolved_image
                     deployment = self.deployment_service.start_deployment(
                         run.project_id,
                         run.service_id,
                         target.environment_name,
-                        build.image_tag,
+                        image_tag,
                         delivery_run_id=run.id,
-                        image_digest=build.image_digest,
-                        image_repository_id=build.image_repository_id,
-                        resolved_image=build.resolved_image,
+                        image_digest=image_digest,
+                        image_repository_id=image_repository_id,
+                        resolved_image=resolved_image,
                         **deployment_options,
                     )
                     target.deployment_id = deployment.id
@@ -638,6 +721,26 @@ class DeliveryService:
     @staticmethod
     def _snapshot_codec() -> DeploymentSnapshotCodec:
         return DeploymentSnapshotCodec(settings.DEPLOYMENT_SNAPSHOT_ENCRYPTION_KEY)
+
+    @staticmethod
+    def _source_summary(source) -> dict:
+        if isinstance(source, GitDeliverySource):
+            return {
+                "type": "git",
+                "reference_type": source.reference_type,
+                "branch": source.branch,
+                "commit_sha": source.commit_sha,
+                "message": source.message,
+                "github_metadata": source.github_metadata,
+            }
+        return {
+            "type": "image",
+            "repository_id": source.repository_id,
+            "repository": source.repository,
+            "short_repository": source.short_repository,
+            "tag": source.tag,
+            "digest": source.digest,
+        }
 
     @staticmethod
     def _error_summary(targets: list[DeliveryTarget]) -> str:

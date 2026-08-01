@@ -19,6 +19,7 @@ from .schemas import (
     RollbackPreviewResponse,
 )
 from .service import DeliveryRecordActive
+from .domain import GitDeliverySource, ImageDeliverySource
 
 
 router = APIRouter()
@@ -31,6 +32,27 @@ _DELIVERY_STATE_TO_PUBLIC_STATUS = {
     "BLOCKED": "Canceled",
 }
 _EMPTY_DELIVERY_STATUS = "__empty__"
+
+
+def _source_view(source) -> dict:
+    if isinstance(source, GitDeliverySource):
+        return {
+            "type": "git",
+            "reference_type": source.reference_type,
+            "branch": source.branch,
+            "commit_sha": source.commit_sha,
+            "message": source.message,
+            "github_metadata": source.github_metadata,
+        }
+    assert isinstance(source, ImageDeliverySource)
+    return {
+        "type": "image",
+        "repository_id": source.repository_id,
+        "repository": source.repository,
+        "short_repository": source.short_repository,
+        "tag": source.tag,
+        "digest": source.digest,
+    }
 
 
 def _delivery_statuses_from_state(state: str | None) -> list[str]:
@@ -59,21 +81,12 @@ def _delivery_statuses_from_state(state: str | None) -> list[str]:
 
 
 def delivery_view(run) -> DeliveryRunView:
-    manual = run.trigger_payload.get("manual")
     return DeliveryRunView(
         id=run.id,
         project_id=run.project_id,
         service_id=run.service_id,
-        github_delivery_id=run.github_delivery_id,
-        git_branch=run.git_branch,
-        source_type=(
-            "commit"
-            if isinstance(manual, dict) and manual.get("source_type") == "commit"
-            else "branch"
-        ),
-        commit_sha=run.commit_sha,
-        commit_message=run.commit_message,
-        github_metadata=run.github_metadata,
+        trigger_id=run.trigger_id,
+        source=_source_view(run.source),
         pushed_at=run.pushed_at,
         status=run.status,
         image_build_id=run.image_build_id,
@@ -143,10 +156,10 @@ def _duration_seconds(record, deployment=None) -> int | None:
 
 
 def _record_trigger(run) -> tuple[str, str | None]:
-    if run.github_delivery_id.startswith("manual:"):
+    if run.trigger_id.startswith(("manual:", "manual-image:")):
         return "manual", None
     for trigger_type in ("redeploy", "rollback"):
-        if not run.github_delivery_id.startswith(f"{trigger_type}:"):
+        if not run.trigger_id.startswith(f"{trigger_type}:"):
             continue
         metadata = run.trigger_payload.get(trigger_type)
         source_id = (
@@ -156,13 +169,6 @@ def _record_trigger(run) -> tuple[str, str | None]:
         )
         return trigger_type, str(source_id) if source_id else None
     return "push", None
-
-
-def _source_type(run) -> str:
-    manual = run.trigger_payload.get("manual")
-    if isinstance(manual, dict) and manual.get("source_type") == "commit":
-        return "commit"
-    return "branch"
 
 
 def _record_view(record, delivery_service) -> DeliveryRecordView:
@@ -186,6 +192,15 @@ def _record_view(record, delivery_service) -> DeliveryRecordView:
             if build.resolved_image.endswith(suffix)
             else build.resolved_image
         )
+    elif deployment is not None:
+        suffix = f":{deployment.image_tag}"
+        image_repository = (
+            deployment.resolved_image[: -len(suffix)]
+            if deployment.resolved_image.endswith(suffix)
+            else deployment.resolved_image
+        )
+    elif isinstance(record.run.source, ImageDeliverySource):
+        image_repository = record.run.source.repository
     trigger_type, source_delivery_target_id = _record_trigger(record.run)
     return DeliveryRecordView(
         id=record.target.id,
@@ -197,17 +212,29 @@ def _record_view(record, delivery_service) -> DeliveryRecordView:
         environment=record.target.environment_name,
         status=record.public_status,
         duration_seconds=_duration_seconds(record, deployment),
-        git_branch=record.run.git_branch,
-        source_type=_source_type(record.run),
-        commit_sha=record.run.commit_sha,
-        commit_message=record.run.commit_message,
+        source=_source_view(record.run.source),
         trigger_type=trigger_type,
         source_delivery_target_id=source_delivery_target_id,
-        github_metadata=record.run.github_metadata,
         pushed_at=record.run.pushed_at,
         image_repository=image_repository,
-        image_tag=build.image_tag if build else "",
-        image_digest=build.image_digest if build else "",
+        image_tag=(
+            build.image_tag
+            if build
+            else deployment.image_tag
+            if deployment
+            else record.run.source.tag
+            if isinstance(record.run.source, ImageDeliverySource)
+            else ""
+        ),
+        image_digest=(
+            build.image_digest
+            if build
+            else deployment.image_digest
+            if deployment
+            else record.run.source.digest
+            if isinstance(record.run.source, ImageDeliverySource)
+            else ""
+        ),
         deployed_at=(
             deployment.finished_at
             if deployment and deployment.finished_at
@@ -298,14 +325,20 @@ async def get_delivery_record(
     elif record.public_status == "Canceled":
         deployment_waiting_reason = "Deployment was canceled before it started."
     else:
-        deployment_waiting_reason = "Waiting for the image build to complete."
+        deployment_waiting_reason = (
+            "Waiting for image deployment to start."
+            if isinstance(record.run.source, ImageDeliverySource)
+            else "Waiting for the image build to complete."
+        )
     return DeliveryRecordDetailView(
         **base.model_dump(),
-        github_delivery_id=record.run.github_delivery_id,
+        trigger_id=record.run.trigger_id,
         snapshot=snapshot,
         build=_image_build_view(build) if build else None,
         deployment=_deployment_view(deployment) if deployment else None,
         build_reused=(
+            isinstance(record.run.source, ImageDeliverySource)
+            or
             (
                 isinstance(record.run.trigger_payload.get("redeploy"), dict)
                 and record.run.trigger_payload["redeploy"].get("image_strategy")
@@ -317,7 +350,11 @@ async def get_delivery_record(
             record.public_status in {"Pending", "Running"}
             or record.run.status in {"Queued", "Running"}
         ),
-        build_waiting_reason="" if build else "Waiting for the image build to start.",
+        build_waiting_reason=(
+            ""
+            if build or isinstance(record.run.source, ImageDeliverySource)
+            else "Waiting for the image build to start."
+        ),
         deployment_waiting_reason=deployment_waiting_reason,
     )
 

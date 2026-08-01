@@ -22,16 +22,32 @@ export interface GitHubMetadata {
   commit_author: CommitAuthorMetadata
 }
 
+export interface GitDeliverySource {
+  type: 'git'
+  reference_type: 'branch' | 'commit'
+  branch?: string | null
+  commit_sha: string
+  message: string
+  github_metadata: GitHubMetadata
+}
+
+export interface ImageDeliverySource {
+  type: 'image'
+  repository_id: string
+  repository: string
+  short_repository: string
+  tag: string
+  digest: string
+}
+
+export type DeliverySource = GitDeliverySource | ImageDeliverySource
+
 export interface DeliveryRun {
   id: string
   project_id: string
   service_id: string
-  github_delivery_id: string
-  git_branch: string
-  source_type: 'branch' | 'commit'
-  commit_sha: string
-  commit_message: string
-  github_metadata: GitHubMetadata
+  trigger_id: string
+  source: DeliverySource
   pushed_at: string
   status: string
   image_build_id?: string | null
@@ -57,13 +73,9 @@ export interface DeliveryRecord {
   environment: string
   status: DeliveryRecordStatus
   duration_seconds?: number | null
-  git_branch: string
-  source_type: 'branch' | 'commit'
-  commit_sha: string
-  commit_message: string
+  source: DeliverySource
   trigger_type: DeliveryRecordTriggerType
   source_delivery_target_id?: string | null
-  github_metadata: GitHubMetadata
   pushed_at: string
   image_repository: string
   image_tag: string
@@ -94,7 +106,7 @@ export interface DeliverySnapshot {
 }
 
 export interface DeliveryRecordDetail extends DeliveryRecord {
-  github_delivery_id: string
+  trigger_id: string
   snapshot: DeliverySnapshot
   build?: import('@/entities/image-build').ImageBuild | null
   deployment?: import('@/entities/deployment').Deployment | null
@@ -116,9 +128,7 @@ export type RollbackConfigStrategy = 'latest' | 'target'
 export interface RollbackReleaseSummary {
   id: string
   environment: string
-  git_branch: string
-  commit_sha: string
-  commit_message: string
+  source: DeliverySource
   image_repository: string
   image_tag: string
   image_digest: string

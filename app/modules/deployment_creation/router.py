@@ -106,27 +106,29 @@ async def create_deployment_request(
             return CreateDeploymentResponse(
                 id=run.targets[0].id,
                 taskId=task.id,
-                detail_type="delivery",
             )
 
         assert isinstance(body.source, ImageDeploymentSourceRequest)
-        deployment = deps.service.create_image(
+        run = deps.service.create_image(
             project_id,
             service_id,
             image_tag=body.source.image_tag,
             environment_name=body.environment_name,
         )
         task = deps.task_service.submit(
-            celery_task_name="devops.run_deployment",
-            task_type="deployment",
-            resource_type="deployment",
-            resource_id=deployment.id,
-            payload={"project_id": project_id, "service_id": service_id},
+            celery_task_name="devops.run_delivery",
+            task_type="delivery",
+            resource_type="delivery-run",
+            resource_id=run.id,
+            payload={
+                "project_id": project_id,
+                "service_id": service_id,
+                "trigger": "manual-image",
+            },
         )
         return CreateDeploymentResponse(
-            id=deployment.id,
+            id=run.targets[0].id,
             taskId=task.id,
-            detail_type="deployment",
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc

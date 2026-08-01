@@ -13,7 +13,10 @@ from .domain import (
     DeliveryRecord,
     DeliveryRecordPage,
     DeliveryRun,
+    DeliverySource,
     DeliveryTarget,
+    GitDeliverySource,
+    ImageDeliverySource,
     normalize_github_metadata,
 )
 from .models import delivery_runs, delivery_targets
@@ -38,7 +41,9 @@ class DeliveryRepository:
             rows = session.execute(
                 select(delivery_runs.c.git_branch)
                 .where(delivery_runs.c.service_id == service_id)
-                .where(delivery_runs.c.git_branch != "")
+                .where(delivery_runs.c.source_kind == "git")
+                .where(delivery_runs.c.git_reference_type == "branch")
+                .where(func.trim(delivery_runs.c.git_branch) != "")
                 .order_by(
                     delivery_runs.c.pushed_at.desc(),
                     delivery_runs.c.created_at.desc(),
@@ -59,11 +64,11 @@ class DeliveryRepository:
             ).mappings().first()
             return self._from_row(session, row) if row else None
 
-    def find_by_github_delivery(self, delivery_id: str, service_id: str) -> Optional[DeliveryRun]:
+    def find_by_trigger(self, trigger_id: str, service_id: str) -> Optional[DeliveryRun]:
         with self.session_factory() as session:
             row = session.execute(
                 select(delivery_runs)
-                .where(delivery_runs.c.github_delivery_id == delivery_id)
+                .where(delivery_runs.c.trigger_id == trigger_id)
                 .where(delivery_runs.c.service_id == service_id)
             ).mappings().first()
             return self._from_row(session, row) if row else None
@@ -73,13 +78,10 @@ class DeliveryRepository:
         *,
         project_id: str,
         service_id: str,
-        github_delivery_id: str,
-        git_branch: str,
-        commit_sha: str,
+        trigger_id: str,
+        source: DeliverySource,
         trigger_payload: dict,
         environment_names: list[str],
-        commit_message: str = "",
-        github_metadata: dict | None = None,
         pushed_at: datetime | None = None,
         service_config_snapshot: dict | None = None,
         environment_snapshots: dict[str, dict] | None = None,
@@ -90,11 +92,8 @@ class DeliveryRepository:
             id=str(uuid.uuid4()),
             project_id=project_id,
             service_id=service_id,
-            github_delivery_id=github_delivery_id,
-            git_branch=git_branch,
-            commit_sha=commit_sha,
-            commit_message=commit_message,
-            github_metadata=normalize_github_metadata(github_metadata),
+            trigger_id=trigger_id,
+            source=source,
             pushed_at=captured_at,
             service_config_snapshot=dict(service_config_snapshot or {}),
             trigger_payload=dict(trigger_payload),
@@ -114,7 +113,7 @@ class DeliveryRepository:
         try:
             return self.save(run), True
         except IntegrityError:
-            existing = self.find_by_github_delivery(github_delivery_id, service_id)
+            existing = self.find_by_trigger(trigger_id, service_id)
             if existing is None:
                 raise
             return existing, False
@@ -124,11 +123,8 @@ class DeliveryRepository:
         values = {
             "project_id": run.project_id,
             "service_id": run.service_id,
-            "github_delivery_id": run.github_delivery_id,
-            "git_branch": run.git_branch,
-            "commit_sha": run.commit_sha,
-            "commit_message": run.commit_message,
-            "github_metadata": normalize_github_metadata(run.github_metadata),
+            "trigger_id": run.trigger_id,
+            **self._source_values(run.source),
             "pushed_at": run.pushed_at,
             "service_config_snapshot": dict(run.service_config_snapshot),
             "trigger_payload": dict(run.trigger_payload),
@@ -182,7 +178,11 @@ class DeliveryRepository:
             .where(delivery_runs.c.service_id == service_id)
         )
         if branches:
-            statement = statement.where(delivery_runs.c.git_branch.in_(branches))
+            statement = (
+                statement.where(delivery_runs.c.source_kind == "git")
+                .where(delivery_runs.c.git_reference_type == "branch")
+                .where(delivery_runs.c.git_branch.in_(branches))
+            )
         if environments:
             statement = statement.where(
                 delivery_targets.c.environment_name.in_(environments)
@@ -224,6 +224,9 @@ class DeliveryRepository:
                     select(delivery_runs.c.git_branch)
                     .where(delivery_runs.c.project_id == project_id)
                     .where(delivery_runs.c.service_id == service_id)
+                    .where(delivery_runs.c.source_kind == "git")
+                    .where(delivery_runs.c.git_reference_type == "branch")
+                    .where(func.trim(delivery_runs.c.git_branch) != "")
                     .distinct()
                     .order_by(delivery_runs.c.git_branch)
                 )
@@ -294,6 +297,7 @@ class DeliveryRepository:
                 deployments.c.resolved_image,
                 deployments.c.image_tag,
                 deployments.c.image_digest,
+                delivery_runs.c.source_kind,
                 delivery_runs.c.commit_sha,
             )
             .select_from(
@@ -334,7 +338,10 @@ class DeliveryRepository:
                         or candidate_commit.startswith(normalized_commit)
                     )
                 )
-                if candidate_image == normalized_image and same_commit:
+                source_matches = (
+                    same_commit if row["source_kind"] == "git" else True
+                )
+                if candidate_image == normalized_image and source_matches:
                     return self._record_from_target_id(
                         session,
                         row["target_id"],
@@ -404,6 +411,7 @@ class DeliveryRepository:
             statement = (
                 select(delivery_runs.c.id)
                 .where(delivery_runs.c.service_id == service_id)
+                .where(delivery_runs.c.source_kind == "git")
                 .where(delivery_runs.c.git_branch == git_branch)
                 .where(delivery_runs.c.status == "Queued")
             )
@@ -450,12 +458,24 @@ class DeliveryRepository:
             .where(delivery_targets.c.delivery_run_id == row["id"])
             .order_by(delivery_targets.c.environment_name)
         ).mappings().all()
+        if row["source_kind"] == "image":
+            source: DeliverySource = ImageDeliverySource(
+                repository_id=row.get("image_repository_id") or "",
+                repository=row.get("image_repository") or "",
+                tag=row.get("image_tag") or "",
+                digest=row.get("image_digest") or "",
+            )
+        else:
+            source = GitDeliverySource(
+                reference_type=row.get("git_reference_type") or "branch",
+                branch=row.get("git_branch") or None,
+                commit_sha=row.get("commit_sha") or "",
+                message=row.get("commit_message") or "",
+                github_metadata=normalize_github_metadata(row.get("github_metadata")),
+            )
         return DeliveryRun(
             id=row["id"], project_id=row["project_id"], service_id=row["service_id"],
-            github_delivery_id=row["github_delivery_id"], git_branch=row["git_branch"],
-            commit_sha=row["commit_sha"],
-            commit_message=row.get("commit_message") or "",
-            github_metadata=normalize_github_metadata(row.get("github_metadata")),
+            trigger_id=row["trigger_id"], source=source,
             pushed_at=row.get("pushed_at") or row["created_at"],
             service_config_snapshot=dict(row.get("service_config_snapshot") or {}),
             trigger_payload=dict(row["trigger_payload"] or {}),
@@ -465,6 +485,34 @@ class DeliveryRepository:
             created_at=row["created_at"], updated_at=row["updated_at"],
             started_at=row["started_at"], finished_at=row["finished_at"],
         )
+
+    @staticmethod
+    def _source_values(source: DeliverySource) -> dict[str, object | None]:
+        if isinstance(source, GitDeliverySource):
+            return {
+                "source_kind": "git",
+                "git_reference_type": source.reference_type,
+                "git_branch": source.branch,
+                "commit_sha": source.commit_sha,
+                "commit_message": source.message,
+                "github_metadata": normalize_github_metadata(source.github_metadata),
+                "image_repository_id": None,
+                "image_repository": None,
+                "image_tag": None,
+                "image_digest": None,
+            }
+        return {
+            "source_kind": "image",
+            "git_reference_type": None,
+            "git_branch": None,
+            "commit_sha": None,
+            "commit_message": None,
+            "github_metadata": None,
+            "image_repository_id": source.repository_id,
+            "image_repository": source.repository,
+            "image_tag": source.tag,
+            "image_digest": source.digest,
+        }
 
     @staticmethod
     def _public_status_expression():

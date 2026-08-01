@@ -50,7 +50,7 @@ export interface DeploymentCreationOptions {
     repository: string
     tags: Array<{
       tag: string
-      updated_at?: string | null
+      created_at?: string | null
     }>
   }
   environments: string[]
@@ -87,5 +87,4 @@ export type DeploymentRequestSource =
 export interface CreateDeploymentResult {
   id: string
   taskId?: string | null
-  detail_type: 'delivery' | 'deployment'
 }

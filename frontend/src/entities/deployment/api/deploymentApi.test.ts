@@ -43,7 +43,7 @@ describe('deployment creation API', () => {
   })
 
   it('serializes discriminated Git and image sources', async () => {
-    post.mockResolvedValue({ data: { id: 'target-1', detail_type: 'delivery' } })
+    post.mockResolvedValue({ data: { id: 'target-1', taskId: 'task-1' } })
 
     await createDeploymentRequest(
       'project-1',
