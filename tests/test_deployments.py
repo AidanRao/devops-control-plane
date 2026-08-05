@@ -1131,12 +1131,16 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 _record_progress,
             ) -> None:
                 runner_self.started_at_seen = running_build.started_at
+                running_build.image_digest = "sha256:" + ("a" * 64)
                 running_build.status = "Succeeded"
 
         runner = SuccessfulBuildRunner()
         self.image_build_service.runner = runner
         self.image_build_service.github_credentials = SimpleNamespace(
             issue_repository_credential=lambda *_args: SimpleNamespace(token="token")
+        )
+        self.image_build_service.image_registry_service.resolve_tag_digest = (
+            lambda *_args: self.fail("build completion must not query the registry")
         )
 
         completed = await self.image_build_service.run_build_job(build.id)
@@ -1145,6 +1149,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(runner.started_at_seen)
         self.assertIsNotNone(completed.started_at)
         self.assertIsNotNone(completed.finished_at)
+        self.assertEqual(completed.image_digest, "sha256:" + ("a" * 64))
         self.assertEqual(
             persisted.started_at,
             completed.started_at.replace(tzinfo=None),

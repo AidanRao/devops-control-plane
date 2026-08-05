@@ -111,8 +111,11 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
                 builds[build.id] = build
                 return build
             async def run_build_job(self, build_id):
-                builds[build_id].status = build_status
-                return builds[build_id]
+                build = builds[build_id]
+                build.status = build_status
+                if build_status == "Succeeded":
+                    build.image_digest = "sha256:" + ("b" * 64)
+                return build
 
         class DeploymentRepository:
             def save_deployment(self, deployment): deployments[deployment.id] = deployment; return deployment
@@ -163,6 +166,12 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(builds), 1)
         self.assertEqual(set(deployments), {"deploy-production", "deploy-staging"})
         self.assertTrue(all(target.status == "Succeeded" for target in completed.targets))
+        self.assertTrue(
+            all(
+                options["image_digest"] == "sha256:" + ("b" * 64)
+                for options in service.test_deployment_options
+            )
+        )
 
     async def test_target_failure_does_not_stop_other_environment(self):
         service, _builds, deployments = self.make_service(failed_environment="staging")

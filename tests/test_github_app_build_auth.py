@@ -17,11 +17,17 @@ from app.modules.services.domain import DockerService
 class RecordingExecutor:
     supports_display_commands = True
 
-    def __init__(self):
+    def __init__(self, *, push_stdout="", buildx_stderr=""):
         self.calls = []
+        self.push_stdout = push_stdout
+        self.buildx_stderr = buildx_stderr
 
     async def execute(self, agent_id, command, timeout_seconds=30, display_command=None):
         self.calls.append((command, display_command))
+        if "docker buildx build" in command:
+            return CommandExecutionResult(0, "", self.buildx_stderr)
+        if command.startswith("docker push "):
+            return CommandExecutionResult(0, self.push_stdout, "")
         return CommandExecutionResult(0, "", "")
 
 
@@ -135,7 +141,8 @@ class GitHubAppBuildAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([branch.name for branch in branches], ["main", "release/1.0"])
 
     async def test_installation_token_is_sent_but_not_stored_in_build_steps(self):
-        executor = RecordingExecutor()
+        digest = "sha256:" + ("a" * 64)
+        executor = RecordingExecutor(push_stdout=f"latest: digest: {digest} size: 1234\n")
         runner = DockerImageBuildRunner(executor)
         build = ImageBuild(
             id="build-1",
@@ -168,9 +175,74 @@ class GitHubAppBuildAuthTests(unittest.IsolatedAsyncioTestCase):
         redacted = [display for _, display in executor.calls if display]
         self.assertTrue(redacted)
         self.assertTrue(all("secret-installation-token" not in display for display in redacted))
+        self.assertEqual(build.status, "Succeeded")
+        self.assertEqual(build.image_digest, digest)
+
+    async def test_multi_platform_build_captures_manifest_digest_from_buildx_output(self):
+        digest = "sha256:" + ("b" * 64)
+        executor = RecordingExecutor(
+            buildx_stderr=f"exporting manifest\nwriting image {digest}\ndigest: {digest}\n"
+        )
+        runner = DockerImageBuildRunner(executor)
+        build = ImageBuild(
+            id="build-1",
+            project_id="project-1",
+            service_id="service-1",
+            agent_id="agent-1",
+            git_repository="https://github.com/acme/api.git",
+            git_branch="main",
+            build_context_dir=".",
+            image_tag="latest",
+            resolved_image="registry/acme/api:latest",
+            multi_platform_build_enabled=True,
+            build_platforms=["linux/amd64", "linux/arm64"],
+        )
+        service = DockerService(
+            id="service-1",
+            project_id="project-1",
+            name="api",
+            image_repository_id="image-repo-1",
+        )
+
+        await runner.run(build, service, "secret-installation-token")
+
+        self.assertEqual(build.status, "Succeeded")
+        self.assertEqual(build.image_digest, digest)
+        self.assertEqual(build.steps[-1].name, "Capture image digest")
+        self.assertTrue(any("docker buildx build" in command for command, _ in executor.calls))
+        self.assertFalse(any(command.startswith("docker push ") for command, _ in executor.calls))
+
+    async def test_build_fails_when_push_output_has_no_manifest_digest(self):
+        executor = RecordingExecutor(push_stdout="push complete\n")
+        runner = DockerImageBuildRunner(executor)
+        build = ImageBuild(
+            id="build-1",
+            project_id="project-1",
+            service_id="service-1",
+            agent_id="agent-1",
+            git_repository="https://github.com/acme/api.git",
+            git_branch="main",
+            build_context_dir=".",
+            image_tag="latest",
+            resolved_image="registry/acme/api:latest",
+        )
+        service = DockerService(
+            id="service-1",
+            project_id="project-1",
+            name="api",
+            image_repository_id="image-repo-1",
+        )
+
+        await runner.run(build, service, "secret-installation-token")
+
+        self.assertEqual(build.status, "Failed")
+        self.assertEqual(build.image_digest, "")
+        self.assertEqual(build.steps[-1].name, "Capture image digest")
+        self.assertEqual(build.steps[-1].status, "Failed")
+        self.assertIn("without a valid manifest digest", build.steps[-1].stderr)
 
     async def test_manual_delivery_checks_out_the_resolved_commit(self):
-        executor = RecordingExecutor()
+        executor = RecordingExecutor(push_stdout="digest: sha256:" + ("c" * 64))
         runner = DockerImageBuildRunner(executor)
         commit_sha = "a" * 40
         build = ImageBuild(
@@ -200,7 +272,7 @@ class GitHubAppBuildAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any("git pull --ff-only" in command for command in commands))
 
     async def test_webhook_build_checks_out_and_verifies_exact_commit(self):
-        executor = RecordingExecutor()
+        executor = RecordingExecutor(push_stdout="digest: sha256:" + ("d" * 64))
         runner = DockerImageBuildRunner(executor)
         commit_sha = "a1b2c3d4e5f6"
         build = ImageBuild(

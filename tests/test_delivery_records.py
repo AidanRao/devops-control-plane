@@ -14,6 +14,8 @@ from sqlalchemy.orm import sessionmaker
 from app.infrastructure.database import model_registry as _model_registry
 from app.infrastructure.database.base import metadata
 from app.modules.deliveries.repository import DeliveryRepository
+from app.modules.deliveries.domain import GitDeliverySource
+from app.modules.deliveries.domain import ImageDeliverySource
 from app.modules.deliveries.router import (
     _delivery_statuses_from_state,
     _record_view,
@@ -118,10 +120,8 @@ def test_delivery_records_are_paginated_filtered_and_status_normalized():
     older, _ = repository.create(
         project_id="project-1",
         service_id="service-1",
-        github_delivery_id="delivery-older",
-        git_branch="main",
-        commit_sha="a" * 40,
-        commit_message="older",
+        trigger_id="delivery-older",
+        source=GitDeliverySource("branch", "a" * 40, "main", "older"),
         pushed_at=now - timedelta(hours=1),
         trigger_payload={},
         environment_names=["production"],
@@ -150,11 +150,10 @@ def test_delivery_records_are_paginated_filtered_and_status_normalized():
     newer, _ = repository.create(
         project_id="project-1",
         service_id="service-1",
-        github_delivery_id="delivery-newer",
-        git_branch="release",
-        commit_sha="b" * 40,
-        commit_message="newer",
-        github_metadata=github_metadata,
+        trigger_id="delivery-newer",
+        source=GitDeliverySource(
+            "branch", "b" * 40, "release", "newer", github_metadata
+        ),
         pushed_at=now,
         trigger_payload={},
         environment_names=["production", "staging"],
@@ -164,9 +163,23 @@ def test_delivery_records_are_paginated_filtered_and_status_normalized():
             "staging": {"snapshot_version": 1},
         },
     )
+    repository.create(
+        project_id="project-1",
+        service_id="service-1",
+        trigger_id="delivery-image",
+        source=ImageDeliverySource(
+            "repository-1",
+            "registry.example/acme/api",
+            "latest",
+            "sha256:" + ("f" * 64),
+        ),
+        pushed_at=now - timedelta(hours=2),
+        trigger_payload={},
+        environment_names=["production"],
+    )
 
     page = repository.list_records("project-1", "service-1", page=1, page_size=2)
-    assert page.total == 3
+    assert page.total == 4
     assert [item.run.commit_message for item in page.items] == ["newer", "newer"]
     assert page.branches == ["main", "release"]
     assert page.environments == ["production", "staging"]
@@ -180,7 +193,7 @@ def test_delivery_records_are_paginated_filtered_and_status_normalized():
         ),
     ).model_dump()
     for payload in (run_payload, record_payload):
-        assert payload["github_metadata"] == github_metadata
+        assert payload["source"]["github_metadata"] == github_metadata
         assert "github_username" not in payload
         assert "github_avatar_url" not in payload
         assert "github_profile_url" not in payload
@@ -233,11 +246,8 @@ def test_record_view_exposes_current_delivery_trigger_and_source():
         id="run-1",
         project_id="project-1",
         service_id="service-1",
-        github_delivery_id="delivery-1",
-        git_branch="main",
-        commit_sha="a" * 40,
-        commit_message="Ship it",
-        github_metadata={},
+        trigger_id="delivery-1",
+        source=GitDeliverySource("branch", "a" * 40, "main", "Ship it"),
         pushed_at=datetime(2026, 7, 30, tzinfo=timezone.utc),
         image_build_id=None,
         trigger_payload={},
@@ -266,7 +276,7 @@ def test_record_view_exposes_current_delivery_trigger_and_source():
     redeploy_run = SimpleNamespace(
         **{
             **vars(base_run),
-            "github_delivery_id": "redeploy:new-run",
+            "trigger_id": "redeploy:new-run",
             "trigger_payload": {
                 "rollback": {"source_delivery_target_id": "stale-rollback"},
                 "redeploy": {"source_delivery_target_id": "source-redeploy"},
@@ -283,7 +293,7 @@ def test_record_view_exposes_current_delivery_trigger_and_source():
     rollback_run = SimpleNamespace(
         **{
             **vars(base_run),
-            "github_delivery_id": "rollback:new-run",
+            "trigger_id": "rollback:new-run",
             "trigger_payload": {
                 "redeploy": {"source_delivery_target_id": "stale-redeploy"},
                 "rollback": {"source_delivery_target_id": "source-rollback"},
@@ -300,7 +310,7 @@ def test_record_view_exposes_current_delivery_trigger_and_source():
     missing_source_run = SimpleNamespace(
         **{
             **vars(base_run),
-            "github_delivery_id": "redeploy:missing-source",
+            "trigger_id": "redeploy:missing-source",
             "trigger_payload": {"redeploy": {}},
         }
     )
@@ -327,9 +337,8 @@ def test_terminal_records_delete_per_target_and_preserve_shared_build():
     run, _ = repository.create(
         project_id="project-1",
         service_id="service-1",
-        github_delivery_id="delivery-delete",
-        git_branch="main",
-        commit_sha="a" * 40,
+        trigger_id="delivery-delete",
+        source=GitDeliverySource("branch", "a" * 40, "main"),
         trigger_payload={},
         environment_names=["production", "staging"],
     )
@@ -452,11 +461,13 @@ def test_redeploy_uses_same_source_latest_settings_and_optional_existing_image()
         original, _ = repository.create(
             project_id="project-1",
             service_id="service-1",
-            github_delivery_id="delivery-original",
-            git_branch="main",
-            commit_sha="a" * 40,
-            commit_message="ship it",
-            github_metadata={
+            trigger_id="delivery-original",
+            source=GitDeliverySource(
+                "branch",
+                "a" * 40,
+                "main",
+                "ship it",
+                {
                 "github_user": {
                     "login": "octocat",
                     "avatar_url": "https://avatars.example/octocat.png",
@@ -467,7 +478,8 @@ def test_redeploy_uses_same_source_latest_settings_and_optional_existing_image()
                     "email": "octocat@github.com",
                     "username": "octocat",
                 },
-            },
+                },
+            ),
             trigger_payload={"sender": "octocat"},
             environment_names=["production"],
         )
@@ -502,6 +514,32 @@ def test_redeploy_uses_same_source_latest_settings_and_optional_existing_image()
         assert reused.image_build_id == existing_build.id
         assert reused.github_metadata == original.github_metadata
         assert reused.trigger_payload["redeploy"]["image_strategy"] == (
+            "reuse_existing"
+        )
+
+        image_run, _ = repository.create(
+            project_id="project-1",
+            service_id="service-1",
+            trigger_id="manual-image:original",
+            source=ImageDeliverySource(
+                "repository-1",
+                "registry.example/acme/api",
+                "release-42",
+                "sha256:" + ("4" * 64),
+            ),
+            trigger_payload={"manual": {"source_type": "image"}},
+            environment_names=["production"],
+        )
+        image_run.status = "Succeeded"
+        image_run.targets[0].status = "Succeeded"
+        repository.save(image_run)
+        image_redeploy = service.redeploy_record(
+            image_run.targets[0].id,
+            image_strategy="rebuild",
+        )
+        assert image_redeploy.source == image_run.source
+        assert image_redeploy.image_build_id is None
+        assert image_redeploy.trigger_payload["redeploy"]["image_strategy"] == (
             "reuse_existing"
         )
 
@@ -621,10 +659,10 @@ def test_rollback_uses_actual_running_release_validates_digest_and_selects_confi
             run, _ = repository.create(
                 project_id="project-1",
                 service_id="service-1",
-                github_delivery_id=delivery_id,
-                git_branch="main",
-                commit_sha=commit_sha,
-                commit_message=delivery_id,
+                trigger_id=delivery_id,
+                source=GitDeliverySource(
+                    "branch", commit_sha, "main", delivery_id
+                ),
                 trigger_payload={},
                 environment_names=["production"],
                 pushed_at=pushed_at,

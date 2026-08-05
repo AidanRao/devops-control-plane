@@ -2,7 +2,7 @@ export function shortCommitSha(commitSha: string): string {
   return commitSha.trim().slice(0, 7)
 }
 
-function githubRepositoryUrl(repositoryFullName: string): string {
+export function githubRepositoryUrl(repositoryFullName: string): string {
   const segments = repositoryFullName
     .trim()
     .split('/')

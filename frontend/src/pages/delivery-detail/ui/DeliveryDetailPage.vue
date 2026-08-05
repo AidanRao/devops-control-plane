@@ -33,7 +33,12 @@ import {
   machineDisplayName,
 } from '../model/deliveryDetail'
 import { getErrorMessage } from '@/shared/lib/errors'
-import { shortCommitSha } from '@/shared/lib/githubLinks'
+import {
+  shortCommitSha,
+  githubCommitUrl,
+  githubBranchUrl,
+  githubRepositoryUrl,
+} from '@/shared/lib/githubLinks'
 import { formatDateTime } from '@/shared/lib/time'
 import { confirm, notify } from '@/shared/lib/uiFeedback'
 import {
@@ -56,6 +61,9 @@ const serviceSnapshot = computed(() => record.value?.snapshot.service ?? {})
 const environmentSnapshot = computed(() => record.value?.snapshot.environment ?? {})
 const buildSnapshot = computed<Record<string, any>>(
   () => serviceSnapshot.value.build ?? {},
+)
+const githubRepositoryFullName = computed(
+  () => (buildSnapshot.value.github_repository_full_name as string) || '',
 )
 const healthSnapshot = computed<Record<string, any>>(
   () => serviceSnapshot.value.health_check ?? {},
@@ -338,27 +346,50 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
-          <div class="summary-item summary-item--wide">
+          <div
+            v-if="record.source.type !== 'image'"
+            class="summary-item summary-item--wide"
+          >
             <span class="summary-label">Source</span>
             <div v-if="record.source.type === 'git'" class="source-lines">
               <span>
-                <GitBranch :size="16" />
-                <span class="font-mono">
+                <a
+                  v-if="record.source.reference_type === 'branch' && githubBranchUrl(githubRepositoryFullName, record.source.branch || '')"
+                  class="git-meta git-link font-mono"
+                  :href="githubBranchUrl(githubRepositoryFullName, record.source.branch || '')"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  :title="`View branch ${record.source.branch} on GitHub`"
+                  @click.stop
+                  @keydown.stop
+                >
+                  <span class="git-meta__icon" aria-hidden="true"><GitBranch :size="16" /></span>
+                  {{ record.source.branch }}
+                </a>
+                <span v-else class="git-meta font-mono">
+                  <span class="git-meta__icon" aria-hidden="true"><GitBranch :size="16" /></span>
                   {{ record.source.reference_type === 'commit' ? 'Detached commit' : record.source.branch }}
                 </span>
               </span>
               <span>
-                <GitCommitHorizontal :size="16" />
-                <span class="font-mono" :title="record.source.commit_sha">{{ shortCommitSha(record.source.commit_sha) }}</span>
+                <a
+                  v-if="githubCommitUrl(githubRepositoryFullName, record.source.commit_sha)"
+                  class="git-meta git-link font-mono"
+                  :href="githubCommitUrl(githubRepositoryFullName, record.source.commit_sha)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  :title="`View commit ${record.source.commit_sha} on GitHub`"
+                  @click.stop
+                  @keydown.stop
+                >
+                  <span class="git-meta__icon" aria-hidden="true"><GitCommitHorizontal :size="16" /></span>
+                  {{ shortCommitSha(record.source.commit_sha) }}
+                </a>
+                <span v-else class="git-meta font-mono">
+                  <span class="git-meta__icon" aria-hidden="true"><GitCommitHorizontal :size="16" /></span>
+                  {{ shortCommitSha(record.source.commit_sha) }}
+                </span>
                 <span>{{ record.source.message }}</span>
-              </span>
-            </div>
-            <div v-else class="source-lines">
-              <span><Box :size="16" /><span class="font-mono">{{ record.source.repository }}</span></span>
-              <span>
-                <Box :size="16" />
-                <span class="font-mono">{{ record.source.tag }}</span>
-                <span class="font-mono" :title="record.source.digest">{{ record.source.digest.slice(0, 19) }}…</span>
               </span>
             </div>
           </div>
@@ -386,7 +417,21 @@ onBeforeUnmount(() => {
                     </dd>
                   </div>
                   <template v-if="record.source.type === 'git'">
-                    <div><dt>GitHub repository</dt><dd>{{ buildSnapshot.github_repository_full_name || '—' }}</dd></div>
+                    <div>
+                      <dt>GitHub repository</dt>
+                      <dd v-if="githubRepositoryFullName">
+                        <a
+                          class="git-link font-mono"
+                          :href="githubRepositoryUrl(githubRepositoryFullName)"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          :title="`View repository ${githubRepositoryFullName} on GitHub`"
+                        >
+                          {{ buildSnapshot.github_repository_full_name }}
+                        </a>
+                      </dd>
+                      <dd v-else>—</dd>
+                    </div>
                     <div><dt>Dockerfile</dt><dd class="font-mono">{{ buildSnapshot.dockerfile_path || 'Dockerfile' }}</dd></div>
                     <div><dt>Build context</dt><dd class="font-mono">{{ buildSnapshot.context_dir || '.' }}</dd></div>
                     <div><dt>Build platforms</dt><dd>{{ snapshotList(buildSnapshot.platforms).join(', ') || 'default' }}</dd></div>
@@ -812,6 +857,50 @@ h1 {
 
 .source-lines .font-mono {
   color: #3f3f46;
+}
+
+.git-meta {
+  min-width: 0;
+  width: fit-content;
+  max-width: 100%;
+  justify-self: start;
+  gap: 7px;
+  color: #52525b;
+  font-size: 13px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.git-meta__icon {
+  width: 15px;
+  height: 15px;
+  display: inline-flex;
+  flex: 0 0 15px;
+  align-items: center;
+  justify-content: center;
+}
+
+.git-meta__icon svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+}
+
+.git-link {
+  border-radius: 5px;
+  text-decoration: none;
+  transition: color .16s ease, background .16s ease;
+}
+
+.git-link:hover {
+  color: #2563eb;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.git-link:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 3px;
 }
 
 .font-mono,

@@ -263,12 +263,6 @@ class ImageBuildService:
                 registry_auth,
                 self.repository.save_build,
             )
-            if build.status == "Succeeded":
-                build.image_digest = await asyncio.to_thread(
-                    self.image_registry_service.resolve_tag_digest,
-                    repository_id,
-                    build.image_tag,
-                )
         except Exception:
             build.status = "Failed"
             raise

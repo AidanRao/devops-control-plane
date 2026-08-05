@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import re
 import shlex
 import uuid
 from types import SimpleNamespace
@@ -16,6 +17,11 @@ from .domain import ImageBuild, ImageBuildStep
 from ...shared.utils import utcnow
 
 class DockerImageBuildRunner:
+    _DIGEST_PATTERN = re.compile(
+        r"\bdigest:\s*(sha256:[0-9a-f]{64})\b",
+        re.IGNORECASE,
+    )
+
     def __init__(self, executor: CommandExecutor) -> None:
         self.executor = executor
 
@@ -122,6 +128,7 @@ class DockerImageBuildRunner:
             )
         commands.append(("Build image", build_command))
 
+        build_result: CommandExecutionResult | None = None
         for command_item in commands:
             name, command = command_item[:2]
             display_command = command_item[2] if len(command_item) > 2 else None
@@ -143,10 +150,11 @@ class DockerImageBuildRunner:
                 if record_progress:
                     record_progress(build)
                 return
+            if name == "Build image":
+                build_result = result
         if build.multi_platform_build_enabled:
             self._add_skipped_step(build, "Push image")
-            if record_progress:
-                record_progress(build)
+            digest_result = build_result
         else:
             result = await self._execute_step(
                 build,
@@ -160,6 +168,14 @@ class DockerImageBuildRunner:
                 if record_progress:
                     record_progress(build)
                 return
+            digest_result = result
+        digest = self._capture_image_digest(build, digest_result)
+        if not digest:
+            build.status = "Failed"
+            if record_progress:
+                record_progress(build)
+            return
+        build.image_digest = digest
         build.status = "Succeeded"
         if record_progress:
             record_progress(build)
@@ -237,6 +253,42 @@ class DockerImageBuildRunner:
                 finished_at=now,
             )
         )
+
+    def _capture_image_digest(
+        self,
+        build: ImageBuild,
+        result: CommandExecutionResult | None,
+    ) -> str:
+        output = "\n".join(
+            value
+            for value in (
+                result.stdout if result is not None else "",
+                result.stderr if result is not None else "",
+            )
+            if value
+        )
+        matches = self._DIGEST_PATTERN.findall(output)
+        digest = matches[-1].lower() if matches else ""
+        now = utcnow()
+        build.steps.append(
+            ImageBuildStep(
+                id=str(uuid.uuid4()),
+                build_id=build.id,
+                name="Capture image digest",
+                command="parse image digest from Docker publish output",
+                status="Succeeded" if digest else "Failed",
+                stdout=digest,
+                stderr=(
+                    "Docker image publish completed without a valid manifest digest in its output"
+                    if not digest
+                    else ""
+                ),
+                started_at=now,
+                finished_at=now,
+                exit_code=0 if digest else 1,
+            )
+        )
+        return digest
 
     def _finish_step(
         self,
