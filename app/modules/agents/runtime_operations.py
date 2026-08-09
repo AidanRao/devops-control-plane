@@ -53,10 +53,8 @@ class RuntimeOperationService:
             requestedAt=self.now_ms(),
         )
         if self.command_store is not None:
-            task_id = self.command_store.task_id_for_resource(deployment_id)
             self.command_store.enqueue(
                 command_id=operation_id,
-                task_id=task_id,
                 agent_id=agent_id,
                 operation=operation_type,
                 event="runtime.operation.push",
@@ -65,11 +63,6 @@ class RuntimeOperationService:
             )
             row = await self.command_store.wait(operation_id, timeout_seconds)
             result = dict(row.get("result") or {})
-            self.command_store.finish_ad_hoc_task(
-                task_id,
-                row.get("status") == "Succeeded",
-                result,
-            )
             if row.get("status") == "TimedOut":
                 return RuntimeOperationResultPayload(
                     operationId=operation_id,

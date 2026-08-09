@@ -26,8 +26,7 @@ import {
 } from '@/entities/delivery'
 import DeliveryRedeployModal from '@/features/delivery-actions/ui/DeliveryRedeployModal.vue'
 import { fetchAgents, type AgentInfo } from '@/entities/agent'
-import type { DeploymentStep } from '@/entities/deployment'
-import type { ImageBuildStep } from '@/entities/image-build'
+import { useWorkflowExecution, type WorkflowNodeRun } from '@/entities/workflow'
 import {
   imageAddress,
   machineDisplayName,
@@ -56,6 +55,15 @@ const actionBusy = ref(false)
 const redeployOpen = ref(false)
 const expanded = ref<string[]>([])
 let pollingTimer: number | undefined
+const workflow = useWorkflowExecution(
+  () => record.value?.workflow_run_id || null,
+)
+const buildWorkflowNodes = computed(() => workflow.runs.value
+  .filter(run => run.type === 'image-build')
+  .flatMap(run => run.nodes))
+const deploymentWorkflowNodes = computed(() => workflow.runs.value
+  .filter(run => run.type === 'deployment')
+  .flatMap(run => run.nodes))
 
 const serviceSnapshot = computed(() => record.value?.snapshot.service ?? {})
 const environmentSnapshot = computed(() => record.value?.snapshot.environment ?? {})
@@ -95,7 +103,13 @@ async function load(showLoading = true) {
   if (loading.value) return
   if (showLoading) loading.value = true
   try {
-    record.value = await fetchDeliveryRecord(props.deliveryTargetId)
+    const nextRecord = await fetchDeliveryRecord(props.deliveryTargetId)
+    const buildJustStarted = nextRecord.build?.status === 'Running'
+      && record.value?.build?.status !== 'Running'
+    record.value = nextRecord
+    if (buildJustStarted && !expanded.value.includes('build')) {
+      expanded.value = [...expanded.value, 'build']
+    }
     syncPolling()
   } finally {
     if (showLoading) loading.value = false
@@ -139,7 +153,7 @@ function formatDuration(seconds?: number | null) {
   return `${remaining}s`
 }
 
-function formatStepDuration(step: ImageBuildStep | DeploymentStep) {
+function formatStepDuration(step: WorkflowNodeRun) {
   if (!step.started_at || !step.finished_at) return ''
   const seconds = Math.max(
     0,
@@ -160,13 +174,11 @@ function formatPipelineDuration(item?: {
   return formatDuration(seconds)
 }
 
-function stepOutput(step: ImageBuildStep | DeploymentStep) {
-  const deploymentStep = step as DeploymentStep
+function workflowNodeOutput(step: WorkflowNodeRun) {
   return [
-    step.command && `$ ${step.command}`,
-    step.stdout,
-    step.stderr,
-    deploymentStep.result_message,
+    workflow.nodeLog(step),
+    step.error_message,
+    Object.keys(step.output).length ? JSON.stringify(step.output, null, 2) : '',
   ].filter(Boolean).join('\n\n')
 }
 
@@ -515,7 +527,7 @@ onBeforeUnmount(() => {
               <div class="pipeline-title">
                 <Box :size="19" />
                 <strong>Build</strong>
-                <span v-if="record.build && !record.build_reused">{{ record.build.steps.length }} steps</span>
+                <span v-if="record.build && !record.build_reused">{{ buildWorkflowNodes.length }} nodes</span>
                 <span
                   class="pipeline-title__status"
                   :class="statusClass(record.build_reused ? 'Succeeded' : (record.build?.status || 'Pending'))"
@@ -550,14 +562,19 @@ onBeforeUnmount(() => {
                 This deployment reused the existing image, so no new build steps were run.
               </div>
               <div v-else class="steps-list">
-                <details v-for="step in record.build.steps" :key="step.id" class="step-row">
+                <details
+                  v-for="step in buildWorkflowNodes"
+                  :key="step.id"
+                  class="step-row"
+                  :open="step.status === 'Running'"
+                >
                   <summary>
                     <component :is="statusIcon(step.status)" :size="16" :class="{ spinning: step.status === 'Running' }" />
-                    <strong>{{ step.name }}</strong>
+                    <strong>{{ step.key }}</strong>
                     <span>{{ step.status }}</span>
                     <small>{{ formatStepDuration(step) }}</small>
                   </summary>
-                  <pre v-if="stepOutput(step)">{{ stepOutput(step) }}</pre>
+                  <pre v-if="workflowNodeOutput(step)">{{ workflowNodeOutput(step) }}</pre>
                   <div v-else class="step-empty">No log output for this step.</div>
                 </details>
               </div>
@@ -570,7 +587,7 @@ onBeforeUnmount(() => {
               <div class="pipeline-title">
                 <Server :size="19" />
                 <strong>Deployment</strong>
-                <span v-if="record.deployment">{{ record.deployment.steps.length }} steps</span>
+                <span v-if="record.deployment">{{ deploymentWorkflowNodes.length }} nodes</span>
                 <span class="pipeline-title__status" :class="statusClass(record.deployment?.status || 'Pending')">
                   <component
                     :is="statusIcon(record.deployment?.status || 'Pending')"
@@ -600,14 +617,14 @@ onBeforeUnmount(() => {
                 </span>
               </div>
               <div class="steps-list">
-                <details v-for="step in record.deployment.steps" :key="step.id" class="step-row">
+                <details v-for="step in deploymentWorkflowNodes" :key="step.id" class="step-row">
                   <summary>
                     <component :is="statusIcon(step.status)" :size="16" :class="{ spinning: step.status === 'Running' }" />
-                    <strong>{{ step.name }}</strong>
+                    <strong>{{ step.key }}</strong>
                     <span>{{ step.status }}</span>
                     <small>{{ formatStepDuration(step) }}</small>
                   </summary>
-                  <pre v-if="stepOutput(step)">{{ stepOutput(step) }}</pre>
+                  <pre v-if="workflowNodeOutput(step)">{{ workflowNodeOutput(step) }}</pre>
                   <div v-else class="step-empty">No execution details for this step.</div>
                 </details>
               </div>

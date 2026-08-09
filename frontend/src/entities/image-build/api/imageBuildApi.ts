@@ -1,5 +1,9 @@
-import { http, type CreatedTask } from '@/shared/api'
-import type { ImageBuild, ImageBuildBranch, ImageBuildsResponse } from '../model/types'
+import { http, type CreatedWorkflow } from '@/shared/api'
+import type {
+  ImageBuild,
+  ImageBuildBranch,
+  ImageBuildsResponse,
+} from '../model/types'
 
 export async function createImageBuild(
   projectId: string,
@@ -8,8 +12,8 @@ export async function createImageBuild(
   imageTag: string,
   tagMode: 'Auto' | 'Manual' = 'Auto',
   commitSha = '',
-): Promise<CreatedTask> {
-  const { data } = await http.post<CreatedTask>(
+): Promise<CreatedWorkflow> {
+  const { data } = await http.post<CreatedWorkflow>(
     `/api/projects/${encodeURIComponent(projectId)}/services/${encodeURIComponent(serviceId)}/image-builds`,
     {
       git_branch: gitBranch,

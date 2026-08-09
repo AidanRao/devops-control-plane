@@ -201,7 +201,7 @@ class RuntimeOperationServiceTests(unittest.IsolatedAsyncioTestCase):
 class AgentWebSocketResultTests(unittest.IsolatedAsyncioTestCase):
     async def test_durable_result_write_does_not_block_the_event_loop(self) -> None:
         import app.modules.agents.websocket as routes
-        import app.modules.tasks.commands as command_routes
+        import app.modules.agents.commands as command_routes
 
         write_started = threading.Event()
         release_write = threading.Event()

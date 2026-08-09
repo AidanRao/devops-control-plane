@@ -1,11 +1,11 @@
 from types import SimpleNamespace
 
 from app.bootstrap.container import create_application_container
-from app.modules.deployments.runner import DockerDeploymentRunner
+from app.modules.agents.commands import DurableAgentCommandStore
 from app.modules.projects.service import ProjectService
 from app.modules.services.service import ServiceService
-from app.modules.tasks.repository import PostgresTaskRepository
-from app.modules.tasks.service import TaskService
+from app.modules.workflows.repository import PostgresWorkflowRepository
+from app.modules.workflows.service import WorkflowLauncher
 
 
 def test_application_container_accepts_explicit_dependencies():
@@ -16,6 +16,7 @@ def test_application_container_accepts_explicit_dependencies():
         GITHUB_APP_PRIVATE_KEY="private-key",
         GITHUB_API_URL="https://api.example.test",
         CELERY_BROKER_URL="redis://localhost:6379/9",
+        COMMAND_OUTPUT_MAX_CHARS=512 * 1024,
     )
 
     container = create_application_container(
@@ -25,11 +26,10 @@ def test_application_container_accepts_explicit_dependencies():
         registry_client_factory=lambda _registry: None,
     )
 
-    task_service = container.get(TaskService)
-    assert task_service.repository is container.get(PostgresTaskRepository)
-    assert task_service.celery_app is celery
+    workflow_launcher = container.get(WorkflowLauncher)
+    assert workflow_launcher.repository is container.get(PostgresWorkflowRepository)
     assert container.get(ServiceService).repository.session_factory is session_factory
-    assert container.get(DockerDeploymentRunner).executor.command_store.session_factory is session_factory
+    assert container.get(DurableAgentCommandStore).session_factory is session_factory
     container.close()
 
 
@@ -39,7 +39,7 @@ def test_application_container_factory_returns_isolated_graphs():
 
     assert first is not second
     assert first.get(ProjectService) is not second.get(ProjectService)
-    assert first.get(PostgresTaskRepository) is not second.get(PostgresTaskRepository)
+    assert first.get(PostgresWorkflowRepository) is not second.get(PostgresWorkflowRepository)
     first.close()
     second.close()
 
@@ -56,7 +56,7 @@ def test_worker_process_replaces_inherited_dishka_container(monkeypatch):
     inherited.close = lambda: setattr(inherited, "closed", True)
     child = object()
     fake_app = SimpleNamespace(conf={"dishka_container": inherited})
-    monkeypatch.setattr(celery_tasks, "reconcile_persisted_tasks", lambda _factory: 0)
+    monkeypatch.setattr(celery_tasks, "reconcile_persisted_workflows", lambda _factory: 0)
     monkeypatch.setattr(celery_tasks, "current_app", fake_app)
     monkeypatch.setattr(celery_tasks, "create_application_container", lambda: child)
 

@@ -90,33 +90,146 @@ def upgrade() -> None:
     sa.PrimaryKeyConstraint('id', name=op.f('pk_projects')),
     sa.UniqueConstraint('slug', name=op.f('uq_projects_slug'))
     )
-    op.create_table('tasks',
+    op.create_table('workflow_runs',
     sa.Column('id', sa.String(length=64), nullable=False),
     sa.Column('type', sa.String(length=80), nullable=False),
+    sa.Column('definition_version', sa.Integer(), nullable=False),
     sa.Column('status', sa.String(length=40), nullable=False),
-    sa.Column('celery_task_id', sa.String(length=64), nullable=False),
+    sa.Column('input', sa.JSON(), nullable=False),
+    sa.Column('output', sa.JSON(), nullable=False),
     sa.Column('resource_type', sa.String(length=80), nullable=False),
     sa.Column('resource_id', sa.String(length=64), nullable=False),
     sa.Column('requested_by', sa.String(length=200), nullable=False),
     sa.Column('idempotency_key', sa.String(length=300), nullable=True),
-    sa.Column('attempt', sa.Integer(), nullable=False),
-    sa.Column('max_attempts', sa.Integer(), nullable=False),
+    sa.Column('root_run_id', sa.String(length=64), nullable=True),
+    sa.Column('parent_run_id', sa.String(length=64), nullable=True),
+    sa.Column('parent_node_run_id', sa.String(length=64), nullable=True),
+    sa.Column('retry_of_run_id', sa.String(length=64), nullable=True),
     sa.Column('error_code', sa.String(length=100), nullable=True),
     sa.Column('error_message', sa.Text(), nullable=True),
-    sa.Column('input', sa.JSON(), nullable=False),
-    sa.Column('result', sa.JSON(), nullable=False),
+    sa.Column('available_at', sa.DateTime(timezone=True), nullable=True),
+    sa.Column('cancellation_requested_at', sa.DateTime(timezone=True), nullable=True),
+    sa.Column('cancellation_reason', sa.String(length=100), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('started_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('finished_at', sa.DateTime(timezone=True), nullable=True),
-    sa.PrimaryKeyConstraint('id', name=op.f('pk_tasks')),
-    sa.UniqueConstraint('celery_task_id', name=op.f('uq_tasks_celery_task_id')),
-    sa.UniqueConstraint('idempotency_key', name=op.f('uq_tasks_idempotency_key'))
+    sa.Column('lock_version', sa.Integer(), nullable=False),
+    sa.ForeignKeyConstraint(['parent_run_id'], ['workflow_runs.id'], name=op.f('fk_workflow_runs_parent_run_id_workflow_runs'), ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['retry_of_run_id'], ['workflow_runs.id'], name=op.f('fk_workflow_runs_retry_of_run_id_workflow_runs'), ondelete='SET NULL'),
+    sa.ForeignKeyConstraint(['root_run_id'], ['workflow_runs.id'], name=op.f('fk_workflow_runs_root_run_id_workflow_runs'), ondelete='SET NULL'),
+    sa.PrimaryKeyConstraint('id', name=op.f('pk_workflow_runs')),
+    sa.UniqueConstraint('idempotency_key', name=op.f('uq_workflow_runs_idempotency_key'))
     )
-    with op.batch_alter_table('tasks', schema=None) as batch_op:
-        batch_op.create_index(batch_op.f('ix_tasks_resource_id'), ['resource_id'], unique=False)
-        batch_op.create_index(batch_op.f('ix_tasks_status'), ['status'], unique=False)
-        batch_op.create_index(batch_op.f('ix_tasks_type'), ['type'], unique=False)
+    with op.batch_alter_table('workflow_runs', schema=None) as batch_op:
+        batch_op.create_index('ix_workflow_runs_resource', ['resource_type', 'resource_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_workflow_runs_available_at'), ['available_at'], unique=False)
+        batch_op.create_index(batch_op.f('ix_workflow_runs_parent_node_run_id'), ['parent_node_run_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_workflow_runs_parent_run_id'), ['parent_run_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_workflow_runs_resource_id'), ['resource_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_workflow_runs_retry_of_run_id'), ['retry_of_run_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_workflow_runs_root_run_id'), ['root_run_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_workflow_runs_status'), ['status'], unique=False)
+        batch_op.create_index(batch_op.f('ix_workflow_runs_type'), ['type'], unique=False)
+
+    op.create_table('execution_log_streams',
+    sa.Column('id', sa.String(length=64), nullable=False),
+    sa.Column('status', sa.String(length=40), nullable=False),
+    sa.Column('retained_chars', sa.Integer(), nullable=False),
+    sa.Column('truncated_before_cursor', sa.Integer(), nullable=True),
+    sa.Column('latest_cursor', sa.Integer(), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+    sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
+    sa.Column('finished_at', sa.DateTime(timezone=True), nullable=True),
+    sa.PrimaryKeyConstraint('id', name=op.f('pk_execution_log_streams'))
+    )
+
+    op.create_table('workflow_node_runs',
+    sa.Column('id', sa.String(length=64), nullable=False),
+    sa.Column('workflow_run_id', sa.String(length=64), nullable=False),
+    sa.Column('node_key', sa.String(length=200), nullable=False),
+    sa.Column('node_kind', sa.String(length=40), nullable=False),
+    sa.Column('handler', sa.String(length=160), nullable=False),
+    sa.Column('status', sa.String(length=40), nullable=False),
+    sa.Column('input', sa.JSON(), nullable=False),
+    sa.Column('output', sa.JSON(), nullable=False),
+    sa.Column('dependencies', sa.JSON(), nullable=False),
+    sa.Column('retry_policy', sa.JSON(), nullable=False),
+    sa.Column('current_attempt', sa.Integer(), nullable=False),
+    sa.Column('child_workflow_run_id', sa.String(length=64), nullable=True),
+    sa.Column('error_code', sa.String(length=100), nullable=True),
+    sa.Column('error_message', sa.Text(), nullable=True),
+    sa.Column('available_at', sa.DateTime(timezone=True), nullable=True),
+    sa.Column('started_at', sa.DateTime(timezone=True), nullable=True),
+    sa.Column('finished_at', sa.DateTime(timezone=True), nullable=True),
+    sa.ForeignKeyConstraint(['child_workflow_run_id'], ['workflow_runs.id'], name=op.f('fk_workflow_node_runs_child_workflow_run_id_workflow_runs'), ondelete='SET NULL'),
+    sa.ForeignKeyConstraint(['workflow_run_id'], ['workflow_runs.id'], name=op.f('fk_workflow_node_runs_workflow_run_id_workflow_runs'), ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('id', name=op.f('pk_workflow_node_runs')),
+    sa.UniqueConstraint('workflow_run_id', 'node_key', name='uq_workflow_node_run_key')
+    )
+    with op.batch_alter_table('workflow_node_runs', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_workflow_node_runs_available_at'), ['available_at'], unique=False)
+        batch_op.create_index(batch_op.f('ix_workflow_node_runs_child_workflow_run_id'), ['child_workflow_run_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_workflow_node_runs_status'), ['status'], unique=False)
+        batch_op.create_index(batch_op.f('ix_workflow_node_runs_workflow_run_id'), ['workflow_run_id'], unique=False)
+
+    op.create_table('workflow_node_attempts',
+    sa.Column('id', sa.String(length=64), nullable=False),
+    sa.Column('node_run_id', sa.String(length=64), nullable=False),
+    sa.Column('attempt', sa.Integer(), nullable=False),
+    sa.Column('status', sa.String(length=40), nullable=False),
+    sa.Column('failure_category', sa.String(length=40), nullable=True),
+    sa.Column('error_code', sa.String(length=100), nullable=True),
+    sa.Column('error_message', sa.Text(), nullable=True),
+    sa.Column('retryable', sa.Boolean(), nullable=False),
+    sa.Column('execution_ref', sa.String(length=100), nullable=True),
+    sa.Column('log_stream_id', sa.String(length=64), nullable=True),
+    sa.Column('next_retry_at', sa.DateTime(timezone=True), nullable=True),
+    sa.Column('started_at', sa.DateTime(timezone=True), nullable=False),
+    sa.Column('finished_at', sa.DateTime(timezone=True), nullable=True),
+    sa.ForeignKeyConstraint(['log_stream_id'], ['execution_log_streams.id'], name=op.f('fk_workflow_node_attempts_log_stream_id_execution_log_streams'), ondelete='SET NULL'),
+    sa.ForeignKeyConstraint(['node_run_id'], ['workflow_node_runs.id'], name=op.f('fk_workflow_node_attempts_node_run_id_workflow_node_runs'), ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('id', name=op.f('pk_workflow_node_attempts')),
+    sa.UniqueConstraint('node_run_id', 'attempt', name='uq_workflow_node_attempt_number')
+    )
+    with op.batch_alter_table('workflow_node_attempts', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_workflow_node_attempts_execution_ref'), ['execution_ref'], unique=False)
+        batch_op.create_index(batch_op.f('ix_workflow_node_attempts_log_stream_id'), ['log_stream_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_workflow_node_attempts_node_run_id'), ['node_run_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_workflow_node_attempts_status'), ['status'], unique=False)
+
+    op.create_table('execution_log_events',
+    sa.Column('stream_id', sa.String(length=64), nullable=False),
+    sa.Column('cursor', sa.Integer(), nullable=False),
+    sa.Column('producer_seq', sa.Integer(), nullable=False),
+    sa.Column('channel', sa.String(length=40), nullable=False),
+    sa.Column('data', sa.Text(), nullable=False),
+    sa.Column('metadata', sa.JSON(), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+    sa.ForeignKeyConstraint(['stream_id'], ['execution_log_streams.id'], name=op.f('fk_execution_log_events_stream_id_execution_log_streams'), ondelete='CASCADE'),
+    sa.UniqueConstraint('stream_id', 'cursor', name='uq_execution_log_event_cursor'),
+    sa.UniqueConstraint('stream_id', 'producer_seq', name='uq_execution_log_event_producer_seq')
+    )
+
+    op.create_table('workflow_dispatch_outbox',
+    sa.Column('id', sa.String(length=64), nullable=False),
+    sa.Column('workflow_run_id', sa.String(length=64), nullable=False),
+    sa.Column('deduplication_key', sa.String(length=200), nullable=False),
+    sa.Column('status', sa.String(length=40), nullable=False),
+    sa.Column('available_at', sa.DateTime(timezone=True), nullable=False),
+    sa.Column('delivery_attempts', sa.Integer(), nullable=False),
+    sa.Column('last_error', sa.Text(), nullable=True),
+    sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+    sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
+    sa.Column('delivered_at', sa.DateTime(timezone=True), nullable=True),
+    sa.ForeignKeyConstraint(['workflow_run_id'], ['workflow_runs.id'], name=op.f('fk_workflow_dispatch_outbox_workflow_run_id_workflow_runs'), ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('id', name=op.f('pk_workflow_dispatch_outbox')),
+    sa.UniqueConstraint('deduplication_key', name=op.f('uq_workflow_dispatch_outbox_deduplication_key'))
+    )
+    with op.batch_alter_table('workflow_dispatch_outbox', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_workflow_dispatch_outbox_available_at'), ['available_at'], unique=False)
+        batch_op.create_index(batch_op.f('ix_workflow_dispatch_outbox_status'), ['status'], unique=False)
+        batch_op.create_index(batch_op.f('ix_workflow_dispatch_outbox_workflow_run_id'), ['workflow_run_id'], unique=False)
 
     op.create_table('terminal_sessions',
     sa.Column('session_id', sa.String(length=80), nullable=False),
@@ -142,11 +255,13 @@ def upgrade() -> None:
 
     op.create_table('agent_commands',
     sa.Column('id', sa.String(length=64), nullable=False),
-    sa.Column('task_id', sa.String(length=64), nullable=False),
+    sa.Column('workflow_node_attempt_id', sa.String(length=64), nullable=True),
+    sa.Column('log_stream_id', sa.String(length=64), nullable=True),
     sa.Column('agent_id', sa.String(length=200), nullable=False),
     sa.Column('event', sa.String(length=120), nullable=False),
     sa.Column('operation', sa.String(length=120), nullable=False),
     sa.Column('payload', sa.JSON(), nullable=False),
+    sa.Column('encrypted_payload', sa.Text(), nullable=True),
     sa.Column('status', sa.String(length=40), nullable=False),
     sa.Column('attempt', sa.Integer(), nullable=False),
     sa.Column('delivery_count', sa.Integer(), nullable=False),
@@ -156,12 +271,14 @@ def upgrade() -> None:
     sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('delivered_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('finished_at', sa.DateTime(timezone=True), nullable=True),
-    sa.ForeignKeyConstraint(['task_id'], ['tasks.id'], name=op.f('fk_agent_commands_task_id_tasks'), ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['log_stream_id'], ['execution_log_streams.id'], name=op.f('fk_agent_commands_log_stream_id_execution_log_streams'), ondelete='SET NULL'),
+    sa.ForeignKeyConstraint(['workflow_node_attempt_id'], ['workflow_node_attempts.id'], name=op.f('fk_agent_commands_workflow_node_attempt_id_workflow_node_attempts'), ondelete='SET NULL'),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_agent_commands'))
     )
     with op.batch_alter_table('agent_commands', schema=None) as batch_op:
         batch_op.create_index(batch_op.f('ix_agent_commands_agent_id'), ['agent_id'], unique=False)
-        batch_op.create_index(batch_op.f('ix_agent_commands_task_id'), ['task_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_agent_commands_log_stream_id'), ['log_stream_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_agent_commands_workflow_node_attempt_id'), ['workflow_node_attempt_id'], unique=False)
 
     op.create_table('agent_presence',
     sa.Column('agent_id', sa.String(length=200), nullable=False),
@@ -326,24 +443,32 @@ def upgrade() -> None:
     sa.Column('pushed_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('service_config_snapshot', sa.JSON(), nullable=False),
     sa.Column('trigger_payload', sa.JSON(), nullable=False),
-    sa.Column('status', sa.String(length=40), nullable=False),
+    sa.Column('workflow_run_id', sa.String(length=64), nullable=True),
     sa.Column('image_build_id', sa.String(length=64), nullable=True),
-    sa.Column('error_message', sa.Text(), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
-    sa.Column('started_at', sa.DateTime(timezone=True), nullable=True),
-    sa.Column('finished_at', sa.DateTime(timezone=True), nullable=True),
     sa.ForeignKeyConstraint(['project_id'], ['projects.id'], name=op.f('fk_delivery_runs_project_id_projects'), ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['service_id'], ['services.id'], name=op.f('fk_delivery_runs_service_id_services'), ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['workflow_run_id'], ['workflow_runs.id'], name=op.f('fk_delivery_runs_workflow_run_id_workflow_runs'), ondelete='SET NULL'),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_delivery_runs')),
-    sa.UniqueConstraint('trigger_id', 'service_id', name='uq_delivery_trigger_service')
+    sa.UniqueConstraint('trigger_id', 'service_id', name='uq_delivery_trigger_service'),
+    sa.UniqueConstraint('workflow_run_id', name=op.f('uq_delivery_runs_workflow_run_id'))
     )
     with op.batch_alter_table('delivery_runs', schema=None) as batch_op:
         batch_op.create_index(batch_op.f('ix_delivery_runs_project_id'), ['project_id'], unique=False)
         batch_op.create_index(batch_op.f('ix_delivery_runs_service_id'), ['service_id'], unique=False)
-        batch_op.create_index(batch_op.f('ix_delivery_runs_status'), ['status'], unique=False)
-        batch_op.create_index('ix_delivery_service_branch_status', ['service_id', 'git_branch', 'status'], unique=False)
+        batch_op.create_index('ix_delivery_service_branch', ['service_id', 'git_branch'], unique=False)
         batch_op.create_index('ix_delivery_service_pushed_at', ['service_id', 'pushed_at'], unique=False)
+
+    op.create_table('delivery_leases',
+    sa.Column('service_id', sa.String(length=64), nullable=False),
+    sa.Column('workflow_run_id', sa.String(length=64), nullable=False),
+    sa.Column('acquired_at', sa.DateTime(timezone=True), nullable=False),
+    sa.ForeignKeyConstraint(['service_id'], ['services.id'], name=op.f('fk_delivery_leases_service_id_services'), ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['workflow_run_id'], ['workflow_runs.id'], name=op.f('fk_delivery_leases_workflow_run_id_workflow_runs'), ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('service_id', name=op.f('pk_delivery_leases')),
+    sa.UniqueConstraint('workflow_run_id', name=op.f('uq_delivery_leases_workflow_run_id'))
+    )
 
     op.create_table('service_environments',
     sa.Column('id', sa.String(length=64), nullable=False),
@@ -387,11 +512,11 @@ def upgrade() -> None:
     sa.Column('id', sa.String(length=64), nullable=False),
     sa.Column('delivery_run_id', sa.String(length=64), nullable=False),
     sa.Column('environment_name', sa.String(length=80), nullable=False),
-    sa.Column('status', sa.String(length=40), nullable=False),
+    sa.Column('disposition', sa.String(length=40), nullable=True),
     sa.Column('deployment_id', sa.String(length=64), nullable=True),
     sa.Column('environment_config_snapshot', sa.JSON(), nullable=False),
     sa.Column('snapshot_captured_at', sa.DateTime(timezone=True), nullable=True),
-    sa.Column('error_message', sa.Text(), nullable=False),
+    sa.Column('disposition_reason', sa.Text(), nullable=False),
     sa.ForeignKeyConstraint(['delivery_run_id'], ['delivery_runs.id'], name=op.f('fk_delivery_targets_delivery_run_id_delivery_runs'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_delivery_targets')),
     sa.UniqueConstraint('delivery_run_id', 'environment_name', name='uq_delivery_target_environment')
@@ -413,15 +538,15 @@ def upgrade() -> None:
     sa.Column('delivery_run_id', sa.String(length=64), nullable=True),
     sa.Column('service_config_snapshot', sa.JSON(), nullable=False),
     sa.Column('environment_config_snapshot', sa.JSON(), nullable=False),
-    sa.Column('status', sa.String(length=40), nullable=False),
+    sa.Column('workflow_run_id', sa.String(length=64), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
-    sa.Column('started_at', sa.DateTime(timezone=True), nullable=True),
-    sa.Column('finished_at', sa.DateTime(timezone=True), nullable=True),
     sa.ForeignKeyConstraint(['delivery_run_id'], ['delivery_runs.id'], name=op.f('fk_deployments_delivery_run_id_delivery_runs'), ondelete='SET NULL'),
     sa.ForeignKeyConstraint(['project_id'], ['projects.id'], name=op.f('fk_deployments_project_id_projects'), ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['service_id'], ['services.id'], name=op.f('fk_deployments_service_id_services'), ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('id', name=op.f('pk_deployments'))
+    sa.ForeignKeyConstraint(['workflow_run_id'], ['workflow_runs.id'], name=op.f('fk_deployments_workflow_run_id_workflow_runs'), ondelete='SET NULL'),
+    sa.PrimaryKeyConstraint('id', name=op.f('pk_deployments')),
+    sa.UniqueConstraint('workflow_run_id', name=op.f('uq_deployments_workflow_run_id'))
     )
     with op.batch_alter_table('deployments', schema=None) as batch_op:
         batch_op.create_index(batch_op.f('ix_deployments_delivery_run_id'), ['delivery_run_id'], unique=False)
@@ -453,15 +578,15 @@ def upgrade() -> None:
     sa.Column('trigger_ref', sa.String(length=400), nullable=False),
     sa.Column('trigger_payload', sa.JSON(), nullable=False),
     sa.Column('delivery_run_id', sa.String(length=64), nullable=True),
-    sa.Column('status', sa.String(length=40), nullable=False),
+    sa.Column('workflow_run_id', sa.String(length=64), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
-    sa.Column('started_at', sa.DateTime(timezone=True), nullable=True),
-    sa.Column('finished_at', sa.DateTime(timezone=True), nullable=True),
     sa.ForeignKeyConstraint(['delivery_run_id'], ['delivery_runs.id'], name=op.f('fk_image_builds_delivery_run_id_delivery_runs'), ondelete='SET NULL'),
     sa.ForeignKeyConstraint(['project_id'], ['projects.id'], name=op.f('fk_image_builds_project_id_projects'), ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['service_id'], ['services.id'], name=op.f('fk_image_builds_service_id_services'), ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('id', name=op.f('pk_image_builds'))
+    sa.ForeignKeyConstraint(['workflow_run_id'], ['workflow_runs.id'], name=op.f('fk_image_builds_workflow_run_id_workflow_runs'), ondelete='SET NULL'),
+    sa.PrimaryKeyConstraint('id', name=op.f('pk_image_builds')),
+    sa.UniqueConstraint('workflow_run_id', name=op.f('uq_image_builds_workflow_run_id'))
     )
     with op.batch_alter_table('image_builds', schema=None) as batch_op:
         batch_op.create_index(batch_op.f('ix_image_builds_delivery_run_id'), ['delivery_run_id'], unique=False)
@@ -476,59 +601,11 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['service_environment_id'], ['service_environments.id'], name=op.f('fk_service_environment_networks_service_environment_id_service_environments'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('service_environment_id', 'network_id', name=op.f('pk_service_environment_networks'))
     )
-    op.create_table('deployment_steps',
-    sa.Column('id', sa.String(length=64), nullable=False),
-    sa.Column('deployment_id', sa.String(length=64), nullable=False),
-    sa.Column('name', sa.String(length=120), nullable=False),
-    sa.Column('status', sa.String(length=40), nullable=False),
-    sa.Column('command', sa.Text(), nullable=False),
-    sa.Column('stdout', sa.Text(), nullable=False),
-    sa.Column('stderr', sa.Text(), nullable=False),
-    sa.Column('operation_id', sa.String(length=64), nullable=False),
-    sa.Column('operation_type', sa.String(length=120), nullable=False),
-    sa.Column('operation_spec', sa.JSON(), nullable=False),
-    sa.Column('result_code', sa.String(length=80), nullable=False),
-    sa.Column('result_message', sa.Text(), nullable=False),
-    sa.Column('result_details', sa.JSON(), nullable=False),
-    sa.Column('started_at', sa.DateTime(timezone=True), nullable=True),
-    sa.Column('finished_at', sa.DateTime(timezone=True), nullable=True),
-    sa.Column('exit_code', sa.Integer(), nullable=True),
-    sa.ForeignKeyConstraint(['deployment_id'], ['deployments.id'], name=op.f('fk_deployment_steps_deployment_id_deployments'), ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('id', name=op.f('pk_deployment_steps'))
-    )
-    with op.batch_alter_table('deployment_steps', schema=None) as batch_op:
-        batch_op.create_index(batch_op.f('ix_deployment_steps_deployment_id'), ['deployment_id'], unique=False)
-
-    op.create_table('image_build_steps',
-    sa.Column('id', sa.String(length=64), nullable=False),
-    sa.Column('build_id', sa.String(length=64), nullable=False),
-    sa.Column('name', sa.String(length=120), nullable=False),
-    sa.Column('status', sa.String(length=40), nullable=False),
-    sa.Column('command', sa.Text(), nullable=False),
-    sa.Column('stdout', sa.Text(), nullable=False),
-    sa.Column('stderr', sa.Text(), nullable=False),
-    sa.Column('started_at', sa.DateTime(timezone=True), nullable=True),
-    sa.Column('finished_at', sa.DateTime(timezone=True), nullable=True),
-    sa.Column('exit_code', sa.Integer(), nullable=True),
-    sa.ForeignKeyConstraint(['build_id'], ['image_builds.id'], name=op.f('fk_image_build_steps_build_id_image_builds'), ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('id', name=op.f('pk_image_build_steps'))
-    )
-    with op.batch_alter_table('image_build_steps', schema=None) as batch_op:
-        batch_op.create_index(batch_op.f('ix_image_build_steps_build_id'), ['build_id'], unique=False)
-
     # ### end Alembic commands ###
 
 
 def downgrade() -> None:
     # ### commands auto generated by Alembic - please adjust! ###
-    with op.batch_alter_table('image_build_steps', schema=None) as batch_op:
-        batch_op.drop_index(batch_op.f('ix_image_build_steps_build_id'))
-
-    op.drop_table('image_build_steps')
-    with op.batch_alter_table('deployment_steps', schema=None) as batch_op:
-        batch_op.drop_index(batch_op.f('ix_deployment_steps_deployment_id'))
-
-    op.drop_table('deployment_steps')
     op.drop_table('service_environment_networks')
     with op.batch_alter_table('image_builds', schema=None) as batch_op:
         batch_op.drop_index(batch_op.f('ix_image_builds_service_id'))
@@ -554,11 +631,11 @@ def downgrade() -> None:
     op.drop_table('service_environments')
     with op.batch_alter_table('delivery_runs', schema=None) as batch_op:
         batch_op.drop_index('ix_delivery_service_pushed_at')
-        batch_op.drop_index('ix_delivery_service_branch_status')
-        batch_op.drop_index(batch_op.f('ix_delivery_runs_status'))
+        batch_op.drop_index('ix_delivery_service_branch')
         batch_op.drop_index(batch_op.f('ix_delivery_runs_service_id'))
         batch_op.drop_index(batch_op.f('ix_delivery_runs_project_id'))
 
+    op.drop_table('delivery_leases')
     op.drop_table('delivery_runs')
     with op.batch_alter_table('services', schema=None) as batch_op:
         batch_op.drop_index(batch_op.f('ix_services_project_id'))
@@ -589,20 +666,49 @@ def downgrade() -> None:
     op.drop_table('command_results')
     op.drop_table('agent_presence')
     with op.batch_alter_table('agent_commands', schema=None) as batch_op:
-        batch_op.drop_index(batch_op.f('ix_agent_commands_task_id'))
+        batch_op.drop_index(batch_op.f('ix_agent_commands_workflow_node_attempt_id'))
+        batch_op.drop_index(batch_op.f('ix_agent_commands_log_stream_id'))
         batch_op.drop_index(batch_op.f('ix_agent_commands_agent_id'))
 
     op.drop_table('agent_commands')
+    op.drop_table('execution_log_events')
+    with op.batch_alter_table('workflow_node_attempts', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_workflow_node_attempts_status'))
+        batch_op.drop_index(batch_op.f('ix_workflow_node_attempts_node_run_id'))
+        batch_op.drop_index(batch_op.f('ix_workflow_node_attempts_log_stream_id'))
+        batch_op.drop_index(batch_op.f('ix_workflow_node_attempts_execution_ref'))
+
+    op.drop_table('workflow_node_attempts')
+    with op.batch_alter_table('workflow_dispatch_outbox', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_workflow_dispatch_outbox_workflow_run_id'))
+        batch_op.drop_index(batch_op.f('ix_workflow_dispatch_outbox_status'))
+        batch_op.drop_index(batch_op.f('ix_workflow_dispatch_outbox_available_at'))
+
+    op.drop_table('workflow_dispatch_outbox')
+    with op.batch_alter_table('workflow_node_runs', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_workflow_node_runs_workflow_run_id'))
+        batch_op.drop_index(batch_op.f('ix_workflow_node_runs_status'))
+        batch_op.drop_index(batch_op.f('ix_workflow_node_runs_child_workflow_run_id'))
+        batch_op.drop_index(batch_op.f('ix_workflow_node_runs_available_at'))
+
+    op.drop_table('workflow_node_runs')
+    op.drop_table('execution_log_streams')
+    with op.batch_alter_table('workflow_runs', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_workflow_runs_type'))
+        batch_op.drop_index(batch_op.f('ix_workflow_runs_status'))
+        batch_op.drop_index(batch_op.f('ix_workflow_runs_root_run_id'))
+        batch_op.drop_index(batch_op.f('ix_workflow_runs_retry_of_run_id'))
+        batch_op.drop_index(batch_op.f('ix_workflow_runs_resource_id'))
+        batch_op.drop_index(batch_op.f('ix_workflow_runs_parent_run_id'))
+        batch_op.drop_index(batch_op.f('ix_workflow_runs_parent_node_run_id'))
+        batch_op.drop_index(batch_op.f('ix_workflow_runs_available_at'))
+        batch_op.drop_index('ix_workflow_runs_resource')
+
+    op.drop_table('workflow_runs')
     with op.batch_alter_table('terminal_sessions', schema=None) as batch_op:
         batch_op.drop_index(batch_op.f('ix_terminal_sessions_device_id'))
 
     op.drop_table('terminal_sessions')
-    with op.batch_alter_table('tasks', schema=None) as batch_op:
-        batch_op.drop_index(batch_op.f('ix_tasks_type'))
-        batch_op.drop_index(batch_op.f('ix_tasks_status'))
-        batch_op.drop_index(batch_op.f('ix_tasks_resource_id'))
-
-    op.drop_table('tasks')
     op.drop_table('projects')
     op.drop_table('image_registries')
     with op.batch_alter_table('container_runtime_snapshots', schema=None) as batch_op:

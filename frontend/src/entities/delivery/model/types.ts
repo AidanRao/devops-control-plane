@@ -106,6 +106,7 @@ export interface DeliverySnapshot {
 }
 
 export interface DeliveryRecordDetail extends DeliveryRecord {
+  workflow_run_id: string
   trigger_id: string
   snapshot: DeliverySnapshot
   build?: import('@/entities/image-build').ImageBuild | null
@@ -120,7 +121,7 @@ export type RedeployImageStrategy = 'rebuild' | 'reuse_existing'
 
 export interface RedeployDeliveryRecordResult {
   id: string
-  taskId?: string | null
+  workflowRunId: string
 }
 
 export type RollbackConfigStrategy = 'latest' | 'target'

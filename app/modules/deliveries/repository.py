@@ -4,11 +4,14 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import case, delete, func, or_, select, text, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from ...shared.utils import utcnow
-from ..deployments.models import deployment_steps, deployments
+from ...shared.transaction_context import read_session_scope, transaction_scope
+from ..deployments.models import deployments
+from ..workflows.domain import TERMINAL_WORKFLOW_STATUSES
+from ..workflows.models import workflow_runs
 from .domain import (
     DeliveryRecord,
     DeliveryRecordPage,
@@ -19,7 +22,11 @@ from .domain import (
     ImageDeliverySource,
     normalize_github_metadata,
 )
-from .models import delivery_runs, delivery_targets
+from .models import delivery_leases, delivery_runs, delivery_targets
+
+
+delivery_workflows = workflow_runs.alias("delivery_workflows")
+deployment_workflows = workflow_runs.alias("deployment_workflows")
 
 
 class DeliveryRepository:
@@ -27,7 +34,7 @@ class DeliveryRepository:
         self.session_factory = session_factory
 
     def list_runs(self, project_id: str, service_id: str) -> list[DeliveryRun]:
-        with self.session_factory() as session:
+        with read_session_scope(self.session_factory) as session:
             rows = session.execute(
                 select(delivery_runs)
                 .where(delivery_runs.c.project_id == project_id)
@@ -37,7 +44,7 @@ class DeliveryRepository:
             return [self._from_row(session, row) for row in rows]
 
     def list_recent_branches(self, service_id: str, limit: int = 3) -> list[str]:
-        with self.session_factory() as session:
+        with read_session_scope(self.session_factory) as session:
             rows = session.execute(
                 select(delivery_runs.c.git_branch)
                 .where(delivery_runs.c.service_id == service_id)
@@ -58,14 +65,14 @@ class DeliveryRepository:
             return branches
 
     def get(self, delivery_run_id: str) -> Optional[DeliveryRun]:
-        with self.session_factory() as session:
+        with read_session_scope(self.session_factory) as session:
             row = session.execute(
                 select(delivery_runs).where(delivery_runs.c.id == delivery_run_id)
             ).mappings().first()
             return self._from_row(session, row) if row else None
 
     def find_by_trigger(self, trigger_id: str, service_id: str) -> Optional[DeliveryRun]:
-        with self.session_factory() as session:
+        with read_session_scope(self.session_factory) as session:
             row = session.execute(
                 select(delivery_runs)
                 .where(delivery_runs.c.trigger_id == trigger_id)
@@ -110,13 +117,15 @@ class DeliveryRepository:
         )
         for target in run.targets:
             target.delivery_run_id = run.id
-        try:
-            return self.save(run), True
-        except IntegrityError:
-            existing = self.find_by_trigger(trigger_id, service_id)
-            if existing is None:
-                raise
-            return existing, False
+        with transaction_scope(self.session_factory) as session:
+            try:
+                with session.begin_nested():
+                    return self.save(run), True
+            except IntegrityError:
+                existing = self.find_by_trigger(trigger_id, service_id)
+                if existing is None:
+                    raise
+                return existing, False
 
     def save(self, run: DeliveryRun) -> DeliveryRun:
         run.updated_at = utcnow()
@@ -128,14 +137,11 @@ class DeliveryRepository:
             "pushed_at": run.pushed_at,
             "service_config_snapshot": dict(run.service_config_snapshot),
             "trigger_payload": dict(run.trigger_payload),
-            "status": run.status,
+            "workflow_run_id": run.workflow_run_id,
             "image_build_id": run.image_build_id,
-            "error_message": run.error_message,
             "updated_at": run.updated_at,
-            "started_at": run.started_at,
-            "finished_at": run.finished_at,
         }
-        with self.session_factory.begin() as session:
+        with transaction_scope(self.session_factory) as session:
             existing = session.scalar(select(delivery_runs.c.id).where(delivery_runs.c.id == run.id))
             if existing:
                 session.execute(update(delivery_runs).where(delivery_runs.c.id == run.id).values(**values))
@@ -143,7 +149,20 @@ class DeliveryRepository:
             else:
                 session.execute(delivery_runs.insert().values(id=run.id, created_at=run.created_at, **values))
             for target in run.targets:
-                session.execute(delivery_targets.insert().values(**vars(target)))
+                session.execute(
+                    delivery_targets.insert().values(
+                        id=target.id,
+                        delivery_run_id=target.delivery_run_id,
+                        environment_name=target.environment_name,
+                        disposition=target.disposition,
+                        deployment_id=target.deployment_id,
+                        environment_config_snapshot=dict(
+                            target.environment_config_snapshot
+                        ),
+                        snapshot_captured_at=target.snapshot_captured_at,
+                        disposition_reason=target.disposition_reason,
+                    )
+                )
         return run
 
     def list_records(
@@ -169,9 +188,18 @@ class DeliveryRepository:
                 delivery_targets.join(
                     delivery_runs,
                     delivery_targets.c.delivery_run_id == delivery_runs.c.id,
-                ).outerjoin(
+                )
+                .outerjoin(
+                    delivery_workflows,
+                    delivery_runs.c.workflow_run_id == delivery_workflows.c.id,
+                )
+                .outerjoin(
                     deployments,
                     delivery_targets.c.deployment_id == deployments.c.id,
+                )
+                .outerjoin(
+                    deployment_workflows,
+                    deployments.c.workflow_run_id == deployment_workflows.c.id,
                 )
             )
             .where(delivery_runs.c.project_id == project_id)
@@ -200,7 +228,7 @@ class DeliveryRepository:
             delivery_runs.c.pushed_at.desc(),
             delivery_targets.c.id.desc(),
         )
-        with self.session_factory() as session:
+        with read_session_scope(self.session_factory) as session:
             total = int(
                 session.execute(
                     select(func.count()).select_from(statement.subquery())
@@ -257,7 +285,7 @@ class DeliveryRepository:
 
     def get_record(self, target_id: str) -> DeliveryRecord | None:
         public_status = self._public_status_expression()
-        with self.session_factory() as session:
+        with read_session_scope(self.session_factory) as session:
             row = session.execute(
                 select(
                     delivery_targets.c.id.label("target_id"),
@@ -267,9 +295,18 @@ class DeliveryRepository:
                     delivery_targets.join(
                         delivery_runs,
                         delivery_targets.c.delivery_run_id == delivery_runs.c.id,
-                    ).outerjoin(
+                    )
+                    .outerjoin(
+                        delivery_workflows,
+                        delivery_runs.c.workflow_run_id == delivery_workflows.c.id,
+                    )
+                    .outerjoin(
                         deployments,
                         delivery_targets.c.deployment_id == deployments.c.id,
+                    )
+                    .outerjoin(
+                        deployment_workflows,
+                        deployments.c.workflow_run_id == deployment_workflows.c.id,
                     )
                 )
                 .where(delivery_targets.c.id == target_id)
@@ -307,21 +344,23 @@ class DeliveryRepository:
                 ).join(
                     deployments,
                     delivery_targets.c.deployment_id == deployments.c.id,
+                ).join(
+                    deployment_workflows,
+                    deployments.c.workflow_run_id == deployment_workflows.c.id,
                 )
             )
             .where(delivery_runs.c.project_id == project_id)
             .where(delivery_runs.c.service_id == service_id)
             .where(delivery_targets.c.environment_name == environment_name)
-            .where(delivery_targets.c.status == "Succeeded")
-            .where(deployments.c.status == "Succeeded")
+            .where(deployment_workflows.c.status == "Succeeded")
             .order_by(
-                deployments.c.finished_at.desc(),
+                deployment_workflows.c.finished_at.desc(),
                 deployments.c.created_at.desc(),
             )
         )
         normalized_image = str(runtime_image or "").strip()
         normalized_commit = str(commit_sha or "").strip().lower()
-        with self.session_factory() as session:
+        with read_session_scope(self.session_factory) as session:
             rows = session.execute(statement).mappings().all()
             for row in rows:
                 suffix = f":{row['image_tag']}"
@@ -350,18 +389,26 @@ class DeliveryRepository:
         return None
 
     def has_active_delivery(self, service_id: str) -> bool:
-        with self.session_factory() as session:
+        with read_session_scope(self.session_factory) as session:
             return bool(
                 session.scalar(
                     select(delivery_runs.c.id)
+                    .join(
+                        delivery_workflows,
+                        delivery_runs.c.workflow_run_id == delivery_workflows.c.id,
+                    )
                     .where(delivery_runs.c.service_id == service_id)
-                    .where(delivery_runs.c.status.in_(["Queued", "Running"]))
+                    .where(
+                        delivery_workflows.c.status.in_(
+                            ["Queued", "Running", "Waiting", "Cancelling"]
+                        )
+                    )
                     .limit(1)
                 )
             )
 
     def delete_record(self, target_id: str) -> bool:
-        with self.session_factory.begin() as session:
+        with transaction_scope(self.session_factory) as session:
             target = session.execute(
                 select(
                     delivery_targets.c.delivery_run_id,
@@ -373,11 +420,6 @@ class DeliveryRepository:
 
             deployment_id = target["deployment_id"]
             if deployment_id:
-                session.execute(
-                    delete(deployment_steps).where(
-                        deployment_steps.c.deployment_id == deployment_id
-                    )
-                )
                 session.execute(
                     delete(deployments).where(deployments.c.id == deployment_id)
                 )
@@ -406,53 +448,70 @@ class DeliveryRepository:
         *,
         exclude_id: str | None = None,
     ) -> list[str]:
-        now = utcnow()
-        with self.session_factory.begin() as session:
+        with read_session_scope(self.session_factory) as session:
             statement = (
-                select(delivery_runs.c.id)
+                select(delivery_workflows.c.id)
+                .join(
+                    delivery_workflows,
+                    delivery_runs.c.workflow_run_id == delivery_workflows.c.id,
+                )
                 .where(delivery_runs.c.service_id == service_id)
                 .where(delivery_runs.c.source_kind == "git")
                 .where(delivery_runs.c.git_branch == git_branch)
-                .where(delivery_runs.c.status == "Queued")
+                .where(delivery_workflows.c.status == "Queued")
             )
             if exclude_id:
                 statement = statement.where(delivery_runs.c.id != exclude_id)
-            ids = list(session.scalars(statement))
-            if ids:
-                session.execute(
-                    update(delivery_runs)
-                    .where(delivery_runs.c.id.in_(ids))
-                    .values(status="Superseded", updated_at=now, finished_at=now)
-                )
-            return ids
+            return list(session.scalars(statement))
 
-    def try_start(self, delivery_run_id: str, service_id: str) -> bool:
+    def try_acquire_lease(
+        self, service_id: str, workflow_run_id: str
+    ) -> bool:
         now = utcnow()
-        with self.session_factory.begin() as session:
-            if session.bind.dialect.name == "postgresql":
-                session.execute(
-                    text("SELECT pg_advisory_xact_lock(hashtext(:service_id))"),
-                    {"service_id": service_id},
+        with transaction_scope(self.session_factory) as session:
+            existing = session.execute(
+                select(delivery_leases, workflow_runs.c.status)
+                .join(
+                    workflow_runs,
+                    delivery_leases.c.workflow_run_id == workflow_runs.c.id,
                 )
-            running = session.scalar(
-                select(delivery_runs.c.id)
-                .where(delivery_runs.c.service_id == service_id)
-                .where(delivery_runs.c.status == "Running")
-                .where(delivery_runs.c.id != delivery_run_id)
-                .limit(1)
+                .where(delivery_leases.c.service_id == service_id)
+                .with_for_update()
+            ).mappings().one_or_none()
+            if existing is not None:
+                if existing["workflow_run_id"] == workflow_run_id:
+                    return True
+                if str(existing["status"]) not in {
+                    status.value for status in TERMINAL_WORKFLOW_STATUSES
+                }:
+                    return False
+                session.execute(
+                    delete(delivery_leases).where(
+                        delivery_leases.c.service_id == service_id
+                    )
+                )
+            session.execute(
+                delivery_leases.insert().values(
+                    service_id=service_id,
+                    workflow_run_id=workflow_run_id,
+                    acquired_at=now,
+                )
             )
-            if running:
-                return False
-            changed = session.execute(
-                update(delivery_runs)
-                .where(delivery_runs.c.id == delivery_run_id)
-                .where(delivery_runs.c.status == "Queued")
-                .values(status="Running", started_at=now, updated_at=now)
+            return True
+
+    def release_lease(self, service_id: str, workflow_run_id: str) -> None:
+        with transaction_scope(self.session_factory) as session:
+            session.execute(
+                delete(delivery_leases)
+                .where(delivery_leases.c.service_id == service_id)
+                .where(delivery_leases.c.workflow_run_id == workflow_run_id)
             )
-            return changed.rowcount == 1
 
     @staticmethod
     def _from_row(session, row) -> DeliveryRun:
+        execution = DeliveryRepository._execution(
+            session, row.get("workflow_run_id")
+        )
         targets = session.execute(
             select(delivery_targets)
             .where(delivery_targets.c.delivery_run_id == row["id"])
@@ -479,11 +538,21 @@ class DeliveryRepository:
             pushed_at=row.get("pushed_at") or row["created_at"],
             service_config_snapshot=dict(row.get("service_config_snapshot") or {}),
             trigger_payload=dict(row["trigger_payload"] or {}),
-            status=row["status"], image_build_id=row["image_build_id"],
-            error_message=row["error_message"] or "",
-            targets=[DeliveryTarget(**dict(target)) for target in targets],
+            status=DeliveryRepository._run_status(execution),
+            workflow_run_id=row.get("workflow_run_id"),
+            image_build_id=row["image_build_id"],
+            error_message=str(
+                execution.get("error_message")
+                or dict(execution.get("output") or {}).get("error_message")
+                or ""
+            ),
+            targets=[
+                DeliveryRepository._target_from_row(session, target)
+                for target in targets
+            ],
             created_at=row["created_at"], updated_at=row["updated_at"],
-            started_at=row["started_at"], finished_at=row["finished_at"],
+            started_at=execution.get("started_at") if execution else None,
+            finished_at=execution.get("finished_at") if execution else None,
         )
 
     @staticmethod
@@ -517,30 +586,92 @@ class DeliveryRepository:
     @staticmethod
     def _public_status_expression():
         return case(
-            (delivery_targets.c.status == "Succeeded", "Ready"),
+            (deployment_workflows.c.status == "Succeeded", "Ready"),
             (
                 or_(
-                    delivery_targets.c.status == "Failed",
-                    delivery_runs.c.status == "Failed",
+                    deployment_workflows.c.status.in_(["Failed", "TimedOut"]),
+                    delivery_workflows.c.status.in_(["Failed", "TimedOut"]),
                 ),
                 "Error",
             ),
             (
                 or_(
-                    delivery_targets.c.status == "Skipped",
-                    delivery_runs.c.status == "Superseded",
+                    delivery_targets.c.disposition == "Skipped",
+                    delivery_workflows.c.status == "Cancelled",
                 ),
                 "Canceled",
             ),
             (
                 or_(
-                    delivery_targets.c.status == "Running",
-                    deployments.c.status == "Running",
-                    delivery_runs.c.status == "Running",
+                    deployment_workflows.c.status.in_(
+                        ["Running", "Waiting", "Cancelling"]
+                    ),
+                    delivery_workflows.c.status.in_(
+                        ["Running", "Waiting", "Cancelling"]
+                    ),
                 ),
                 "Running",
             ),
             else_="Pending",
+        )
+
+    @staticmethod
+    def _execution(session, workflow_run_id: str | None) -> dict:
+        if not workflow_run_id:
+            return {}
+        row = session.execute(
+            select(workflow_runs).where(workflow_runs.c.id == workflow_run_id)
+        ).mappings().one_or_none()
+        return dict(row or {})
+
+    @staticmethod
+    def _run_status(execution: dict) -> str:
+        status = str(execution.get("status") or "")
+        if (
+            status == "Cancelled"
+            and execution.get("cancellation_reason") == "Superseded"
+        ):
+            return "Superseded"
+        if status == "Succeeded":
+            code = str(dict(execution.get("output") or {}).get("code") or "")
+            if code == "DELIVERY_PARTIALLY_SUCCEEDED":
+                return "PartiallyFailed"
+            if code == "DELIVERY_SUPERSEDED":
+                return "Superseded"
+        return status or "Queued"
+
+    @staticmethod
+    def _target_from_row(session, row) -> DeliveryTarget:
+        execution = {}
+        if row.get("deployment_id"):
+            workflow_id = session.scalar(
+                select(deployments.c.workflow_run_id).where(
+                    deployments.c.id == row["deployment_id"]
+                )
+            )
+            execution = DeliveryRepository._execution(session, workflow_id)
+        disposition = row.get("disposition")
+        status = "Skipped" if disposition == "Skipped" else str(
+            execution.get("status") or "Pending"
+        )
+        if status in {"Queued"}:
+            status = "Pending"
+        elif status in {"Waiting", "Cancelling"}:
+            status = "Running"
+        reason = str(row.get("disposition_reason") or "")
+        return DeliveryTarget(
+            id=row["id"],
+            delivery_run_id=row["delivery_run_id"],
+            environment_name=row["environment_name"],
+            status=status,
+            disposition=disposition,
+            deployment_id=row.get("deployment_id"),
+            environment_config_snapshot=dict(
+                row.get("environment_config_snapshot") or {}
+            ),
+            snapshot_captured_at=row.get("snapshot_captured_at"),
+            error_message=reason or str(execution.get("error_message") or ""),
+            disposition_reason=reason,
         )
 
     def _record_from_target_id(

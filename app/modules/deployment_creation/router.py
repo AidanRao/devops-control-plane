@@ -84,51 +84,53 @@ async def create_deployment_request(
 ) -> CreateDeploymentResponse:
     try:
         if isinstance(body.source, GitDeploymentSourceRequest):
-            run = await deps.service.create_git(
-                project_id,
-                service_id,
-                reference_type=body.source.reference_type,
-                branch=body.source.branch or "",
-                commit_sha=body.source.commit_sha,
-                environment_name=body.environment_name,
-            )
-            task = deps.task_service.submit(
-                celery_task_name="devops.run_delivery",
-                task_type="delivery",
-                resource_type="delivery-run",
-                resource_id=run.id,
-                payload={
-                    "project_id": project_id,
-                    "service_id": service_id,
-                    "trigger": "manual",
-                },
-            )
+            with deps.workflow_launcher.unit_of_work():
+                run = await deps.service.create_git(
+                    project_id,
+                    service_id,
+                    reference_type=body.source.reference_type,
+                    branch=body.source.branch or "",
+                    commit_sha=body.source.commit_sha,
+                    environment_name=body.environment_name,
+                )
+                workflow = deps.workflow_launcher.start(
+                    workflow_type="delivery",
+                    workflow_input={
+                        "delivery_run_id": run.id,
+                        "project_id": project_id,
+                        "service_id": service_id,
+                        "trigger": "manual",
+                    },
+                    resource_type="delivery-run",
+                    resource_id=run.id,
+                )
             return CreateDeploymentResponse(
                 id=run.targets[0].id,
-                taskId=task.id,
+                workflowRunId=workflow.id,
             )
 
         assert isinstance(body.source, ImageDeploymentSourceRequest)
-        run = deps.service.create_image(
-            project_id,
-            service_id,
-            image_tag=body.source.image_tag,
-            environment_name=body.environment_name,
-        )
-        task = deps.task_service.submit(
-            celery_task_name="devops.run_delivery",
-            task_type="delivery",
-            resource_type="delivery-run",
-            resource_id=run.id,
-            payload={
-                "project_id": project_id,
-                "service_id": service_id,
-                "trigger": "manual-image",
-            },
-        )
+        with deps.workflow_launcher.unit_of_work():
+            run = deps.service.create_image(
+                project_id,
+                service_id,
+                image_tag=body.source.image_tag,
+                environment_name=body.environment_name,
+            )
+            workflow = deps.workflow_launcher.start(
+                workflow_type="delivery",
+                workflow_input={
+                    "delivery_run_id": run.id,
+                    "project_id": project_id,
+                    "service_id": service_id,
+                    "trigger": "manual-image",
+                },
+                resource_type="delivery-run",
+                resource_id=run.id,
+            )
         return CreateDeploymentResponse(
             id=run.targets[0].id,
-            taskId=task.id,
+            workflowRunId=workflow.id,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc

@@ -13,7 +13,7 @@ from ..modules.auth.router import router as auth_router
 from ..modules.image_builds.webhook import create_github_webhook_router
 from ..modules.agents.websocket import router as websocket_router
 from ..modules.terminal_sessions.websocket import router as terminal_websocket_router
-from ..modules.tasks import TaskService
+from ..modules.workflows.service import WorkflowLauncher, WorkflowSubmissionError
 from ..infrastructure.celery import celery_app
 from ..infrastructure.database import SessionLocal
 from ..modules.auth.service import (
@@ -22,7 +22,6 @@ from ..modules.auth.service import (
     require_sso_config,
     require_sso_user,
 )
-from ..modules.tasks.service import TaskSubmissionError
 from .container import create_application_container
 from .lifespan import application_lifespan
 from .router import api_router
@@ -49,9 +48,9 @@ def create_app() -> FastAPI:
     app.state.container = container
     setup_dishka(container=container, app=app)
 
-    @app.exception_handler(TaskSubmissionError)
-    async def task_submission_exception_handler(
-        request: Request, exc: TaskSubmissionError
+    @app.exception_handler(WorkflowSubmissionError)
+    async def workflow_submission_exception_handler(
+        request: Request, exc: WorkflowSubmissionError
     ) -> JSONResponse:
         return JSONResponse(status_code=503, content={"detail": str(exc)})
 
@@ -77,7 +76,7 @@ def create_app() -> FastAPI:
         create_github_webhook_router(
             container.get(DeliveryService),
             container.get(PostgresServiceRepository),
-            container.get(TaskService),
+            container.get(WorkflowLauncher),
         ),
         prefix="/api",
     )

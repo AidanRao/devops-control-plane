@@ -223,13 +223,13 @@ describe('ServiceDetailPage tab information architecture', () => {
     expect(deliveryTabSource).toContain('color: STATUS_COLORS[status]')
     expect(deliveryTabSource).toContain('grid-template-columns: minmax(190px, 1fr) 180px')
     expect(deliveryTabSource).toContain('box-sizing: border-box;')
-    expect(deliveryTabSource).toContain('min-width: 980px;')
+    expect(deliveryTabSource).toContain('min-width: 1140px;')
     expect(deliveryTabSource).toContain('min-height: 58px;')
     expect(deliveryTabSource).toContain(
-      'grid-template-columns: minmax(200px, 1fr) 108px 140px 480px 38px;',
+      'grid-template-columns: minmax(200px, 1fr) 120px 156px 568px 38px;',
     )
     expect(deliveryTabSource).toContain(
-      'grid-template-columns: minmax(0, 220px) 96px 140px;',
+      'grid-template-columns: minmax(0, 260px) 132px 152px;',
     )
     expect(deliveryTabSource).toContain("'has-records': records.length")
     expect(deliveryTabSource).toContain('.delivery-list.has-records')

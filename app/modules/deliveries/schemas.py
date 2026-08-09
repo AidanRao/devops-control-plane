@@ -150,6 +150,7 @@ class DeliveryRecordsResponse(BaseModel):
 
 
 class DeliveryRecordDetailView(DeliveryRecordView):
+    workflow_run_id: str
     trigger_id: str
     snapshot: dict = Field(default_factory=dict)
     build: Optional[ImageBuildView] = None

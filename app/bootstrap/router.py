@@ -10,12 +10,12 @@ from ..modules.image_builds.router import router as image_build_router
 from ..modules.image_registries.router import router as image_registry_router
 from ..modules.projects.router import router as project_router
 from ..modules.services.router import router as service_router
-from ..modules.tasks.router import router as task_router
+from ..modules.workflows.router import router as workflow_router
 
 
 api_router = APIRouter()
 api_router.include_router(github_router)
-api_router.include_router(task_router)
+api_router.include_router(workflow_router)
 api_router.include_router(project_router)
 api_router.include_router(image_registry_router)
 api_router.include_router(service_router)

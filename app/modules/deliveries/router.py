@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from ...infrastructure.registry import RegistryClientError
 from ...bootstrap.presenters import _deployment_view, _image_build_view
 from ...shared.deployment_snapshots import DeploymentSnapshotCodec
-from ..tasks.schemas import CreateTaskResponse
+from ..workflows.schemas import CreateWorkflowResponse
 from .dependencies import DeliveryDependencies, get_delivery_dependencies
 from .schemas import (
     DeliveryRecordDetailView,
@@ -330,12 +330,36 @@ async def get_delivery_record(
             if isinstance(record.run.source, ImageDeliverySource)
             else "Waiting for the image build to complete."
         )
+    delivery_workflow = deps.workflow_repository.get_for_resource(
+        "delivery-run", record.run.id
+    )
+    build_workflow = (
+        deps.workflow_repository.get_for_resource("image-build", build.id)
+        if build else None
+    )
+    deployment_workflow = (
+        deps.workflow_repository.get_for_resource("deployment", deployment.id)
+        if deployment else None
+    )
     return DeliveryRecordDetailView(
         **base.model_dump(),
+        workflow_run_id=delivery_workflow.id if delivery_workflow else "",
         trigger_id=record.run.trigger_id,
         snapshot=snapshot,
-        build=_image_build_view(build) if build else None,
-        deployment=_deployment_view(deployment) if deployment else None,
+        build=(
+            _image_build_view(
+                build,
+                workflow_run_id=build_workflow.id if build_workflow else None,
+            )
+            if build else None
+        ),
+        deployment=(
+            _deployment_view(
+                deployment,
+                workflow_run_id=deployment_workflow.id if deployment_workflow else None,
+            )
+            if deployment else None
+        ),
         build_reused=(
             isinstance(record.run.source, ImageDeliverySource)
             or
@@ -361,18 +385,32 @@ async def get_delivery_record(
 
 @router.post(
     "/delivery-records/{delivery_target_id}/redeploy",
-    response_model=CreateTaskResponse,
+    response_model=CreateWorkflowResponse,
 )
 async def redeploy_delivery_record(
     delivery_target_id: str,
     body: RedeployDeliveryRecordRequest,
     deps: DeliveryDependencies = Depends(get_delivery_dependencies),
-) -> CreateTaskResponse:
+) -> CreateWorkflowResponse:
     try:
-        run = deps.delivery_service.redeploy_record(
-            delivery_target_id,
-            image_strategy=body.image_strategy,
-        )
+        with deps.workflow_launcher.unit_of_work():
+            run = deps.delivery_service.redeploy_record(
+                delivery_target_id,
+                image_strategy=body.image_strategy,
+            )
+            workflow = deps.workflow_launcher.start(
+                workflow_type="delivery",
+                workflow_input={
+                    "delivery_run_id": run.id,
+                    "project_id": run.project_id,
+                    "service_id": run.service_id,
+                    "trigger": "redeploy",
+                    "source_delivery_target_id": delivery_target_id,
+                    "image_strategy": body.image_strategy,
+                },
+                resource_type="delivery-run",
+                resource_id=run.id,
+            )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
     except DeliveryRecordActive as exc:
@@ -380,20 +418,7 @@ async def redeploy_delivery_record(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    task = deps.task_service.submit(
-        celery_task_name="devops.run_delivery",
-        task_type="delivery",
-        resource_type="delivery-run",
-        resource_id=run.id,
-        payload={
-            "project_id": run.project_id,
-            "service_id": run.service_id,
-            "trigger": "redeploy",
-            "source_delivery_target_id": delivery_target_id,
-            "image_strategy": body.image_strategy,
-        },
-    )
-    return CreateTaskResponse(id=run.targets[0].id, taskId=task.id)
+    return CreateWorkflowResponse(id=run.targets[0].id, workflowRunId=workflow.id)
 
 
 @router.get(
@@ -419,18 +444,32 @@ async def preview_delivery_rollback(
 
 @router.post(
     "/delivery-records/{delivery_target_id}/rollback",
-    response_model=CreateTaskResponse,
+    response_model=CreateWorkflowResponse,
 )
 async def rollback_delivery_record(
     delivery_target_id: str,
     body: RollbackDeliveryRecordRequest,
     deps: DeliveryDependencies = Depends(get_delivery_dependencies),
-) -> CreateTaskResponse:
+) -> CreateWorkflowResponse:
     try:
-        run = await deps.delivery_service.rollback_record(
-            delivery_target_id,
-            config_strategy=body.config_strategy,
-        )
+        with deps.workflow_launcher.unit_of_work():
+            run = await deps.delivery_service.rollback_record(
+                delivery_target_id,
+                config_strategy=body.config_strategy,
+            )
+            workflow = deps.workflow_launcher.start(
+                workflow_type="delivery",
+                workflow_input={
+                    "delivery_run_id": run.id,
+                    "project_id": run.project_id,
+                    "service_id": run.service_id,
+                    "trigger": "rollback",
+                    "source_delivery_target_id": delivery_target_id,
+                    "config_strategy": body.config_strategy,
+                },
+                resource_type="delivery-run",
+                resource_id=run.id,
+            )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
     except DeliveryRecordActive as exc:
@@ -440,20 +479,7 @@ async def rollback_delivery_record(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    task = deps.task_service.submit(
-        celery_task_name="devops.run_delivery",
-        task_type="delivery",
-        resource_type="delivery-run",
-        resource_id=run.id,
-        payload={
-            "project_id": run.project_id,
-            "service_id": run.service_id,
-            "trigger": "rollback",
-            "source_delivery_target_id": delivery_target_id,
-            "config_strategy": body.config_strategy,
-        },
-    )
-    return CreateTaskResponse(id=run.targets[0].id, taskId=task.id)
+    return CreateWorkflowResponse(id=run.targets[0].id, workflowRunId=workflow.id)
 
 
 @router.delete(

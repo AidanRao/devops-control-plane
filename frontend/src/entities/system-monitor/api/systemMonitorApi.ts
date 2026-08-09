@@ -1,7 +1,7 @@
 import { http } from '@/shared/api'
-import type { TaskBacklog } from '../model/types'
+import type { WorkflowBacklog } from '../model/types'
 
-export async function fetchTaskBacklog(): Promise<TaskBacklog> {
-  const { data } = await http.get<TaskBacklog>('/api/tasks/backlog')
+export async function fetchWorkflowBacklog(): Promise<WorkflowBacklog> {
+  const { data } = await http.get<WorkflowBacklog>('/api/workflow-runs/backlog')
   return data
 }

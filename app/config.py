@@ -29,6 +29,14 @@ class Settings:
         "DATABASE_URL",
         "postgresql+psycopg://postgres:123456@127.0.0.1:54350/devops_control_plane",
     )
+    DATABASE_CONNECT_TIMEOUT_SECONDS: int = int(
+        os.getenv("DATABASE_CONNECT_TIMEOUT_SECONDS", "5")
+    )
+    DATABASE_POOL_SIZE: int = int(os.getenv("DATABASE_POOL_SIZE", "5"))
+    DATABASE_MAX_OVERFLOW: int = int(os.getenv("DATABASE_MAX_OVERFLOW", "5"))
+    DATABASE_POOL_TIMEOUT_SECONDS: int = int(
+        os.getenv("DATABASE_POOL_TIMEOUT_SECONDS", "5")
+    )
     CELERY_BROKER_URL: str = os.getenv("CELERY_BROKER_URL", "redis://127.0.0.1:63790/0")
     CELERY_VISIBILITY_TIMEOUT_SECONDS: int = int(
         os.getenv("CELERY_VISIBILITY_TIMEOUT_SECONDS", "10800")

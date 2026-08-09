@@ -46,10 +46,12 @@ class DeliveryTarget:
     delivery_run_id: str
     environment_name: str
     status: str = "Pending"
+    disposition: Optional[str] = None
     deployment_id: Optional[str] = None
     environment_config_snapshot: dict[str, object] = field(default_factory=dict)
     snapshot_captured_at: Optional[datetime] = None
     error_message: str = ""
+    disposition_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,7 @@ class DeliveryRun:
     service_config_snapshot: dict[str, object] = field(default_factory=dict)
     trigger_payload: dict[str, object] = field(default_factory=dict)
     status: str = "Queued"
+    workflow_run_id: Optional[str] = None
     image_build_id: Optional[str] = None
     error_message: str = ""
     targets: list[DeliveryTarget] = field(default_factory=list)

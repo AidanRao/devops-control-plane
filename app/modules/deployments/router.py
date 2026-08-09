@@ -31,4 +31,5 @@ async def get_deployment_endpoint(deployment_id: str,
     deployment = deps.deployment_service.get_deployment(deployment_id)
     if deployment is None:
         raise HTTPException(status_code=404, detail="deployment not found")
-    return _deployment_view(deployment)
+    workflow = deps.workflow_repository.get_for_resource("deployment", deployment.id)
+    return _deployment_view(deployment, workflow_run_id=workflow.id if workflow else None)

@@ -44,24 +44,7 @@ image_builds = Table(
     Column("trigger_ref", String(400), nullable=False, default=""),
     Column("trigger_payload", JSON, nullable=False, default=dict),
     Column("delivery_run_id", String(64), ForeignKey("delivery_runs.id", ondelete="SET NULL"), nullable=True, index=True),
-    Column("status", String(40), nullable=False),
+    Column("workflow_run_id", String(64), ForeignKey("workflow_runs.id", ondelete="SET NULL"), nullable=True, unique=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
-    Column("started_at", DateTime(timezone=True), nullable=True),
-    Column("finished_at", DateTime(timezone=True), nullable=True),
-)
-
-image_build_steps = Table(
-    "image_build_steps",
-    metadata,
-    Column("id", String(64), primary_key=True),
-    Column("build_id", String(64), ForeignKey("image_builds.id", ondelete="CASCADE"), nullable=False, index=True),
-    Column("name", String(120), nullable=False),
-    Column("status", String(40), nullable=False),
-    Column("command", Text, nullable=False, default=""),
-    Column("stdout", Text, nullable=False, default=""),
-    Column("stderr", Text, nullable=False, default=""),
-    Column("started_at", DateTime(timezone=True), nullable=True),
-    Column("finished_at", DateTime(timezone=True), nullable=True),
-    Column("exit_code", Integer, nullable=True),
 )

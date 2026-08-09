@@ -241,7 +241,7 @@ async def _handle_incoming_event(device_id: str, data: Any) -> None:
         # Uvicorn's event-loop thread made every HTTP route unresponsive while
         # a verbose build was streaming output.
         from ...infrastructure.database import SessionLocal
-        from ..tasks.commands import DurableAgentCommandStore
+        from .commands import DurableAgentCommandStore
         durable = DurableAgentCommandStore(SessionLocal)
         handled = await asyncio.to_thread(
             durable.append_command_chunk,

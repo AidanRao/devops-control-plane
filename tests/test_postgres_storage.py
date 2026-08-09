@@ -197,58 +197,12 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
 
 
 
-class DeploymentStepRuntimeFieldsTests(unittest.TestCase):
-    def setUp(self) -> None:
-        from sqlalchemy import create_engine
-        from sqlalchemy.orm import sessionmaker
-
+class WorkflowStepStorageTests(unittest.TestCase):
+    def test_legacy_business_step_tables_are_removed(self) -> None:
         from app.infrastructure.database.base import metadata
-        from app.modules.deployments.repository import PostgresDeploymentRepository
 
-        self.engine = create_engine("sqlite:///:memory:", future=True)
-        metadata.create_all(self.engine)
-        self.session_factory = sessionmaker(bind=self.engine, future=True)
-        self.repository = PostgresDeploymentRepository(self.session_factory)
-
-    def test_deployment_step_persists_runtime_operation_fields(self) -> None:
-        from app.modules.deployments.domain import DeploymentStep
-
-        deployment = self.repository.create_deployment(
-            project_id="project-1",
-            service_id="service-1",
-            environment_name="dev",
-            target_agent_id="agent-1",
-            container_name="billing-api",
-            image_tag="20260628",
-            resolved_image="registry.example.com/billing/api:20260628",
-            status="Running",
-        )
-        deployment.steps.append(
-            DeploymentStep(
-                id="step-1",
-                deployment_id=deployment.id,
-                name="Pull image",
-                status="Succeeded",
-                operation_id="op-1",
-                operation_type="image.pull",
-                operation_spec={"image": "registry.example.com/billing/api:20260628"},
-                result_code="OK",
-                result_message="",
-                result_details={"imageId": "sha256:abc"},
-            )
-        )
-
-        self.repository.save_deployment(deployment)
-        reloaded = self.repository.get_deployment(deployment.id)
-
-        self.assertEqual(reloaded.steps[0].operation_id, "op-1")
-        self.assertEqual(reloaded.steps[0].operation_type, "image.pull")
-        self.assertEqual(
-            reloaded.steps[0].operation_spec,
-            {"image": "registry.example.com/billing/api:20260628"},
-        )
-        self.assertEqual(reloaded.steps[0].result_code, "OK")
-        self.assertEqual(reloaded.steps[0].result_details, {"imageId": "sha256:abc"})
+        self.assertNotIn("deployment_steps", metadata.tables)
+        self.assertNotIn("image_build_steps", metadata.tables)
 
 
 class FakeCommandExecutor:

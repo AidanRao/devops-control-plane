@@ -23,15 +23,12 @@ delivery_runs = Table(
     Column("pushed_at", DateTime(timezone=True), nullable=False),
     Column("service_config_snapshot", JSON, nullable=False, default=dict),
     Column("trigger_payload", JSON, nullable=False, default=dict),
-    Column("status", String(40), nullable=False, index=True),
+    Column("workflow_run_id", String(64), ForeignKey("workflow_runs.id", ondelete="SET NULL"), nullable=True, unique=True),
     Column("image_build_id", String(64), nullable=True),
-    Column("error_message", Text, nullable=False, default=""),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
-    Column("started_at", DateTime(timezone=True), nullable=True),
-    Column("finished_at", DateTime(timezone=True), nullable=True),
     UniqueConstraint("trigger_id", "service_id", name="uq_delivery_trigger_service"),
-    Index("ix_delivery_service_branch_status", "service_id", "git_branch", "status"),
+    Index("ix_delivery_service_branch", "service_id", "git_branch"),
     Index("ix_delivery_service_pushed_at", "service_id", "pushed_at"),
 )
 
@@ -41,10 +38,29 @@ delivery_targets = Table(
     Column("id", String(64), primary_key=True),
     Column("delivery_run_id", String(64), ForeignKey("delivery_runs.id", ondelete="CASCADE"), nullable=False, index=True),
     Column("environment_name", String(80), nullable=False),
-    Column("status", String(40), nullable=False),
+    Column("disposition", String(40), nullable=True),
     Column("deployment_id", String(64), nullable=True),
     Column("environment_config_snapshot", JSON, nullable=False, default=dict),
     Column("snapshot_captured_at", DateTime(timezone=True), nullable=True),
-    Column("error_message", Text, nullable=False, default=""),
+    Column("disposition_reason", Text, nullable=False, default=""),
     UniqueConstraint("delivery_run_id", "environment_name", name="uq_delivery_target_environment"),
+)
+
+delivery_leases = Table(
+    "delivery_leases",
+    metadata,
+    Column(
+        "service_id",
+        String(64),
+        ForeignKey("services.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "workflow_run_id",
+        String(64),
+        ForeignKey("workflow_runs.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    ),
+    Column("acquired_at", DateTime(timezone=True), nullable=False),
 )

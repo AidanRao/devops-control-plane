@@ -15,8 +15,9 @@ class ImageBuildStep:
     name: str
     status: str = "Pending"
     command: str = ""
-    stdout: str = ""
-    stderr: str = ""
+    command_id: str = ""
+    message: str = ""
+    output_truncated: bool = False
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
     exit_code: Optional[int] = None
@@ -55,6 +56,7 @@ class ImageBuild:
     trigger_ref: str = ""
     trigger_payload: Dict[str, object] = field(default_factory=dict)
     delivery_run_id: Optional[str] = None
+    workflow_run_id: Optional[str] = None
     status: str = "Pending"
     steps: List[ImageBuildStep] = field(default_factory=list)
     created_at: datetime = field(default_factory=utcnow)

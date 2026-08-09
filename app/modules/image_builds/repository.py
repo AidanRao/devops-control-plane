@@ -3,11 +3,13 @@ from __future__ import annotations
 import uuid
 from typing import List, Optional, Protocol
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select, update
 
-from .domain import ImageBuild, ImageBuildStep
-from .models import image_build_steps, image_builds
+from .domain import ImageBuild
+from .models import image_builds
+from ..workflows.models import workflow_runs
 from ...shared.utils import utcnow
+from ...shared.transaction_context import read_session_scope, transaction_scope
 
 class ImageBuildRepository(Protocol):
     def list_builds(
@@ -57,7 +59,6 @@ class ImageBuildRepository(Protocol):
         trigger_ref: str = "",
         trigger_payload: Optional[dict] = None,
         delivery_run_id: Optional[str] = None,
-        status: str = "Pending",
     ) -> ImageBuild:
         ...
 
@@ -87,7 +88,7 @@ class PostgresImageBuildRepository:
             stmt = stmt.offset(offset)
         if limit is not None:
             stmt = stmt.limit(limit)
-        with self.session_factory() as session:
+        with read_session_scope(self.session_factory) as session:
             rows = session.execute(stmt).mappings().all()
             return [self._build_with_steps(session, row) for row in rows]
 
@@ -101,11 +102,11 @@ class PostgresImageBuildRepository:
             stmt = stmt.where(image_builds.c.project_id == project_id)
         if service_id is not None:
             stmt = stmt.where(image_builds.c.service_id == service_id)
-        with self.session_factory() as session:
+        with read_session_scope(self.session_factory) as session:
             return int(session.execute(stmt).scalar_one())
 
     def get_build(self, build_id: str) -> Optional[ImageBuild]:
-        with self.session_factory() as session:
+        with read_session_scope(self.session_factory) as session:
             row = session.execute(
                 select(image_builds).where(image_builds.c.id == build_id)
             ).mappings().first()
@@ -113,57 +114,41 @@ class PostgresImageBuildRepository:
 
     def save_build(self, build: ImageBuild) -> ImageBuild:
         build.updated_at = utcnow()
-        with self.session_factory.begin() as session:
-            session.execute(delete(image_build_steps).where(image_build_steps.c.build_id == build.id))
-            session.execute(delete(image_builds).where(image_builds.c.id == build.id))
-            session.execute(
-                image_builds.insert().values(
-                    id=build.id,
-                    project_id=build.project_id,
-                    service_id=build.service_id,
-                    agent_id=build.agent_id,
-                    git_repository=build.git_repository,
-                    git_branch=build.git_branch,
-                    dockerfile_path=build.dockerfile_path,
-                    build_context_dir=build.build_context_dir,
-                    github_installation_id=build.github_installation_id,
-                    github_repository_id=build.github_repository_id,
-                    github_repository_full_name=build.github_repository_full_name,
-                    image_repository_id=build.image_repository_id,
-                    image_tag=build.image_tag,
-                    resolved_image=build.resolved_image,
-                    image_digest=build.image_digest,
-                    multi_platform_build_enabled=build.multi_platform_build_enabled,
-                    build_platforms=build.build_platforms,
-                    build_timeout_minutes=build.build_timeout_minutes,
-                    build_number=int(build.build_number),
-                    commit_sha=build.commit_sha,
-                    trigger_type=build.trigger_type,
-                    trigger_ref=build.trigger_ref,
-                    trigger_payload=dict(build.trigger_payload or {}),
-                    delivery_run_id=build.delivery_run_id,
-                    status=build.status,
-                    created_at=build.created_at,
-                    updated_at=build.updated_at,
-                    started_at=build.started_at,
-                    finished_at=build.finished_at,
-                )
-            )
-            for step in build.steps:
-                session.execute(
-                    image_build_steps.insert().values(
-                        id=step.id,
-                        build_id=step.build_id,
-                        name=step.name,
-                        status=step.status,
-                        command=step.command,
-                        stdout=step.stdout,
-                        stderr=step.stderr,
-                        started_at=step.started_at,
-                        finished_at=step.finished_at,
-                        exit_code=step.exit_code,
-                    )
-                )
+        with transaction_scope(self.session_factory) as session:
+            values = {
+                "project_id": build.project_id,
+                "service_id": build.service_id,
+                "agent_id": build.agent_id,
+                "git_repository": build.git_repository,
+                "git_branch": build.git_branch,
+                "dockerfile_path": build.dockerfile_path,
+                "build_context_dir": build.build_context_dir,
+                "github_installation_id": build.github_installation_id,
+                "github_repository_id": build.github_repository_id,
+                "github_repository_full_name": build.github_repository_full_name,
+                "image_repository_id": build.image_repository_id,
+                "image_tag": build.image_tag,
+                "resolved_image": build.resolved_image,
+                "image_digest": build.image_digest,
+                "multi_platform_build_enabled": build.multi_platform_build_enabled,
+                "build_platforms": build.build_platforms,
+                "build_timeout_minutes": build.build_timeout_minutes,
+                "build_number": int(build.build_number),
+                "commit_sha": build.commit_sha,
+                "trigger_type": build.trigger_type,
+                "trigger_ref": build.trigger_ref,
+                "trigger_payload": dict(build.trigger_payload or {}),
+                "delivery_run_id": build.delivery_run_id,
+                "workflow_run_id": build.workflow_run_id,
+                "updated_at": build.updated_at,
+            }
+            existing = session.execute(
+                select(image_builds.c.id).where(image_builds.c.id == build.id)
+            ).scalar_one_or_none()
+            if existing is None:
+                session.execute(image_builds.insert().values(id=build.id, created_at=build.created_at, **values))
+            else:
+                session.execute(update(image_builds).where(image_builds.c.id == build.id).values(**values))
         return build
 
     def create_build(
@@ -191,7 +176,6 @@ class PostgresImageBuildRepository:
         trigger_ref: str = "",
         trigger_payload: Optional[dict] = None,
         delivery_run_id: Optional[str] = None,
-        status: str = "Pending",
     ) -> ImageBuild:
         build = ImageBuild(
             id=str(uuid.uuid4()),
@@ -218,22 +202,29 @@ class PostgresImageBuildRepository:
             trigger_ref=trigger_ref,
             trigger_payload=dict(trigger_payload or {}),
             delivery_run_id=delivery_run_id,
-            status=status,
         )
         return self.save_build(build)
 
     def find_active(self, agent_id: str, service_id: str) -> Optional[ImageBuild]:
-        with self.session_factory() as session:
+        with read_session_scope(self.session_factory) as session:
             row = session.execute(
                 select(image_builds)
+                .join(
+                    workflow_runs,
+                    image_builds.c.workflow_run_id == workflow_runs.c.id,
+                )
                 .where(image_builds.c.agent_id == agent_id)
                 .where(image_builds.c.service_id == service_id)
-                .where(image_builds.c.status.in_(["Pending", "Running"]))
+                .where(
+                    workflow_runs.c.status.in_(
+                        ["Queued", "Running", "Waiting", "Cancelling"]
+                    )
+                )
             ).mappings().first()
             return self._build_with_steps(session, row) if row else None
 
     def max_build_number(self, service_id: str) -> int:
-        with self.session_factory() as session:
+        with read_session_scope(self.session_factory) as session:
             value = session.execute(
                 select(func.max(image_builds.c.build_number)).where(
                     image_builds.c.service_id == service_id
@@ -242,11 +233,7 @@ class PostgresImageBuildRepository:
             return int(value or 0)
 
     def _build_with_steps(self, session, row) -> ImageBuild:
-        step_rows = session.execute(
-            select(image_build_steps)
-            .where(image_build_steps.c.build_id == row["id"])
-            .order_by(image_build_steps.c.started_at, image_build_steps.c.name)
-        ).mappings().all()
+        execution = self._execution(session, row.get("workflow_run_id"))
         return ImageBuild(
             id=row["id"],
             project_id=row["project_id"],
@@ -272,24 +259,29 @@ class PostgresImageBuildRepository:
             trigger_ref=row.get("trigger_ref") or "",
             trigger_payload=dict(row.get("trigger_payload") or {}),
             delivery_run_id=row.get("delivery_run_id"),
-            status=row["status"],
-            steps=[self._build_step(step_row) for step_row in step_rows],
+            workflow_run_id=row.get("workflow_run_id"),
+            status=self._status(execution),
+            steps=[],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
-            started_at=row["started_at"],
-            finished_at=row["finished_at"],
+            started_at=execution.get("started_at") if execution else None,
+            finished_at=execution.get("finished_at") if execution else None,
         )
 
-    def _build_step(self, row) -> ImageBuildStep:
-        return ImageBuildStep(
-            id=row["id"],
-            build_id=row["build_id"],
-            name=row["name"],
-            status=row["status"],
-            command=row["command"] or "",
-            stdout=row["stdout"] or "",
-            stderr=row["stderr"] or "",
-            started_at=row["started_at"],
-            finished_at=row["finished_at"],
-            exit_code=row["exit_code"],
-        )
+    @staticmethod
+    def _execution(session, workflow_run_id: str | None) -> dict:
+        if not workflow_run_id:
+            return {}
+        row = session.execute(
+            select(workflow_runs).where(workflow_runs.c.id == workflow_run_id)
+        ).mappings().one_or_none()
+        return dict(row or {})
+
+    @staticmethod
+    def _status(execution: dict) -> str:
+        status = str(execution.get("status") or "")
+        if status in {"Queued"}:
+            return "Pending"
+        if status in {"Running", "Waiting", "Cancelling"}:
+            return "Running"
+        return status or "Pending"

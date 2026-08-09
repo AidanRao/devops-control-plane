@@ -551,10 +551,10 @@ onBeforeUnmount(() => {
 .delivery-row {
   box-sizing: border-box;
   width: 100%;
-  min-width: 1080px;
+  min-width: 1140px;
   min-height: 58px;
   display: grid;
-  grid-template-columns: minmax(200px, 1fr) 108px 140px 556px 38px;
+  grid-template-columns: minmax(200px, 1fr) 120px 156px 568px 38px;
   align-items: center;
   gap: 8px;
   padding: 7px 12px;
@@ -600,7 +600,7 @@ onBeforeUnmount(() => {
 .delivery-tail {
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 260px) 132px 140px;
+  grid-template-columns: minmax(0, 260px) 132px 152px;
   align-items: center;
   gap: 12px;
 }

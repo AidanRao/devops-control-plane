@@ -98,7 +98,7 @@ def test_initial_revision_creates_expected_constraints_and_indexes(
         foreign_key["referred_table"]
         for foreign_key in inspector.get_foreign_keys("delivery_runs")
     }
-    assert delivery_foreign_tables == {"projects", "services"}
+    assert delivery_foreign_tables == {"projects", "services", "workflow_runs"}
 
     target_unique_constraints = {
         constraint["name"]
@@ -109,7 +109,7 @@ def test_initial_revision_creates_expected_constraints_and_indexes(
     delivery_indexes = {
         index["name"] for index in inspector.get_indexes("delivery_runs")
     }
-    assert "ix_delivery_service_branch_status" in delivery_indexes
+    assert "ix_delivery_service_branch" in delivery_indexes
     delivery_columns = {
         column["name"]: column
         for column in inspector.get_columns("delivery_runs")

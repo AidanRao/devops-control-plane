@@ -3,7 +3,8 @@ from dataclasses import dataclass
 from fastapi import Request
 
 from ...infrastructure.github import GitHubAppClient
-from ..tasks.service import TaskService
+from ..workflows.service import WorkflowLauncher
+from ..workflows.repository import PostgresWorkflowRepository
 from .service import ImageBuildService
 
 
@@ -15,7 +16,8 @@ class GitHubDependencies:
 @dataclass(frozen=True)
 class ImageBuildDependencies:
     image_build_service: ImageBuildService
-    task_service: TaskService
+    workflow_launcher: WorkflowLauncher
+    workflow_repository: PostgresWorkflowRepository
 
 
 def get_github_dependencies(request: Request) -> GitHubDependencies:
@@ -28,5 +30,6 @@ def get_image_build_dependencies(request: Request) -> ImageBuildDependencies:
     container = request.app.state.container
     return ImageBuildDependencies(
         image_build_service=container.get(ImageBuildService),
-        task_service=container.get(TaskService),
+        workflow_launcher=container.get(WorkflowLauncher),
+        workflow_repository=container.get(PostgresWorkflowRepository),
     )

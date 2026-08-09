@@ -1,8 +1,4 @@
-"""Celery application configuration.
-
-Task names and the legacy task module are intentionally retained so rolling
-API/worker deployments keep consuming the same queues.
-"""
+"""Celery transport configuration for workflow wakeups and periodic jobs."""
 
 from celery import Celery
 
@@ -25,11 +21,12 @@ celery_app.conf.update(
         "visibility_timeout": settings.CELERY_VISIBILITY_TIMEOUT_SECONDS,
     },
     task_ignore_result=True,
+    task_default_queue="execution",
+    task_routes={
+        "devops.sample_container_resources": {"queue": "monitoring"},
+    },
     task_annotations={
-        "devops.run_image_build": {"soft_time_limit": 7200, "time_limit": 7500},
-        "devops.run_deployment": {"soft_time_limit": 2700, "time_limit": 3000},
-        "devops.run_delivery": {"soft_time_limit": 10800, "time_limit": 11100},
-        "devops.run_build_precheck": {"soft_time_limit": 1200, "time_limit": 1500},
+        "devops.execute_workflow": {"soft_time_limit": 10800, "time_limit": 11100},
         "devops.sample_container_resources": {
             "soft_time_limit": 20,
             "time_limit": 25,

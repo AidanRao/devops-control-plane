@@ -40,6 +40,7 @@ class Deployment:
     delivery_run_id: Optional[str] = None
     service_config_snapshot: Dict[str, object] = field(default_factory=dict)
     environment_config_snapshot: Dict[str, object] = field(default_factory=dict)
+    workflow_run_id: Optional[str] = None
     status: str = "Pending"
     steps: List[DeploymentStep] = field(default_factory=list)
     created_at: datetime = field(default_factory=utcnow)

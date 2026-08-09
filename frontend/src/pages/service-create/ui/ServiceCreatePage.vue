@@ -84,6 +84,8 @@ const precheck = ref<BuildPrecheck | null>(null)
 const checkedSnapshot = ref<BuildPrecheckSnapshot | null>(null)
 let precheckTimer: number | undefined
 let precheckGeneration = 0
+let precheckPollInFlight = false
+let precheckPollFailures = 0
 
 const composePreview = computed(() => buildComposePreview(form))
 const lastStepIndex = computed(() => SERVICE_CREATE_STEPS.length - 1)
@@ -258,28 +260,39 @@ function stopPrecheckPolling() {
 function resetPrecheck() {
   stopPrecheckPolling()
   precheckGeneration += 1
+  precheckPollFailures = 0
   precheck.value = null
   checkedSnapshot.value = null
 }
 
 async function pollBuildPrecheck(generation: number) {
-  if (!precheck.value || generation !== precheckGeneration) return
+  if (
+    !precheck.value
+    || generation !== precheckGeneration
+    || precheckPollInFlight
+  ) return
+  precheckPollInFlight = true
   try {
     const result = await fetchBuildPrecheck(precheck.value.id)
     if (generation !== precheckGeneration) return
+    precheckPollFailures = 0
     precheck.value = result
     if (result.status === 'Succeeded' || result.status === 'Failed') {
       stopPrecheckPolling()
     }
   } catch (error: any) {
     if (generation !== precheckGeneration) return
-    stopPrecheckPolling()
     if (error?.response?.status === 404) {
       resetPrecheck()
       notify.warning('检查结果已过期，请重新检查')
     } else {
-      notify.error('检查状态获取失败')
+      precheckPollFailures += 1
+      if (precheckPollFailures === 1) {
+        notify.warning('检查状态获取失败，正在重试')
+      }
     }
+  } finally {
+    precheckPollInFlight = false
   }
 }
 
@@ -291,6 +304,7 @@ async function runBuildPrecheck() {
   }
   stopPrecheckPolling()
   const generation = ++precheckGeneration
+  precheckPollFailures = 0
   const snapshot = buildPrecheckSnapshot(form)
   checkedSnapshot.value = snapshot
   try {

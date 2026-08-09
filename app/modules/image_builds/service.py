@@ -25,7 +25,6 @@ class ImageBuildService:
         repository: ImageBuildRepository,
         service_repository: ServiceRepository,
         project_repository: ProjectRepository,
-        runner,
         agent_online: Callable[[str], bool],
         image_registry_service: ImageRegistryService,
         github_credentials=None,
@@ -36,7 +35,6 @@ class ImageBuildService:
         self.repository = repository
         self.service_repository = service_repository
         self.project_repository = project_repository
-        self.runner = runner
         self.agent_online = agent_online
         self.image_registry_service = image_registry_service
         self.github_credentials = github_credentials
@@ -156,7 +154,6 @@ class ImageBuildService:
             trigger_type="Manual",
             trigger_ref=clean_branch,
             trigger_payload={"tag_mode": clean_tag_mode},
-            status="Pending",
         )
         self.repository.save_build(build)
         return build
@@ -218,59 +215,20 @@ class ImageBuildService:
             trigger_ref=git_ref,
             trigger_payload=trigger_payload,
             delivery_run_id=delivery_run_id,
-            status="Pending",
         )
         self.repository.save_build(build)
         return build
 
-    async def run_build_job(self, build_id: str) -> ImageBuild:
-        build = self.repository.get_build(build_id)
-        if build is None:
-            raise KeyError("image build not found")
-        if build.status != "Running":
-            return build
-
-        if build.started_at is None:
-            build.started_at = utcnow()
-            build.updated_at = build.started_at
-            self.repository.save_build(build)
-
+    def issue_repository_token(self, build: ImageBuild) -> str:
         service = self.service_repository.get_service(build.service_id)
-        if service is None and build.trigger_type != "GithubWebhook":
-            build.status = "Failed"
-            build.finished_at = utcnow()
-            build.updated_at = build.finished_at
-            self.repository.save_build(build)
-            return build
-        repository_id = build.image_repository_id or (
-            service.image_repository_id if service is not None else ""
-        )
-        registry_auth = self.image_registry_service.resolve_repository_runtime_auth(
-            repository_id
-        )
-        credential = self._issue_build_credential(build, service)
-        try:
-            await self.runner.run(
-                build,
-                service or DockerService(
-                    id=build.service_id,
-                    project_id=build.project_id,
-                    name="",
-                    image_repository_id=repository_id,
-                    dockerfile_path=build.dockerfile_path,
-                ),
-                credential.token,
-                registry_auth,
-                self.repository.save_build,
-            )
-        except Exception:
-            build.status = "Failed"
-            raise
-        finally:
-            build.finished_at = utcnow()
-            build.updated_at = build.finished_at
-            self.repository.save_build(build)
-        return build
+        return str(self._issue_build_credential(build, service).token)
+
+    def resolve_registry_auth(self, build: ImageBuild) -> Mapping[str, str] | None:
+        repository_id = build.image_repository_id
+        if not repository_id:
+            service = self.service_repository.get_service(build.service_id)
+            repository_id = service.image_repository_id if service is not None else ""
+        return self.image_registry_service.resolve_repository_runtime_auth(repository_id)
 
     def _require_buildable_service(self, project_id: str, service_id: str) -> DockerService:
         service = self._require_github_repository(project_id, service_id)

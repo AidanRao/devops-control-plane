@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_expected_business_modules_exist() -> None:
     expected = {
         "agents", "auth", "container_runtime", "deployments", "image_builds",
-        "image_registries", "projects", "services", "tasks", "terminal_sessions",
+        "image_registries", "projects", "services", "workflows", "terminal_sessions",
     }
     actual = {path.name for path in (ROOT / "app" / "modules").iterdir() if path.is_dir()}
     assert expected <= actual
@@ -59,21 +59,23 @@ def test_routes_do_not_use_an_application_wide_service_locator() -> None:
         assert "app.state.api_dependencies" not in source
 
 
-def test_celery_contract_names_remain_stable() -> None:
+def test_celery_contract_uses_one_generic_workflow_task() -> None:
     source = "\n".join(
         path.read_text(encoding="utf-8")
         for path in (ROOT / "app" / "modules").glob("*/tasks.py")
     )
     expected = {
-        "devops.run_image_build", "devops.run_deployment",
-        "devops.run_build_precheck", "devops.sync_image_registries",
+        "devops.execute_workflow", "devops.sync_image_registries",
         "devops.sample_container_resources",
     }
     assert all(name in source for name in expected)
+    assert "devops.run_image_build" not in source
+    assert "devops.run_deployment" not in source
 
 
 def test_database_table_names_remain_stable() -> None:
     from app.infrastructure.database.base import metadata
+    from app.infrastructure.database import model_registry as _model_registry
 
     expected = {
         "agents", "agent_presence", "commands", "command_results",
@@ -81,9 +83,11 @@ def test_database_table_names_remain_stable() -> None:
         "image_namespaces", "image_repositories", "image_tags", "projects",
         "project_environments", "project_networks", "services",
         "service_networks", "service_environments", "service_environment_networks",
-            "deployments", "deployment_steps", "image_builds", "image_build_steps",
-            "delivery_runs", "delivery_targets",
-            "tasks", "agent_commands", "container_resource_samples",
+            "deployments", "image_builds",
+            "delivery_runs", "delivery_targets", "delivery_leases", "agent_commands",
+            "workflow_runs", "workflow_node_runs", "workflow_node_attempts",
+            "workflow_dispatch_outbox", "execution_log_streams", "execution_log_events",
+            "container_resource_samples",
             "container_runtime_snapshots",
     }
     assert set(metadata.tables) == expected

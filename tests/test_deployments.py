@@ -5,6 +5,7 @@ import base64
 import hashlib
 import hmac
 import json
+from contextlib import nullcontext
 import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -40,7 +41,7 @@ class GitHubWebhookDeliveryTests(unittest.IsolatedAsyncioTestCase):
             branch_tracking=BranchTracking(enabled=True, operator="is", branches=["main"]),
         )
         self.created_deliveries = []
-        self.submitted_tasks = []
+        self.started_workflows = []
 
     def delivery(
         self,
@@ -80,6 +81,7 @@ class GitHubWebhookDeliveryTests(unittest.IsolatedAsyncioTestCase):
         from app.modules.image_builds.webhook import handle_github_webhook_delivery
 
         delivery_service = SimpleNamespace(
+            repository=SimpleNamespace(supersede_queued=lambda *_args, **_kwargs: []),
             service_environment_repository=SimpleNamespace(
                 list_environments=lambda _service_id: environments or [self.environment]
             ),
@@ -98,9 +100,11 @@ class GitHubWebhookDeliveryTests(unittest.IsolatedAsyncioTestCase):
             or SimpleNamespace(id="delivery-run-1"),
         )
         service_repository = SimpleNamespace(list_services=lambda: [self.service])
-        task_service = SimpleNamespace(
-            submit=lambda **kwargs: self.submitted_tasks.append(kwargs)
-            or SimpleNamespace(id="task-1")
+        workflow_launcher = SimpleNamespace(
+            unit_of_work=lambda: nullcontext(),
+            cancel=lambda *_args, **_kwargs: None,
+            start=lambda **kwargs: self.started_workflows.append(kwargs)
+            or SimpleNamespace(id="workflow-1")
         )
         body, headers = self.delivery(ref=ref, after=after)
         with patch("app.modules.image_builds.webhook.settings.GITHUB_APP_WEBHOOK_SECRET", "secret"):
@@ -109,7 +113,7 @@ class GitHubWebhookDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 headers=headers,
                 delivery_service=delivery_service,
                 service_repository=service_repository,
-                task_service=task_service,
+                workflow_launcher=workflow_launcher,
             )
 
     async def test_matching_installation_repository_and_branch_queues_delivery(self) -> None:
@@ -139,8 +143,8 @@ class GitHubWebhookDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 },
             },
         )
-        self.assertEqual(self.submitted_tasks[0]["idempotency_key"], "github:delivery-1:service-1")
-        self.assertEqual(self.submitted_tasks[0]["celery_task_name"], "devops.run_delivery")
+        self.assertEqual(self.started_workflows[0]["idempotency_key"], "github:delivery-1:service-1")
+        self.assertEqual(self.started_workflows[0]["workflow_type"], "delivery")
 
     async def test_non_matching_branch_is_skipped(self) -> None:
         branch_response = await self.handle(ref="refs/heads/feature")
@@ -290,9 +294,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             PostgresServiceEnvironmentRepository,
             PostgresServiceRepository,
         )
-        from app.modules.deployments.runner import DockerDeploymentRunner
         from app.modules.deployments.service import DeploymentService
-        from app.modules.image_builds.runner import DockerImageBuildRunner
         from app.modules.image_builds.service import ImageBuildService
         from app.modules.projects.service import (
             ProjectEnvironmentService,
@@ -356,14 +358,11 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         )
         self.executor = FakeCommandExecutor()
         self.runtime_executor = FakeRuntimeOperationExecutor()
-        self.runner = DockerDeploymentRunner(self.runtime_executor)
-        self.image_build_runner = DockerImageBuildRunner(self.executor)
         self.deployment_service = DeploymentService(
             self.deployment_repo,
             self.service_repo,
             self.service_environment_repo,
             self.project_repo,
-            self.runner,
             agent_online=lambda agent_id: agent_id == "agent-1",
             image_registry_service=self.image_registry_service,
         )
@@ -371,7 +370,6 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             self.image_build_repo,
             self.service_repo,
             self.project_repo,
-            self.image_build_runner,
             agent_online=lambda agent_id: agent_id == "agent-1",
             image_registry_service=self.image_registry_service,
         )
@@ -383,7 +381,6 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             self.image_build_repo,
             self.service_repo,
             self.project_repo,
-            self.image_build_runner,
             agent_online=lambda agent_id: agent_id == "agent-1",
             image_registry_service=self.image_registry_service,
             build_number_store=build_number_store,
@@ -1108,107 +1105,13 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(deployment.container_name, "billing_production_billing_api")
         self.assertEqual(deployment.image_tag, "v1")
 
-    async def test_build_job_persists_parent_started_at(self) -> None:
-        project, service = self.create_buildable_service()
-        build = self.image_build_service.start_build(
-            project.id,
-            service.id,
-            "main",
-            "v1",
-        )
-        build.status = "Running"
-        self.image_build_repo.save_build(build)
-
-        class SuccessfulBuildRunner:
-            started_at_seen = None
-
-            async def run(
-                runner_self,
-                running_build,
-                _service,
-                _git_token,
-                _registry_auth,
-                _record_progress,
-            ) -> None:
-                runner_self.started_at_seen = running_build.started_at
-                running_build.image_digest = "sha256:" + ("a" * 64)
-                running_build.status = "Succeeded"
-
-        runner = SuccessfulBuildRunner()
-        self.image_build_service.runner = runner
-        self.image_build_service.github_credentials = SimpleNamespace(
-            issue_repository_credential=lambda *_args: SimpleNamespace(token="token")
-        )
-        self.image_build_service.image_registry_service.resolve_tag_digest = (
-            lambda *_args: self.fail("build completion must not query the registry")
-        )
-
-        completed = await self.image_build_service.run_build_job(build.id)
-        persisted = self.image_build_repo.get_build(build.id)
-
-        self.assertIsNotNone(runner.started_at_seen)
-        self.assertIsNotNone(completed.started_at)
-        self.assertIsNotNone(completed.finished_at)
-        self.assertEqual(completed.image_digest, "sha256:" + ("a" * 64))
-        self.assertEqual(
-            persisted.started_at,
-            completed.started_at.replace(tzinfo=None),
-        )
-        self.assertEqual(
-            persisted.finished_at,
-            completed.finished_at.replace(tzinfo=None),
-        )
-
-    async def test_deployment_job_persists_parent_started_at(self) -> None:
-        project, service = self.create_service()
-        deployment = self.deployment_service.start_deployment(
-            project.id,
-            service.id,
-            "production",
-            "v1",
-        )
-        deployment.status = "Running"
-        self.deployment_repo.save_deployment(deployment)
-
-        class SuccessfulDeploymentRunner:
-            started_at_seen = None
-
-            async def run(
-                runner_self,
-                running_deployment,
-                _service,
-                _environment,
-                _registry_auth,
-                _record_progress,
-            ) -> None:
-                runner_self.started_at_seen = running_deployment.started_at
-                running_deployment.status = "Succeeded"
-
-        runner = SuccessfulDeploymentRunner()
-        self.deployment_service.runner = runner
-
-        completed = await self.deployment_service.run_deployment_job(deployment.id)
-        persisted = self.deployment_repo.get_deployment(deployment.id)
-
-        self.assertIsNotNone(runner.started_at_seen)
-        self.assertIsNotNone(completed.started_at)
-        self.assertIsNotNone(completed.finished_at)
-        self.assertEqual(
-            persisted.started_at,
-            completed.started_at.replace(tzinfo=None),
-        )
-        self.assertEqual(
-            persisted.finished_at,
-            completed.finished_at.replace(tzinfo=None),
-        )
-
-    async def test_digest_pull_failure_does_not_touch_current_container(self) -> None:
+    def test_deployment_operation_factory_pulls_by_digest_before_mutation(self) -> None:
+        from app.modules.deployments.activities import DeploymentOperationFactory
         from app.modules.deployments.domain import Deployment
 
         project, service = self.create_service()
         environment = self.service_environment_repo.get_environment(
-            service.id,
-            "production",
+            service.id, "production"
         )
         deployment = Deployment(
             id="deployment-digest",
@@ -1221,35 +1124,22 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             resolved_image="registry.example.com/billing/api:release-1",
             image_digest="sha256:" + ("d" * 64),
             image_repository_id=self.image_repository.id,
-            status="Running",
         )
-        self.runtime_executor.results = [
-            runtime_result(
-                status="Failed",
-                code="IMAGE_NOT_FOUND",
-                message="manifest missing",
+
+        operation_type, spec, persisted, timeout = (
+            DeploymentOperationFactory().image_pull(
+                deployment,
+                {"username": "robot", "password": "secret"},
             )
-        ]
-
-        await self.runner.run(deployment, service, environment)
-
-        self.assertEqual(deployment.status, "Failed")
-        self.assertEqual(
-            [
-                (
-                    item["operation_type"],
-                    item["spec"]["image"],
-                )
-                for item in self.runtime_executor.operations
-            ],
-            [
-                (
-                    "image.pull",
-                    "registry.example.com/billing/api@sha256:"
-                    + ("d" * 64),
-                )
-            ],
         )
+
+        self.assertEqual(operation_type, "image.pull")
+        self.assertEqual(
+            spec["image"],
+            "registry.example.com/billing/api@sha256:" + ("d" * 64),
+        )
+        self.assertEqual(persisted["registryAuth"]["password"], "***")
+        self.assertEqual(timeout, 300)
 
     def test_runtime_service_defaults_to_project_default_environment(self) -> None:
         project, service = self.create_service()
@@ -1506,7 +1396,7 @@ services:
             )
 
 
-    async def test_running_deployment_locks_same_agent_and_container(self) -> None:
+    async def test_unlinked_business_status_does_not_claim_an_execution_lock(self) -> None:
         project, service = self.create_service()
         self.deployment_repo.create_deployment(
             project_id=project.id,
@@ -1516,11 +1406,13 @@ services:
             container_name="billing_production_billing_api",
             image_tag="old",
             resolved_image="registry.example.com/billing/api:old",
-            status="Running",
         )
 
-        with self.assertRaisesRegex(ValueError, "deployment already running"):
-            self.deployment_service.start_deployment(project.id, service.id, "production", "new")
+        deployment = self.deployment_service.start_deployment(
+            project.id, service.id, "production", "new"
+        )
+
+        self.assertEqual(deployment.status, "Pending")
 
 
 

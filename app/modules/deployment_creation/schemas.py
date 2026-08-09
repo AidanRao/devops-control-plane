@@ -82,4 +82,4 @@ class CreateDeploymentRequest(StrictRequest):
 
 class CreateDeploymentResponse(BaseModel):
     id: str
-    taskId: str | None = None
+    workflowRunId: str

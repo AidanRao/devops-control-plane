@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -8,6 +9,9 @@ from fastapi import WebSocket
 
 from .schemas import CommandPushPayload, MetricsSnapshot
 from .service import agent_registry
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -73,13 +77,24 @@ class ConnectionManager:
 
     async def _consume_agent_commands(self, device_id: str, websocket: WebSocket) -> None:
         from ...infrastructure.database import SessionLocal
-        from ..tasks.commands import AgentCommandStore
+        from .commands import AgentCommandStore
 
         command_store = AgentCommandStore(SessionLocal)
 
         try:
             while self.active_connections.get(device_id) is websocket:
-                commands = await asyncio.to_thread(command_store.claim_pending, device_id)
+                try:
+                    commands = await asyncio.to_thread(
+                        command_store.claim_pending,
+                        device_id,
+                    )
+                except Exception:
+                    logger.exception(
+                        "agent command consumer failed; retrying: agent_id=%s",
+                        device_id,
+                    )
+                    await asyncio.sleep(1.0)
+                    continue
                 for command in commands:
                     try:
                         await websocket.send_json(
@@ -96,6 +111,10 @@ class ConnectionManager:
         except asyncio.CancelledError:
             raise
         except Exception:
+            logger.exception(
+                "agent command websocket delivery failed: agent_id=%s",
+                device_id,
+            )
             # The Agent reconnect loop and JetStream redelivery recover both the
             # connection and any command that was not acknowledged.
             if self.active_connections.get(device_id) is websocket:

@@ -2,9 +2,10 @@ FROM node:20-alpine AS frontend-builder
 
 WORKDIR /build/frontend
 
-# 先拷贝依赖清单以利用 Docker 层缓存
-COPY frontend/package*.json ./
-RUN npm install --no-audit --no-fund --loglevel=error
+
+COPY frontend/package.json frontend/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --no-audit --no-fund --loglevel=error
 
 # 构建控制台和文档站静态资源
 COPY frontend/ ./
@@ -44,5 +45,5 @@ USER app
 
 EXPOSE 8000
 
-# API、Celery worker 和 beat 共用一个容器，由轻量进程管理器统一启停。
+# API、执行 worker、监控 worker 和 beat 由轻量进程管理器分别拉起。
 CMD ["python", "-m", "app.process_manager"]

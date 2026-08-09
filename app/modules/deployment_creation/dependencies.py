@@ -2,14 +2,14 @@ from dataclasses import dataclass
 
 from fastapi import Request
 
-from ..tasks.service import TaskService
+from ..workflows.service import WorkflowLauncher
 from .service import DeploymentCreationService
 
 
 @dataclass(frozen=True)
 class DeploymentCreationDependencies:
     service: DeploymentCreationService
-    task_service: TaskService
+    workflow_launcher: WorkflowLauncher
 
 
 def get_deployment_creation_dependencies(
@@ -18,5 +18,5 @@ def get_deployment_creation_dependencies(
     container = request.app.state.container
     return DeploymentCreationDependencies(
         service=container.get(DeploymentCreationService),
-        task_service=container.get(TaskService),
+        workflow_launcher=container.get(WorkflowLauncher),
     )

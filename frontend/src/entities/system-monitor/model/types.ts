@@ -1,17 +1,19 @@
-export interface TaskBacklogByType {
+export interface WorkflowBacklogByType {
   type: string
-  pending: number
+  queued: number
   running: number
+  waiting: number
   cancelling: number
   active: number
 }
 
-export interface TaskBacklog {
-  pending: number
+export interface WorkflowBacklog {
+  queued: number
   running: number
+  waiting: number
   cancelling: number
   active: number
-  oldestPendingAt?: string | null
+  oldestQueuedAt?: string | null
   generatedAt: string
-  byType: TaskBacklogByType[]
+  byType: WorkflowBacklogByType[]
 }

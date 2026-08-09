@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from contextlib import nullcontext
 
 from app.infrastructure.github import (
     GitHubRepositoryBranch,
@@ -222,9 +223,10 @@ class DeploymentCreationTests(unittest.IsolatedAsyncioTestCase):
                     targets=[SimpleNamespace(id="target-image")],
                 )
             ),
-            task_service=SimpleNamespace(
-                submit=lambda **kwargs: submitted.append(kwargs)
-                or SimpleNamespace(id="task-image")
+            workflow_launcher=SimpleNamespace(
+                unit_of_work=lambda: nullcontext(),
+                start=lambda **kwargs: submitted.append(kwargs)
+                or SimpleNamespace(id="workflow-image")
             ),
         )
 
@@ -238,7 +240,7 @@ class DeploymentCreationTests(unittest.IsolatedAsyncioTestCase):
             dependencies,
         )
 
-        self.assertEqual(response.model_dump(), {"id": "target-image", "taskId": "task-image"})
-        self.assertEqual(submitted[0]["celery_task_name"], "devops.run_delivery")
+        self.assertEqual(response.model_dump(), {"id": "target-image", "workflowRunId": "workflow-image"})
+        self.assertEqual(submitted[0]["workflow_type"], "delivery")
         self.assertEqual(submitted[0]["resource_type"], "delivery-run")
         self.assertEqual(submitted[0]["resource_id"], "run-image")

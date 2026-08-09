@@ -88,7 +88,7 @@ describe('delivery record API', () => {
   })
 
   it('redeploys with the selected image strategy', async () => {
-    post.mockResolvedValue({ data: { id: 'target-2', taskId: 'task-1' } })
+    post.mockResolvedValue({ data: { id: 'target-2', workflowRunId: 'workflow-1' } })
 
     const result = await redeployDeliveryRecord('target/1', 'reuse_existing')
 
@@ -96,12 +96,12 @@ describe('delivery record API', () => {
       '/api/delivery-records/target%2F1/redeploy',
       { image_strategy: 'reuse_existing' },
     )
-    expect(result).toEqual({ id: 'target-2', taskId: 'task-1' })
+    expect(result).toEqual({ id: 'target-2', workflowRunId: 'workflow-1' })
   })
 
   it('loads rollback preview and submits the selected configuration strategy', async () => {
     get.mockResolvedValue({ data: { allowed: true, target: { id: 'target-1' } } })
-    post.mockResolvedValue({ data: { id: 'target-3', taskId: 'task-2' } })
+    post.mockResolvedValue({ data: { id: 'target-3', workflowRunId: 'workflow-2' } })
 
     await fetchRollbackPreview('target/1')
     const result = await rollbackDeliveryRecord('target/1', 'target')
@@ -113,7 +113,7 @@ describe('delivery record API', () => {
       '/api/delivery-records/target%2F1/rollback',
       { config_strategy: 'target' },
     )
-    expect(result).toEqual({ id: 'target-3', taskId: 'task-2' })
+    expect(result).toEqual({ id: 'target-3', workflowRunId: 'workflow-2' })
   })
 
   it('deletes a terminal delivery record', async () => {

@@ -4,6 +4,7 @@ import asyncio
 import base64
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from contextlib import nullcontext
 
 from nacl.secret import SecretBox
 import pytest
@@ -38,10 +39,83 @@ from app.shared.deployment_snapshots import (
     DeploymentSnapshotCodec,
     SnapshotEncryptionError,
 )
+from app.bootstrap.workflow_resources import PostgresWorkflowResourceLinker
+from app.modules.workflows.domain import WorkflowGraph
+from app.modules.workflows.repository import PostgresWorkflowRepository
 
 
 def snapshot_key() -> str:
     return base64.b64encode(b"k" * SecretBox.KEY_SIZE).decode("ascii")
+
+
+def attach_workflow(
+    factory,
+    resource_type: str,
+    resource_id: str,
+    *,
+    status: str = "Succeeded",
+    outcome_code: str | None = None,
+    finished_at=None,
+):
+    repository = PostgresWorkflowRepository(factory)
+    run = repository.create_run(
+        workflow_type=resource_type,
+        definition_version=1,
+        workflow_input={},
+        graph=WorkflowGraph(()),
+        resource_type=resource_type,
+        resource_id=resource_id,
+    )
+    PostgresWorkflowResourceLinker(factory).link(resource_type, resource_id, run.id)
+    if status == "Succeeded":
+        repository.complete_run(
+            run.id,
+            output={},
+            outcome_code=outcome_code or f"{resource_type.upper()}_SUCCEEDED",
+        )
+    elif status == "Failed":
+        repository.fail_run(run.id, "TEST_FAILED", "test failure")
+    if finished_at is not None:
+        from app.modules.workflows.models import workflow_runs
+        from sqlalchemy import update
+
+        with factory.begin() as session:
+            session.execute(
+                update(workflow_runs)
+                .where(workflow_runs.c.id == run.id)
+                .values(finished_at=finished_at)
+            )
+    return repository.get(run.id)
+
+
+def mark_target_ready(factory, run, *, pushed_at=None):
+    deployments = PostgresDeploymentRepository(factory)
+    target = run.targets[0]
+    deployment = deployments.create_deployment(
+        project_id=run.project_id,
+        service_id=run.service_id,
+        environment_name=target.environment_name,
+        target_agent_id="agent-1",
+        container_name=f"container-{target.id}",
+        image_tag="latest",
+        resolved_image="registry.example/api:latest",
+        image_digest="sha256:" + ("a" * 64),
+        delivery_run_id=run.id,
+    )
+    target.deployment_id = deployment.id
+    DeliveryRepository(factory).save(run)
+    completed = attach_workflow(factory, "deployment", deployment.id)
+    if pushed_at is not None:
+        with factory.begin() as session:
+            from app.modules.workflows.models import workflow_runs
+            from sqlalchemy import update
+
+            session.execute(
+                update(workflow_runs)
+                .where(workflow_runs.c.id == completed.id)
+                .values(finished_at=pushed_at)
+            )
+    return deployment
 
 
 def test_snapshot_encrypts_sensitive_values_and_public_view_masks_them():
@@ -114,7 +188,8 @@ def test_snapshot_codec_rejects_missing_or_invalid_keys():
 def test_delivery_records_are_paginated_filtered_and_status_normalized():
     engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
     metadata.create_all(engine)
-    repository = DeliveryRepository(sessionmaker(bind=engine, future=True))
+    factory = sessionmaker(bind=engine, future=True)
+    repository = DeliveryRepository(factory)
     now = datetime(2026, 7, 29, 12, 0, tzinfo=timezone.utc)
 
     older, _ = repository.create(
@@ -128,8 +203,7 @@ def test_delivery_records_are_paginated_filtered_and_status_normalized():
         service_config_snapshot={"snapshot_version": 1},
         environment_snapshots={"production": {"snapshot_version": 1}},
     )
-    older.targets[0].status = "Succeeded"
-    repository.save(older)
+    mark_target_ready(factory, older)
     assert older.github_metadata == {
         "github_user": {"login": "", "avatar_url": "", "profile_url": ""},
         "commit_author": {"name": "", "email": "", "username": ""},
@@ -353,7 +427,6 @@ def test_terminal_records_delete_per_target_and_preserve_shared_build():
         image_tag="release-42",
         resolved_image="registry.example/acme/api:release-42",
         delivery_run_id=run.id,
-        status="Succeeded",
     )
     run.image_build_id = build.id
     for target in run.targets:
@@ -366,7 +439,6 @@ def test_terminal_records_delete_per_target_and_preserve_shared_build():
             image_tag=build.image_tag,
             resolved_image=build.resolved_image,
             delivery_run_id=run.id,
-            status="Succeeded",
         )
         target.deployment_id = deployment.id
         target.status = "Succeeded"
@@ -485,8 +557,9 @@ def test_redeploy_uses_same_source_latest_settings_and_optional_existing_image()
         )
         original.status = "Succeeded"
         original.image_build_id = existing_build.id
-        original.targets[0].status = "Succeeded"
         repository.save(original)
+        mark_target_ready(factory, original)
+        attach_workflow(factory, "delivery-run", original.id)
 
         rebuilt = service.redeploy_record(
             original.targets[0].id,
@@ -531,8 +604,9 @@ def test_redeploy_uses_same_source_latest_settings_and_optional_existing_image()
             environment_names=["production"],
         )
         image_run.status = "Succeeded"
-        image_run.targets[0].status = "Succeeded"
         repository.save(image_run)
+        mark_target_ready(factory, image_run)
+        attach_workflow(factory, "delivery-run", image_run.id)
         image_redeploy = service.redeploy_record(
             image_run.targets[0].id,
             image_strategy="rebuild",
@@ -558,7 +632,7 @@ def test_redeploy_uses_same_source_latest_settings_and_optional_existing_image()
         engine.dispose()
 
 
-def test_redeploy_endpoint_enqueues_delivery_task_and_returns_target_id():
+def test_redeploy_endpoint_starts_delivery_workflow_and_returns_target_id():
     submitted: list[dict] = []
     run = SimpleNamespace(
         id="run-redeploy",
@@ -574,9 +648,10 @@ def test_redeploy_endpoint_enqueues_delivery_task_and_returns_target_id():
             else None
         )
     )
-    task_service = SimpleNamespace(
-        submit=lambda **kwargs: (
-            submitted.append(kwargs) or SimpleNamespace(id="task-redeploy")
+    workflow_launcher = SimpleNamespace(
+        unit_of_work=lambda: nullcontext(),
+        start=lambda **kwargs: (
+            submitted.append(kwargs) or SimpleNamespace(id="workflow-redeploy")
         )
     )
 
@@ -586,16 +661,16 @@ def test_redeploy_endpoint_enqueues_delivery_task_and_returns_target_id():
             RedeployDeliveryRecordRequest(image_strategy="reuse_existing"),
             SimpleNamespace(
                 delivery_service=delivery_service,
-                task_service=task_service,
+                workflow_launcher=workflow_launcher,
             ),
         ),
     )
 
     assert response.id == "target-redeploy"
-    assert response.taskId == "task-redeploy"
-    assert submitted[0]["celery_task_name"] == "devops.run_delivery"
+    assert response.workflowRunId == "workflow-redeploy"
+    assert submitted[0]["workflow_type"] == "delivery"
     assert submitted[0]["resource_id"] == "run-redeploy"
-    assert submitted[0]["payload"]["image_strategy"] == "reuse_existing"
+    assert submitted[0]["workflow_input"]["image_strategy"] == "reuse_existing"
 
 
 def test_rollback_uses_actual_running_release_validates_digest_and_selects_configuration():
@@ -688,7 +763,6 @@ def test_rollback_uses_actual_running_release_validates_digest_and_selects_confi
                 image_repository_id="repository-1",
                 commit_sha=commit_sha,
                 delivery_run_id=run.id,
-                status="Succeeded",
             )
             deployment = deployment_repository.create_deployment(
                 project_id=run.project_id,
@@ -701,16 +775,19 @@ def test_rollback_uses_actual_running_release_validates_digest_and_selects_confi
                 image_digest=digest,
                 image_repository_id="repository-1",
                 delivery_run_id=run.id,
-                status="Succeeded",
             )
             deployment.finished_at = pushed_at
             deployment_repository.save_deployment(deployment)
             run.image_build_id = build.id
             run.status = "Succeeded"
             run.targets[0].deployment_id = deployment.id
-            run.targets[0].status = "Succeeded"
             repository.save(run)
-            return run, build
+            attach_workflow(factory, "image-build", build.id)
+            attach_workflow(
+                factory, "deployment", deployment.id, finished_at=pushed_at
+            )
+            attach_workflow(factory, "delivery-run", run.id)
+            return run, build_repository.get_build(build.id)
 
         old_run, old_build = create_release(
             "delivery-old",
@@ -780,7 +857,7 @@ def test_rollback_uses_actual_running_release_validates_digest_and_selects_confi
         preview = asyncio.run(
             delivery_service.rollback_preview(old_run.targets[0].id)
         )
-        assert preview["allowed"] is True
+        assert preview["allowed"] is True, preview
         assert preview["current"]["id"] == current_run.targets[0].id
         assert preview["target"]["image_tag"] == old_build.image_tag
 
@@ -837,7 +914,7 @@ def test_rollback_uses_actual_running_release_validates_digest_and_selects_confi
         engine.dispose()
 
 
-def test_rollback_endpoint_enqueues_delivery_task_and_returns_target_id():
+def test_rollback_endpoint_starts_delivery_workflow_and_returns_target_id():
     submitted: list[dict] = []
     run = SimpleNamespace(
         id="run-rollback",
@@ -859,10 +936,11 @@ def test_rollback_endpoint_enqueues_delivery_task_and_returns_target_id():
                 delivery_service=SimpleNamespace(
                     rollback_record=rollback_record
                 ),
-                task_service=SimpleNamespace(
-                    submit=lambda **kwargs: (
+                workflow_launcher=SimpleNamespace(
+                    unit_of_work=lambda: nullcontext(),
+                    start=lambda **kwargs: (
                         submitted.append(kwargs)
-                        or SimpleNamespace(id="task-rollback")
+                        or SimpleNamespace(id="workflow-rollback")
                     )
                 ),
             ),
@@ -870,7 +948,7 @@ def test_rollback_endpoint_enqueues_delivery_task_and_returns_target_id():
     )
 
     assert response.id == "target-rollback"
-    assert response.taskId == "task-rollback"
-    assert submitted[0]["celery_task_name"] == "devops.run_delivery"
+    assert response.workflowRunId == "workflow-rollback"
+    assert submitted[0]["workflow_type"] == "delivery"
     assert submitted[0]["resource_id"] == "run-rollback"
-    assert submitted[0]["payload"]["config_strategy"] == "target"
+    assert submitted[0]["workflow_input"]["config_strategy"] == "target"

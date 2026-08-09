@@ -62,3 +62,37 @@ command_results = Table(
     Column("stderr", Text, nullable=True),
 )
 
+
+agent_commands = Table(
+    "agent_commands",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column(
+        "workflow_node_attempt_id",
+        String(64),
+        ForeignKey("workflow_node_attempts.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    ),
+    Column(
+        "log_stream_id",
+        String(64),
+        ForeignKey("execution_log_streams.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    ),
+    Column("agent_id", String(200), nullable=False, index=True),
+    Column("event", String(120), nullable=False),
+    Column("operation", String(120), nullable=False),
+    Column("payload", JSON, nullable=False, default=dict),
+    Column("encrypted_payload", Text, nullable=True),
+    Column("status", String(40), nullable=False),
+    Column("attempt", Integer, nullable=False, default=1),
+    Column("delivery_count", Integer, nullable=False, default=0),
+    Column("deadline", DateTime(timezone=True), nullable=False),
+    Column("result", JSON, nullable=False, default=dict),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Column("delivered_at", DateTime(timezone=True), nullable=True),
+    Column("finished_at", DateTime(timezone=True), nullable=True),
+)

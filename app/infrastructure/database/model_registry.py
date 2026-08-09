@@ -8,7 +8,7 @@ from ...modules.image_builds import models as image_build_models
 from ...modules.image_registries import models as image_registry_models
 from ...modules.projects import models as project_models
 from ...modules.services import models as service_models
-from ...modules.tasks import models as task_models
+from ...modules.workflows import models as workflow_models
 from ...modules.terminal_sessions import models as terminal_models
 
 __all__ = [
@@ -20,6 +20,6 @@ __all__ = [
     "project_models",
     "runtime_models",
     "service_models",
-    "task_models",
     "terminal_models",
+    "workflow_models",
 ]

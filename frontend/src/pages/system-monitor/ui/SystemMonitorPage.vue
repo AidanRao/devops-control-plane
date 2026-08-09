@@ -2,10 +2,10 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElAlert, ElButton, ElEmpty, ElTable, ElTableColumn } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { fetchTaskBacklog, type TaskBacklog } from '@/entities/system-monitor'
+import { fetchWorkflowBacklog, type WorkflowBacklog } from '@/entities/system-monitor'
 import { formatDateTime, formatRelative } from '@/shared/lib/time'
 
-const backlog = ref<TaskBacklog | null>(null)
+const backlog = ref<WorkflowBacklog | null>(null)
 const loading = ref(false)
 const error = ref('')
 let refreshTimer: number | undefined
@@ -26,7 +26,7 @@ async function load(showLoading = true) {
   if (loading.value) return
   if (showLoading) loading.value = true
   try {
-    backlog.value = await fetchTaskBacklog()
+    backlog.value = await fetchWorkflowBacklog()
     error.value = ''
   } catch (reason: any) {
     error.value = reason?.response?.data?.detail || reason?.message || '任务积压数据加载失败'
@@ -50,7 +50,7 @@ onBeforeUnmount(() => {
     <header class="page-header">
       <div>
         <h1>系统监控</h1>
-        <p>当前统一任务队列的积压概况</p>
+        <p>当前工作流执行队列的积压概况</p>
       </div>
       <ElButton :icon="Refresh" :loading="loading" @click="() => load()">刷新</ElButton>
     </header>
@@ -59,43 +59,43 @@ onBeforeUnmount(() => {
 
     <section v-if="backlog" class="metric-grid">
       <article class="metric-card metric-card-primary">
-        <span>活跃任务</span>
+        <span>活跃工作流</span>
         <strong>{{ backlog.active }}</strong>
       </article>
       <article class="metric-card">
-        <span>待处理</span>
-        <strong>{{ backlog.pending }}</strong>
+        <span>排队中</span>
+        <strong>{{ backlog.queued }}</strong>
       </article>
       <article class="metric-card">
         <span>运行中</span>
         <strong>{{ backlog.running }}</strong>
       </article>
       <article class="metric-card">
-        <span>取消中</span>
-        <strong>{{ backlog.cancelling }}</strong>
+        <span>等待中</span>
+        <strong>{{ backlog.waiting }}</strong>
       </article>
     </section>
 
     <section v-if="backlog" class="panel">
       <div class="panel-header">
         <div>
-          <h2>按任务类型</h2>
-          <p v-if="backlog.oldestPendingAt">
-            最早待处理任务：{{ formatRelative(backlog.oldestPendingAt) }}
-            （{{ formatDateTime(backlog.oldestPendingAt) }}）
+          <h2>按工作流类型</h2>
+          <p v-if="backlog.oldestQueuedAt">
+            最早排队工作流：{{ formatRelative(backlog.oldestQueuedAt) }}
+            （{{ formatDateTime(backlog.oldestQueuedAt) }}）
           </p>
-          <p v-else>当前没有待处理任务</p>
+          <p v-else>当前没有排队工作流</p>
         </div>
         <span class="updated-at">更新于 {{ formatDateTime(backlog.generatedAt) }}</span>
       </div>
 
       <ElTable v-if="backlog.byType.length" :data="backlog.byType" stripe>
-        <ElTableColumn label="任务类型" min-width="180">
+        <ElTableColumn label="工作流类型" min-width="180">
           <template #default="scope">{{ taskTypeLabel(scope.row.type) }}</template>
         </ElTableColumn>
-        <ElTableColumn prop="pending" label="待处理" width="110" />
+        <ElTableColumn prop="queued" label="排队中" width="110" />
         <ElTableColumn prop="running" label="运行中" width="110" />
-        <ElTableColumn prop="cancelling" label="取消中" width="110" />
+        <ElTableColumn prop="waiting" label="等待中" width="110" />
         <ElTableColumn prop="active" label="活跃总数" width="110" />
       </ElTable>
       <ElEmpty v-else description="当前没有活跃任务" :image-size="72" />

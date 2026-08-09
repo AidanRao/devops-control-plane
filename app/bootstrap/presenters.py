@@ -18,7 +18,6 @@ from ..modules.image_builds.schemas import *
 from ..modules.image_registries.schemas import *
 from ..modules.projects.schemas import *
 from ..modules.services.schemas import *
-from ..modules.tasks.schemas import *
 from ..modules.terminal_sessions.schemas import *
 from ..modules.services.service import parse_compose_service_config
 from ..modules.image_registries.domain import NamespaceNotEmptyError, RepositoryInUseError
@@ -292,7 +291,7 @@ def _map_registry_client_error(exc: RegistryClientError) -> HTTPException:
     return HTTPException(status_code=502, detail=str(exc))
 
 
-def _deployment_view(deployment) -> DeploymentView:
+def _deployment_view(deployment, *, workflow_run_id: str | None = None) -> DeploymentView:
     return DeploymentView(
         id=deployment.id,
         project_id=deployment.project_id,
@@ -305,28 +304,8 @@ def _deployment_view(deployment) -> DeploymentView:
         image_digest=deployment.image_digest,
         image_repository_id=deployment.image_repository_id,
         delivery_run_id=deployment.delivery_run_id,
+        workflow_run_id=workflow_run_id,
         status=deployment.status,
-        steps=[
-            {
-                "id": step.id,
-                "deployment_id": step.deployment_id,
-                "name": step.name,
-                "status": step.status,
-                "command": step.command,
-                "stdout": step.stdout,
-                "stderr": step.stderr,
-                "operation_id": step.operation_id,
-                "operation_type": step.operation_type,
-                "operation_spec": step.operation_spec,
-                "result_code": step.result_code,
-                "result_message": step.result_message,
-                "result_details": step.result_details,
-                "started_at": step.started_at,
-                "finished_at": step.finished_at,
-                "exit_code": step.exit_code,
-            }
-            for step in deployment.steps
-        ],
         created_at=deployment.created_at,
         updated_at=deployment.updated_at,
         started_at=deployment.started_at,
@@ -334,7 +313,7 @@ def _deployment_view(deployment) -> DeploymentView:
     )
 
 
-def _image_build_view(build) -> ImageBuildView:
+def _image_build_view(build, *, workflow_run_id: str | None = None) -> ImageBuildView:
     return ImageBuildView(
         id=build.id,
         project_id=build.project_id,
@@ -356,22 +335,8 @@ def _image_build_view(build) -> ImageBuildView:
         trigger_ref=build.trigger_ref,
         trigger_payload=build.trigger_payload,
         delivery_run_id=build.delivery_run_id,
+        workflow_run_id=workflow_run_id,
         status=build.status,
-        steps=[
-            {
-                "id": step.id,
-                "build_id": step.build_id,
-                "name": step.name,
-                "status": step.status,
-                "command": step.command,
-                "stdout": step.stdout,
-                "stderr": step.stderr,
-                "started_at": step.started_at,
-                "finished_at": step.finished_at,
-                "exit_code": step.exit_code,
-            }
-            for step in build.steps
-        ],
         created_at=build.created_at,
         updated_at=build.updated_at,
         started_at=build.started_at,

@@ -29,7 +29,6 @@ class DeploymentService:
         service_repository: ServiceRepository,
         service_environment_repository: ServiceEnvironmentRepository,
         project_repository: ProjectRepository,
-        runner,
         agent_online: Callable[[str], bool],
         image_registry_service: ImageRegistryService,
     ) -> None:
@@ -37,7 +36,6 @@ class DeploymentService:
         self.service_repository = service_repository
         self.service_environment_repository = service_environment_repository
         self.project_repository = project_repository
-        self.runner = runner
         self.agent_online = agent_online
         self.image_registry_service = image_registry_service
 
@@ -148,23 +146,11 @@ class DeploymentService:
             delivery_run_id=delivery_run_id,
             service_config_snapshot=service_config_snapshot,
             environment_config_snapshot=environment_config_snapshot,
-            status="Pending",
         )
         self.repository.save_deployment(deployment)
         return deployment
 
-    async def run_deployment_job(self, deployment_id: str) -> Deployment:
-        deployment = self.repository.get_deployment(deployment_id)
-        if deployment is None:
-            raise KeyError("deployment not found")
-        if deployment.status != "Running":
-            return deployment
-
-        if deployment.started_at is None:
-            deployment.started_at = utcnow()
-            deployment.updated_at = deployment.started_at
-            self.repository.save_deployment(deployment)
-
+    def execution_configuration(self, deployment: Deployment):
         if (
             deployment.service_config_snapshot
             and deployment.environment_config_snapshot
@@ -181,30 +167,11 @@ class DeploymentService:
                 deployment.environment_name,
             )
         if service is None or service_environment is None:
-            deployment.status = "Failed"
-            deployment.finished_at = utcnow()
-            deployment.updated_at = deployment.finished_at
-            self.repository.save_deployment(deployment)
-            return deployment
+            raise ValueError("deployment configuration is unavailable")
         registry_auth = self.image_registry_service.resolve_repository_runtime_auth(
             deployment.image_repository_id
         )
-        try:
-            await self.runner.run(
-                deployment,
-                service,
-                service_environment,
-                registry_auth,
-                self.repository.save_deployment,
-            )
-        except Exception:
-            deployment.status = "Failed"
-            raise
-        finally:
-            deployment.finished_at = utcnow()
-            deployment.updated_at = deployment.finished_at
-            self.repository.save_deployment(deployment)
-        return deployment
+        return service, service_environment, registry_auth
 
     @staticmethod
     def _snapshot_codec() -> DeploymentSnapshotCodec:

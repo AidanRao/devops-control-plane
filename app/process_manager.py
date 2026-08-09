@@ -26,11 +26,11 @@ def _migration_command() -> list[str]:
 
 def _commands() -> list[list[str]]:
     port = os.getenv("PORT", "8000")
-    # This project intentionally co-locates API, Worker and Beat in one small
-    # deployment container.  A prefork concurrency of four briefly creates six
-    # Python processes and can make the kernel OOM-kill the Worker parent on
-    # low-memory hosts.  Operators can opt in to more workers explicitly.
+    # Keep build execution, low-priority monitoring, and scheduling in
+    # separate processes. A slow sampler must never occupy the one worker that
+    # advances a delivery or build.
     concurrency = os.getenv("CELERY_WORKER_CONCURRENCY", "1")
+    monitoring_concurrency = os.getenv("CELERY_MONITORING_WORKER_CONCURRENCY", "1")
     api_command = [
         sys.executable,
         "-m",
@@ -45,6 +45,7 @@ def _commands() -> list[list[str]]:
         api_command.append("--reload")
     return [
         api_command,
+        [sys.executable, "-m", "app.workflow_dispatcher"],
         [
             sys.executable,
             "-m",
@@ -52,9 +53,29 @@ def _commands() -> list[list[str]]:
             "-A",
             "app.celery_app:celery_app",
             "worker",
-            "--beat",
             "--loglevel=INFO",
+            "--queues=execution",
             f"--concurrency={concurrency}",
+        ],
+        [
+            sys.executable,
+            "-m",
+            "celery",
+            "-A",
+            "app.celery_app:celery_app",
+            "worker",
+            "--loglevel=INFO",
+            "--queues=monitoring",
+            f"--concurrency={monitoring_concurrency}",
+        ],
+        [
+            sys.executable,
+            "-m",
+            "celery",
+            "-A",
+            "app.celery_app:celery_app",
+            "beat",
+            "--loglevel=INFO",
         ],
     ]
 

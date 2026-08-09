@@ -5,14 +5,14 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from ..infrastructure.database import SessionLocal
-from .task_reconciliation import reconcile_persisted_tasks
+from .workflow_reconciliation import reconcile_persisted_workflows
 
 
 @asynccontextmanager
 async def application_lifespan(app: FastAPI):
     """Initialize process resources and reliably close the DI container."""
 
-    reconcile_persisted_tasks(SessionLocal)
+    reconcile_persisted_workflows(SessionLocal)
     try:
         yield
     finally:

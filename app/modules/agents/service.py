@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 
 from .models import agent_presence
-from ..tasks.domain import utcnow
+from ...shared.utils import utcnow
 
 
 class AgentPresenceRepository:
@@ -155,4 +155,3 @@ def update_result(task_uuid: str, agent_id: str, result: CommandResultSummary) -
 
 def list_commands_for_agent(device_id: str) -> List[AgentCommandHistoryItem]:
     return command_store.list_commands_for_agent(device_id)
-

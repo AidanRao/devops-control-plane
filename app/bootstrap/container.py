@@ -14,14 +14,30 @@ from ..modules.image_registries.repository import PostgresImageRegistryRepositor
 from ..modules.agents.runtime_operations import (
     RuntimeOperationService,
 )
-from ..modules.tasks.commands import DurableAgentCommandStore
-from ..modules.tasks.repository import PostgresTaskRepository
-from ..modules.tasks.service import TaskService
+from ..modules.agents.commands import DurableAgentCommandStore
+from ..modules.workflows.dispatcher import WorkflowOutboxDispatcher
+from ..modules.workflows.engine import WorkflowEngine
+from ..modules.workflows.registry import WorkflowRegistry
+from ..modules.workflows.repository import PostgresWorkflowRepository
+from ..modules.workflows.service import WorkflowLauncher
+from ..modules.workflows.activities import AgentActivityLauncher
+from .workflow_resources import PostgresWorkflowResourceLinker
+from ..modules.image_builds.workflow import (
+    BuildPrecheckWorkflowDefinition,
+    BuildPrecheckWorkflowHandler,
+    ImageBuildWorkflowDefinition,
+    ImageBuildWorkflowHandler,
+)
+from ..modules.deployments.workflow import DeployWorkflowDefinition, DeployWorkflowHandler
+from ..modules.deliveries.workflow import (
+    DeliveryDeployChildHandler,
+    DeliveryWorkflowDefinition,
+    DeliveryWorkflowHandler,
+)
 from ..modules.container_runtime.history import PostgresContainerResourceHistoryStore
 from ..modules.container_runtime.service import ContainerRuntimeService
 from ..modules.container_runtime.snapshots import PostgresContainerRuntimeSnapshotStore
 from ..infrastructure.github import GitHubAppClient
-from ..modules.image_builds.prechecks import BuildPrecheckService, InMemoryBuildPrecheckStore
 from ..infrastructure.redis import BuildNumberStore, RedisBuildNumberStore, UnavailableBuildNumberStore
 from ..modules.deployments.repository import PostgresDeploymentRepository
 from ..modules.deliveries.repository import DeliveryRepository
@@ -36,8 +52,6 @@ from ..modules.services.repository import (
     PostgresServiceRepository,
 )
 from ..infrastructure.agent_execution import DurableAgentCommandExecutor
-from ..modules.deployments.runner import DockerDeploymentRunner
-from ..modules.image_builds.runner import DockerImageBuildRunner
 from ..modules.deployments.service import DeploymentService
 from ..modules.deployment_creation.service import DeploymentCreationService
 from ..modules.deliveries.service import DeliveryService
@@ -114,10 +128,6 @@ class ApplicationProvider(Provider):
         return PostgresImageRegistryRepository(factory)
 
     @provide
-    def task_repository(self, factory: sessionmaker) -> PostgresTaskRepository:
-        return PostgresTaskRepository(factory)
-
-    @provide
     def command_store(self, factory: sessionmaker) -> DurableAgentCommandStore:
         return DurableAgentCommandStore(factory)
 
@@ -136,10 +146,6 @@ class ApplicationProvider(Provider):
         self, factory: sessionmaker
     ) -> PostgresContainerRuntimeSnapshotStore:
         return PostgresContainerRuntimeSnapshotStore(factory)
-
-    @provide
-    def precheck_store(self) -> InMemoryBuildPrecheckStore:
-        return InMemoryBuildPrecheckStore()
 
     @provide
     def project_service(
@@ -212,14 +218,6 @@ class ApplicationProvider(Provider):
         )
 
     @provide
-    def deployment_runner(self, service: RuntimeOperationService) -> DockerDeploymentRunner:
-        return DockerDeploymentRunner(service)
-
-    @provide
-    def image_build_runner(self, executor: DurableAgentCommandExecutor) -> DockerImageBuildRunner:
-        return DockerImageBuildRunner(executor)
-
-    @provide
     def github_app_client(self, app_settings: Settings) -> GitHubAppClient:
         return GitHubAppClient(
             app_settings.GITHUB_APP_ID,
@@ -238,22 +236,6 @@ class ApplicationProvider(Provider):
             decode_responses=True,
         )
         return RedisBuildNumberStore(client)
-
-    @provide
-    def build_precheck_service(
-        self,
-        store: InMemoryBuildPrecheckStore,
-        executor: DurableAgentCommandExecutor,
-        github_client: GitHubAppClient,
-        session_factory: sessionmaker,
-    ) -> BuildPrecheckService:
-        return BuildPrecheckService(
-            store,
-            executor,
-            agent_exists=self._agent_exists,
-            agent_online=self._agent_online(session_factory),
-            github_credentials=github_client,
-        )
 
     @provide
     def container_runtime_service(
@@ -283,7 +265,6 @@ class ApplicationProvider(Provider):
         service_repository: PostgresServiceRepository,
         service_environment_repository: PostgresServiceEnvironmentRepository,
         project_repository: PostgresProjectRepository,
-        runner: DockerDeploymentRunner,
         image_registry_service: ImageRegistryService,
         session_factory: sessionmaker,
     ) -> DeploymentService:
@@ -292,7 +273,6 @@ class ApplicationProvider(Provider):
             service_repository,
             service_environment_repository,
             project_repository,
-            runner,
             agent_online=self._agent_online(session_factory),
             image_registry_service=image_registry_service,
         )
@@ -303,7 +283,6 @@ class ApplicationProvider(Provider):
         repository: PostgresImageBuildRepository,
         service_repository: PostgresServiceRepository,
         project_repository: PostgresProjectRepository,
-        runner: DockerImageBuildRunner,
         image_registry_service: ImageRegistryService,
         github_client: GitHubAppClient,
         build_number_store: BuildNumberStore,
@@ -313,7 +292,6 @@ class ApplicationProvider(Provider):
             repository,
             service_repository,
             project_repository,
-            runner,
             agent_online=self._agent_online(session_factory),
             image_registry_service=image_registry_service,
             github_credentials=github_client,
@@ -357,12 +335,88 @@ class ApplicationProvider(Provider):
         )
 
     @provide
-    def task_service(
+    def workflow_repository(self, factory: sessionmaker) -> PostgresWorkflowRepository:
+        return PostgresWorkflowRepository(
+            factory,
+            log_max_chars=self._settings.COMMAND_OUTPUT_MAX_CHARS,
+        )
+
+    @provide
+    def workflow_registry(
         self,
-        repository: PostgresTaskRepository,
+        image_build_service: ImageBuildService,
+        deployment_service: DeploymentService,
+        delivery_service: DeliveryService,
+        workflow_repository: PostgresWorkflowRepository,
+        command_store: DurableAgentCommandStore,
+        github_client: GitHubAppClient,
+        session_factory: sessionmaker,
+    ) -> WorkflowRegistry:
+        activities = AgentActivityLauncher(command_store)
+        registry = WorkflowRegistry()
+        registry.register_definition(ImageBuildWorkflowDefinition())
+        registry.register_definition(DeployWorkflowDefinition())
+        registry.register_definition(DeliveryWorkflowDefinition())
+        registry.register_definition(BuildPrecheckWorkflowDefinition())
+        registry.register_handler(
+            "image-build.step", ImageBuildWorkflowHandler(image_build_service, activities)
+        )
+        registry.register_handler(
+            "deployment.step", DeployWorkflowHandler(deployment_service, activities)
+        )
+        registry.register_handler(
+            "delivery.step",
+            DeliveryWorkflowHandler(delivery_service, workflow_repository),
+        )
+        registry.register_handler(
+            "delivery.deploy-child", DeliveryDeployChildHandler()
+        )
+        registry.register_handler(
+            "build-precheck.step",
+            BuildPrecheckWorkflowHandler(
+                activities,
+                agent_exists=self._agent_exists,
+                agent_online=self._agent_online(session_factory),
+                github_credentials=github_client,
+            ),
+        )
+        return registry
+
+    @provide
+    def workflow_launcher(
+        self,
+        repository: PostgresWorkflowRepository,
+        registry: WorkflowRegistry,
+        factory: sessionmaker,
+    ) -> WorkflowLauncher:
+        return WorkflowLauncher(
+            repository,
+            registry,
+            PostgresWorkflowResourceLinker(factory),
+        )
+
+    @provide
+    def workflow_engine(
+        self,
+        repository: PostgresWorkflowRepository,
+        registry: WorkflowRegistry,
+        launcher: WorkflowLauncher,
+        command_store: DurableAgentCommandStore,
+    ) -> WorkflowEngine:
+        return WorkflowEngine(
+            repository,
+            registry,
+            launcher,
+            external_execution_canceller=command_store,
+        )
+
+    @provide
+    def workflow_outbox_dispatcher(
+        self,
+        repository: PostgresWorkflowRepository,
         celery: Celery,
-    ) -> TaskService:
-        return TaskService(repository, celery)
+    ) -> WorkflowOutboxDispatcher:
+        return WorkflowOutboxDispatcher(repository, celery)
 
     @staticmethod
     def _agent_exists(agent_id: str) -> bool:

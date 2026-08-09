@@ -3,11 +3,13 @@ from __future__ import annotations
 import uuid
 from typing import List, Optional, Protocol
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select, update
 
-from .domain import Deployment, DeploymentStep
-from .models import deployment_steps, deployments
+from .domain import Deployment
+from .models import deployments
+from ..workflows.models import workflow_runs
 from ...shared.utils import utcnow
+from ...shared.transaction_context import read_session_scope, transaction_scope
 
 class DeploymentRepository(Protocol):
     def list_deployments(
@@ -38,7 +40,6 @@ class DeploymentRepository(Protocol):
         delivery_run_id: Optional[str] = None,
         service_config_snapshot: Optional[dict] = None,
         environment_config_snapshot: Optional[dict] = None,
-        status: str = "Pending",
     ) -> Deployment:
         ...
 
@@ -62,12 +63,12 @@ class PostgresDeploymentRepository:
             stmt = stmt.where(deployments.c.service_id == service_id)
         if environment_name is not None:
             stmt = stmt.where(deployments.c.environment_name == environment_name)
-        with self.session_factory() as session:
+        with read_session_scope(self.session_factory) as session:
             rows = session.execute(stmt).mappings().all()
             return [self._deployment_with_steps(session, row) for row in rows]
 
     def get_deployment(self, deployment_id: str) -> Optional[Deployment]:
-        with self.session_factory() as session:
+        with read_session_scope(self.session_factory) as session:
             row = session.execute(
                 select(deployments).where(deployments.c.id == deployment_id)
             ).mappings().first()
@@ -75,12 +76,8 @@ class PostgresDeploymentRepository:
 
     def save_deployment(self, deployment: Deployment) -> Deployment:
         deployment.updated_at = utcnow()
-        with self.session_factory.begin() as session:
-            session.execute(delete(deployment_steps).where(deployment_steps.c.deployment_id == deployment.id))
-            session.execute(delete(deployments).where(deployments.c.id == deployment.id))
-            session.execute(
-                deployments.insert().values(
-                    id=deployment.id,
+        with transaction_scope(self.session_factory) as session:
+            values = dict(
                     project_id=deployment.project_id,
                     service_id=deployment.service_id,
                     environment_name=deployment.environment_name,
@@ -93,33 +90,22 @@ class PostgresDeploymentRepository:
                     delivery_run_id=deployment.delivery_run_id,
                     service_config_snapshot=dict(deployment.service_config_snapshot),
                     environment_config_snapshot=dict(deployment.environment_config_snapshot),
-                    status=deployment.status,
+                    workflow_run_id=deployment.workflow_run_id,
                     created_at=deployment.created_at,
                     updated_at=deployment.updated_at,
-                    started_at=deployment.started_at,
-                    finished_at=deployment.finished_at,
-                )
             )
-            for index, step in enumerate(deployment.steps):
+            existing = session.scalar(
+                select(deployments.c.id).where(deployments.c.id == deployment.id)
+            )
+            if existing is None:
                 session.execute(
-                    deployment_steps.insert().values(
-                        id=step.id,
-                        deployment_id=deployment.id,
-                        name=step.name,
-                        status=step.status,
-                        command=step.command,
-                        stdout=step.stdout,
-                        stderr=step.stderr,
-                        operation_id=step.operation_id,
-                        operation_type=step.operation_type,
-                        operation_spec=step.operation_spec,
-                        result_code=step.result_code,
-                        result_message=step.result_message,
-                        result_details=step.result_details,
-                        started_at=step.started_at,
-                        finished_at=step.finished_at,
-                        exit_code=step.exit_code,
-                    )
+                    deployments.insert().values(id=deployment.id, **values)
+                )
+            else:
+                session.execute(
+                    update(deployments)
+                    .where(deployments.c.id == deployment.id)
+                    .values(**values)
                 )
         return deployment
 
@@ -137,7 +123,6 @@ class PostgresDeploymentRepository:
         delivery_run_id: Optional[str] = None,
         service_config_snapshot: Optional[dict] = None,
         environment_config_snapshot: Optional[dict] = None,
-        status: str = "Pending",
     ) -> Deployment:
         deployment = Deployment(
             id=str(uuid.uuid4()),
@@ -153,26 +138,29 @@ class PostgresDeploymentRepository:
             delivery_run_id=delivery_run_id,
             service_config_snapshot=dict(service_config_snapshot or {}),
             environment_config_snapshot=dict(environment_config_snapshot or {}),
-            status=status,
         )
         return self.save_deployment(deployment)
 
     def find_active(self, target_agent_id: str, container_name: str) -> Optional[Deployment]:
-        with self.session_factory() as session:
+        with read_session_scope(self.session_factory) as session:
             row = session.execute(
                 select(deployments)
+                .join(
+                    workflow_runs,
+                    deployments.c.workflow_run_id == workflow_runs.c.id,
+                )
                 .where(deployments.c.target_agent_id == target_agent_id)
                 .where(deployments.c.container_name == container_name)
-                .where(deployments.c.status.in_(["Pending", "Running"]))
+                .where(
+                    workflow_runs.c.status.in_(
+                        ["Queued", "Running", "Waiting", "Cancelling"]
+                    )
+                )
             ).mappings().first()
             return self._deployment_with_steps(session, row) if row else None
 
     def _deployment_with_steps(self, session, row) -> Deployment:
-        step_rows = session.execute(
-            select(deployment_steps)
-            .where(deployment_steps.c.deployment_id == row["id"])
-            .order_by(deployment_steps.c.started_at, deployment_steps.c.name)
-        ).mappings().all()
+        execution = self._execution(session, row.get("workflow_run_id"))
         return Deployment(
             id=row["id"],
             project_id=row["project_id"],
@@ -189,30 +177,29 @@ class PostgresDeploymentRepository:
             environment_config_snapshot=dict(
                 row.get("environment_config_snapshot") or {}
             ),
-            status=row["status"],
-            steps=[self._step(step_row) for step_row in step_rows],
+            workflow_run_id=row.get("workflow_run_id"),
+            status=self._status(execution),
+            steps=[],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
-            started_at=row["started_at"],
-            finished_at=row["finished_at"],
+            started_at=execution.get("started_at") if execution else None,
+            finished_at=execution.get("finished_at") if execution else None,
         )
 
-    def _step(self, row) -> DeploymentStep:
-        return DeploymentStep(
-            id=row["id"],
-            deployment_id=row["deployment_id"],
-            name=row["name"],
-            status=row["status"],
-            command=row["command"] or "",
-            stdout=row["stdout"] or "",
-            stderr=row["stderr"] or "",
-            operation_id=row.get("operation_id") or "",
-            operation_type=row.get("operation_type") or "",
-            operation_spec=dict(row.get("operation_spec") or {}),
-            result_code=row.get("result_code") or "",
-            result_message=row.get("result_message") or "",
-            result_details=dict(row.get("result_details") or {}),
-            started_at=row["started_at"],
-            finished_at=row["finished_at"],
-            exit_code=row["exit_code"],
-        )
+    @staticmethod
+    def _execution(session, workflow_run_id: str | None) -> dict:
+        if not workflow_run_id:
+            return {}
+        row = session.execute(
+            select(workflow_runs).where(workflow_runs.c.id == workflow_run_id)
+        ).mappings().one_or_none()
+        return dict(row or {})
+
+    @staticmethod
+    def _status(execution: dict) -> str:
+        status = str(execution.get("status") or "")
+        if status == "Queued":
+            return "Pending"
+        if status in {"Running", "Waiting", "Cancelling"}:
+            return "Running"
+        return status or "Pending"

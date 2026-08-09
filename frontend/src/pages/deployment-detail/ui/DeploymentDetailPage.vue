@@ -11,12 +11,24 @@ import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
 import { fetchDeployment, type Deployment } from '@/entities/deployment'
 import StepDetailPanel from '@/entities/deployment/ui/StepDetailPanel.vue'
 import StepNode from '@/entities/deployment/ui/StepNode.vue'
+import { useWorkflowExecution } from '@/entities/workflow'
 
 const props = defineProps<{ deploymentId: string }>()
 const router = useRouter()
 const deployment = ref<Deployment | null>(null)
 const loading = ref(false)
 const activeStepIndex = ref<number | null>(null)
+const workflow = useWorkflowExecution(() => deployment.value?.workflow_run_id || null)
+const workflowSteps = computed(() => workflow.nodes.value.map(node => ({
+  id: node.id,
+  name: node.key,
+  status: node.status,
+  exit_code: node.status === 'Succeeded' ? 0 : node.status === 'Failed' ? 1 : null,
+  stdout: workflow.nodeLog(node),
+  stderr: node.error_message || '',
+  started_at: node.started_at,
+  finished_at: node.finished_at,
+})))
 let pollingTimer: number | undefined
 
 function isActiveStatus(status: string): boolean {
@@ -79,8 +91,8 @@ function handleStepClick(index: number) {
 }
 
 const activeStep = computed(() => {
-  if (activeStepIndex.value === null || !deployment.value) return null
-  return deployment.value.steps[activeStepIndex.value] || null
+  if (activeStepIndex.value === null) return null
+  return workflowSteps.value[activeStepIndex.value] || null
 })
 
 onMounted(load)
@@ -139,15 +151,15 @@ onBeforeUnmount(stopPolling)
 
     <section class="panel">
       <div class="panel-title">执行步骤</div>
-      <div v-if="deployment && deployment.steps.length > 0" class="steps-wrapper">
+      <div v-if="workflowSteps.length > 0" class="steps-wrapper">
         <div class="steps-scroll-container">
           <div class="steps-grid">
             <StepNode
-              v-for="(step, index) in deployment.steps"
+              v-for="(step, index) in workflowSteps"
               :key="step.id"
               :step="step"
               :index="index"
-              :total="deployment.steps.length"
+              :total="workflowSteps.length"
               :is-active="activeStepIndex === index"
               @click="handleStepClick(index)"
             />

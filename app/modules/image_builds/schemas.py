@@ -10,19 +10,6 @@ class CreateImageBuildRequest(BaseModel):
     tag_mode: Literal["Auto", "Manual"] = "Auto"
     commit_sha: str = Field(default="", max_length=80)
 
-class ImageBuildStepView(BaseModel):
-    id: str
-    build_id: str
-    name: str
-    status: str
-    command: str = ""
-    stdout: str = ""
-    stderr: str = ""
-    started_at: Optional[datetime] = None
-    finished_at: Optional[datetime] = None
-    exit_code: Optional[int] = None
-
-
 class ImageBuildView(BaseModel):
     id: str
     project_id: str
@@ -44,8 +31,8 @@ class ImageBuildView(BaseModel):
     trigger_ref: str = ""
     trigger_payload: dict = Field(default_factory=dict)
     delivery_run_id: Optional[str] = None
+    workflow_run_id: Optional[str] = None
     status: str
-    steps: List[ImageBuildStepView] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
     started_at: Optional[datetime] = None
@@ -94,13 +81,13 @@ class BuildPrecheckRequest(BaseModel):
 
 class BuildPrecheckItemView(BaseModel):
     key: str
-    status: str
+    status: Literal["Pending", "Running", "Succeeded", "Failed", "Skipped"]
     message: str = ""
 
 
 class BuildPrecheckGroupView(BaseModel):
     key: str
-    status: str
+    status: Literal["Pending", "Running", "Succeeded", "Failed"]
     items: List[BuildPrecheckItemView]
 
 
@@ -118,6 +105,6 @@ class BuildPrecheckInputView(BaseModel):
 
 class BuildPrecheckView(BaseModel):
     id: str
-    status: str
+    status: Literal["Pending", "Running", "Succeeded", "Failed"]
     input: BuildPrecheckInputView
     groups: List[BuildPrecheckGroupView]

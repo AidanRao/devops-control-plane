@@ -9,6 +9,7 @@ export interface PageResponse<T> {
   page_size: number
 }
 
-export interface CreatedTask {
+export interface CreatedWorkflow {
   id: string
+  workflowRunId: string
 }
