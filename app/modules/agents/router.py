@@ -36,7 +36,13 @@ async def create_command_endpoint(body: CreateCommandRequest,
     MVP 中不区分目标 Agent，仅做简单广播。
     """
 
-    task_uuid = deps.create_command(body)
+    online_agents = set(deps.connection_manager.active_connections)
+    targets = (
+        [target for target in body.targets if target in online_agents]
+        if body.targets
+        else sorted(online_agents)
+    )
+    task_uuid = deps.create_command(body, targets)
 
     payload = CommandPushPayload(
         task_uuid=task_uuid,
@@ -47,7 +53,7 @@ async def create_command_endpoint(body: CreateCommandRequest,
     )
 
     # 广播给所有在线 Agent。
-    await deps.connection_manager.broadcast_command(payload)
+    await deps.connection_manager.broadcast_command(payload, targets)
 
     return CreateCommandResponse(task_uuid=task_uuid)
 
@@ -215,6 +221,5 @@ async def delete_terminal_session(
         deps.terminal_sessions.mark_closed(session_id, exit_code=None, reason="agent_offline")
 
     return DeleteTerminalSessionResponse(ok=True)
-
 
 

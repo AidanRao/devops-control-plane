@@ -157,7 +157,6 @@ async def create_project_network_endpoint(
         result = deps.project_network_service.create_network(
             project_id,
             body.name,
-            body.docker_name or None,
         )
         items = result if isinstance(result, list) else [result]
         return ProjectNetworksResponse(items=[_project_network_view(item) for item in items])
@@ -178,7 +177,6 @@ async def update_project_network_endpoint(
                 project_id,
                 network_id,
                 body.name,
-                body.docker_name,
             )
         )
     except (KeyError, ValueError) as exc:
@@ -195,7 +193,6 @@ async def delete_project_network_endpoint(project_id: str, network_id: str,
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
     return {"ok": True}
-
 
 
 

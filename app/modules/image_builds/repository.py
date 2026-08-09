@@ -7,6 +7,7 @@ from sqlalchemy import func, select, update
 
 from .domain import ImageBuild
 from .models import image_builds
+from ..services.models import services
 from ..workflows.models import workflow_runs
 from ...shared.utils import utcnow
 from ...shared.transaction_context import read_session_scope, transaction_scope
@@ -79,9 +80,13 @@ class PostgresImageBuildRepository:
         offset: int = 0,
         limit: Optional[int] = None,
     ) -> List[ImageBuild]:
-        stmt = select(image_builds).order_by(image_builds.c.created_at.desc())
+        stmt = (
+            select(image_builds, services.c.project_id.label("project_id"))
+            .join(services, image_builds.c.service_id == services.c.id)
+            .order_by(image_builds.c.created_at.desc())
+        )
         if project_id is not None:
-            stmt = stmt.where(image_builds.c.project_id == project_id)
+            stmt = stmt.where(services.c.project_id == project_id)
         if service_id is not None:
             stmt = stmt.where(image_builds.c.service_id == service_id)
         if offset:
@@ -97,9 +102,11 @@ class PostgresImageBuildRepository:
         project_id: Optional[str] = None,
         service_id: Optional[str] = None,
     ) -> int:
-        stmt = select(func.count()).select_from(image_builds)
+        stmt = select(func.count()).select_from(
+            image_builds.join(services, image_builds.c.service_id == services.c.id)
+        )
         if project_id is not None:
-            stmt = stmt.where(image_builds.c.project_id == project_id)
+            stmt = stmt.where(services.c.project_id == project_id)
         if service_id is not None:
             stmt = stmt.where(image_builds.c.service_id == service_id)
         with read_session_scope(self.session_factory) as session:
@@ -108,7 +115,9 @@ class PostgresImageBuildRepository:
     def get_build(self, build_id: str) -> Optional[ImageBuild]:
         with read_session_scope(self.session_factory) as session:
             row = session.execute(
-                select(image_builds).where(image_builds.c.id == build_id)
+                select(image_builds, services.c.project_id.label("project_id"))
+                .join(services, image_builds.c.service_id == services.c.id)
+                .where(image_builds.c.id == build_id)
             ).mappings().first()
             return self._build_with_steps(session, row) if row else None
 
@@ -116,7 +125,6 @@ class PostgresImageBuildRepository:
         build.updated_at = utcnow()
         with transaction_scope(self.session_factory) as session:
             values = {
-                "project_id": build.project_id,
                 "service_id": build.service_id,
                 "agent_id": build.agent_id,
                 "git_repository": build.git_repository,
@@ -208,7 +216,8 @@ class PostgresImageBuildRepository:
     def find_active(self, agent_id: str, service_id: str) -> Optional[ImageBuild]:
         with read_session_scope(self.session_factory) as session:
             row = session.execute(
-                select(image_builds)
+                select(image_builds, services.c.project_id.label("project_id"))
+                .join(services, image_builds.c.service_id == services.c.id)
                 .join(
                     workflow_runs,
                     image_builds.c.workflow_run_id == workflow_runs.c.id,

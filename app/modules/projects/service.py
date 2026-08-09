@@ -158,38 +158,34 @@ class ProjectNetworkService:
             return None
         return network
 
-    def create_network(self, project_id: str, name: str, docker_name: str | None = None):
+    def create_network(self, project_id: str, name: str) -> ProjectNetwork:
         project = self._require_project(project_id)
-        if docker_name is not None:
-            network = ProjectNetwork(
-                id=str(uuid.uuid4()),
-                project_id=project_id,
-                name=self._clean_name(name),
-                docker_name=self._clean_docker_name(docker_name),
-                environment_name="production",
-                driver="bridge",
-            )
-            self._ensure_docker_name_available(network.docker_name)
-            return self.repository.save_network(network)
         if self.environment_repository is None:
             raise ValueError("project environment repository is required")
         clean_name = slugify_name(name)
         environments = self.environment_repository.list_environments(project_id)
         if not environments:
             raise ValueError("project environment is required")
-        created: List[ProjectNetwork] = []
+        if self.repository.find_by_logical_name(
+            project_id, "production", clean_name
+        ) is not None:
+            raise ValueError("project network already exists")
+        network_id = str(uuid.uuid4())
+        created: ProjectNetwork | None = None
         for environment in environments:
-            if self.repository.find_by_logical_name(project_id, environment.name, clean_name) is not None:
-                raise ValueError("project network already exists")
             network = ProjectNetwork(
-                id=str(uuid.uuid4()),
+                id=network_id,
                 project_id=project_id,
                 environment_name=environment.name,
                 name=clean_name,
                 docker_name=make_network_docker_name(project.slug, environment.name, clean_name),
                 driver="bridge",
             )
-            created.append(self.repository.save_network(network))
+            saved = self.repository.save_network(network)
+            if environment.name == "production":
+                created = saved
+        if created is None:
+            raise ValueError("production project environment is required")
         return created
 
     def ensure_environment_networks(self, project_id: str, environment_name: str) -> None:
@@ -199,7 +195,11 @@ class ProjectNetworkService:
                 continue
             self.repository.save_network(
                 ProjectNetwork(
-                    id=str(uuid.uuid4()),
+                    id=(
+                        self.repository.find_by_logical_name(
+                            project_id, "production", name
+                        ).id
+                    ),
                     project_id=project_id,
                     environment_name=environment_name,
                     name=name,
@@ -208,37 +208,38 @@ class ProjectNetworkService:
                 )
             )
 
-    def create_legacy_network(self, project_id: str, name: str, docker_name: str) -> ProjectNetwork:
-        self._require_project(project_id)
-        network = ProjectNetwork(
-            id=str(uuid.uuid4()),
-            project_id=project_id,
-            name=self._clean_name(name),
-            docker_name=self._clean_docker_name(docker_name),
-            environment_name="production",
-            driver="bridge",
-        )
-        self._ensure_docker_name_available(network.docker_name)
-        return self.repository.save_network(network)
-
     def update_network(
         self,
         project_id: str,
         network_id: str,
         name: str,
-        docker_name: str,
     ) -> ProjectNetwork:
         network = self.get_network(project_id, network_id)
         if network is None:
             raise KeyError("project network not found")
-        next_docker_name = self._clean_docker_name(docker_name)
-        existing = self.repository.find_by_docker_name(next_docker_name)
-        if existing is not None and existing.id != network.id:
-            raise ValueError("docker network name already exists")
-        network.name = self._clean_name(name)
-        network.docker_name = next_docker_name
-        network.driver = "bridge"
-        return self.repository.save_network(network)
+        if self.environment_repository is None:
+            raise ValueError("project environment repository is required")
+        project = self._require_project(project_id)
+        clean_name = slugify_name(name)
+        saved: ProjectNetwork | None = None
+        for environment in self.environment_repository.list_environments(project_id):
+            resolved = ProjectNetwork(
+                id=network.id,
+                project_id=project_id,
+                name=clean_name,
+                docker_name=make_network_docker_name(
+                    project.slug, environment.name, clean_name
+                ),
+                environment_name=environment.name,
+                driver="bridge",
+                created_at=network.created_at,
+            )
+            current = self.repository.save_network(resolved)
+            if environment.name == "production":
+                saved = current
+        if saved is None:
+            raise ValueError("production project environment is required")
+        return saved
 
     def delete_network(self, project_id: str, network_id: str) -> bool:
         network = self.get_network(project_id, network_id)
@@ -259,16 +260,5 @@ class ProjectNetworkService:
         if not clean:
             raise ValueError("network name is required")
         return clean
-
-    def _clean_docker_name(self, value: str) -> str:
-        clean = str(value or "").strip()
-        if not clean:
-            raise ValueError("docker network name is required")
-        return clean
-
-    def _ensure_docker_name_available(self, docker_name: str) -> None:
-        if self.repository.find_by_docker_name(docker_name) is not None:
-            raise ValueError("docker network name already exists")
-
 
 

@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from ...shared.utils import utcnow
 from ...shared.transaction_context import read_session_scope, transaction_scope
 from ..deployments.models import deployments
+from ..services.models import services
 from ..workflows.domain import TERMINAL_WORKFLOW_STATUSES
 from ..workflows.models import workflow_runs
 from .domain import (
@@ -36,8 +37,9 @@ class DeliveryRepository:
     def list_runs(self, project_id: str, service_id: str) -> list[DeliveryRun]:
         with read_session_scope(self.session_factory) as session:
             rows = session.execute(
-                select(delivery_runs)
-                .where(delivery_runs.c.project_id == project_id)
+                select(delivery_runs, services.c.project_id.label("project_id"))
+                .join(services, delivery_runs.c.service_id == services.c.id)
+                .where(services.c.project_id == project_id)
                 .where(delivery_runs.c.service_id == service_id)
                 .order_by(delivery_runs.c.created_at.desc())
             ).mappings().all()
@@ -67,14 +69,17 @@ class DeliveryRepository:
     def get(self, delivery_run_id: str) -> Optional[DeliveryRun]:
         with read_session_scope(self.session_factory) as session:
             row = session.execute(
-                select(delivery_runs).where(delivery_runs.c.id == delivery_run_id)
+                select(delivery_runs, services.c.project_id.label("project_id"))
+                .join(services, delivery_runs.c.service_id == services.c.id)
+                .where(delivery_runs.c.id == delivery_run_id)
             ).mappings().first()
             return self._from_row(session, row) if row else None
 
     def find_by_trigger(self, trigger_id: str, service_id: str) -> Optional[DeliveryRun]:
         with read_session_scope(self.session_factory) as session:
             row = session.execute(
-                select(delivery_runs)
+                select(delivery_runs, services.c.project_id.label("project_id"))
+                .join(services, delivery_runs.c.service_id == services.c.id)
                 .where(delivery_runs.c.trigger_id == trigger_id)
                 .where(delivery_runs.c.service_id == service_id)
             ).mappings().first()
@@ -130,7 +135,6 @@ class DeliveryRepository:
     def save(self, run: DeliveryRun) -> DeliveryRun:
         run.updated_at = utcnow()
         values = {
-            "project_id": run.project_id,
             "service_id": run.service_id,
             "trigger_id": run.trigger_id,
             **self._source_values(run.source),
@@ -189,6 +193,7 @@ class DeliveryRepository:
                     delivery_runs,
                     delivery_targets.c.delivery_run_id == delivery_runs.c.id,
                 )
+                .join(services, delivery_runs.c.service_id == services.c.id)
                 .outerjoin(
                     delivery_workflows,
                     delivery_runs.c.workflow_run_id == delivery_workflows.c.id,
@@ -202,7 +207,7 @@ class DeliveryRepository:
                     deployments.c.workflow_run_id == deployment_workflows.c.id,
                 )
             )
-            .where(delivery_runs.c.project_id == project_id)
+            .where(services.c.project_id == project_id)
             .where(delivery_runs.c.service_id == service_id)
         )
         if branches:
@@ -250,7 +255,8 @@ class DeliveryRepository:
             branches_facet = list(
                 session.scalars(
                     select(delivery_runs.c.git_branch)
-                    .where(delivery_runs.c.project_id == project_id)
+                    .join(services, delivery_runs.c.service_id == services.c.id)
+                    .where(services.c.project_id == project_id)
                     .where(delivery_runs.c.service_id == service_id)
                     .where(delivery_runs.c.source_kind == "git")
                     .where(delivery_runs.c.git_reference_type == "branch")
@@ -266,9 +272,12 @@ class DeliveryRepository:
                         delivery_targets.join(
                             delivery_runs,
                             delivery_targets.c.delivery_run_id == delivery_runs.c.id,
+                        ).join(
+                            services,
+                            delivery_runs.c.service_id == services.c.id,
                         )
                     )
-                    .where(delivery_runs.c.project_id == project_id)
+                    .where(services.c.project_id == project_id)
                     .where(delivery_runs.c.service_id == service_id)
                     .distinct()
                     .order_by(delivery_targets.c.environment_name)
@@ -342,6 +351,9 @@ class DeliveryRepository:
                     delivery_runs,
                     delivery_targets.c.delivery_run_id == delivery_runs.c.id,
                 ).join(
+                    services,
+                    delivery_runs.c.service_id == services.c.id,
+                ).join(
                     deployments,
                     delivery_targets.c.deployment_id == deployments.c.id,
                 ).join(
@@ -349,7 +361,7 @@ class DeliveryRepository:
                     deployments.c.workflow_run_id == deployment_workflows.c.id,
                 )
             )
-            .where(delivery_runs.c.project_id == project_id)
+            .where(services.c.project_id == project_id)
             .where(delivery_runs.c.service_id == service_id)
             .where(delivery_targets.c.environment_name == environment_name)
             .where(deployment_workflows.c.status == "Succeeded")
@@ -505,6 +517,16 @@ class DeliveryRepository:
                 delete(delivery_leases)
                 .where(delivery_leases.c.service_id == service_id)
                 .where(delivery_leases.c.workflow_run_id == workflow_run_id)
+            )
+
+    def release_lease_for_workflow(self, workflow_run_id: str) -> None:
+        """Idempotently clean up a delivery lease at any workflow terminal state."""
+
+        with transaction_scope(self.session_factory) as session:
+            session.execute(
+                delete(delivery_leases).where(
+                    delivery_leases.c.workflow_run_id == workflow_run_id
+                )
             )
 
     @staticmethod
@@ -684,7 +706,9 @@ class DeliveryRepository:
             select(delivery_targets).where(delivery_targets.c.id == target_id)
         ).mappings().one()
         run_row = session.execute(
-            select(delivery_runs).where(
+            select(delivery_runs, services.c.project_id.label("project_id"))
+            .join(services, delivery_runs.c.service_id == services.c.id)
+            .where(
                 delivery_runs.c.id == target_row["delivery_run_id"]
             )
         ).mappings().one()

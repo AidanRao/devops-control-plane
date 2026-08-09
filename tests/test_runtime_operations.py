@@ -237,11 +237,6 @@ class AgentWebSocketResultTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(command_routes, "DurableAgentCommandStore", BlockingDurableStore),
             patch.object(routes.manager, "send_json", record_ack),
-            patch.object(
-                routes,
-                "update_result",
-                side_effect=AssertionError("durable output must not be duplicated"),
-            ),
         ):
             handler = asyncio.create_task(
                 routes._handle_incoming_event("agent-1", payload)

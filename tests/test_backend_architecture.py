@@ -78,11 +78,11 @@ def test_database_table_names_remain_stable() -> None:
     from app.infrastructure.database import model_registry as _model_registry
 
     expected = {
-        "agents", "agent_presence", "commands", "command_results",
+        "agents", "agent_presence", "agent_command_requests",
         "terminal_sessions", "terminal_replay_chunks", "image_registries",
         "image_namespaces", "image_repositories", "image_tags", "projects",
-        "project_environments", "project_networks", "services",
-        "service_networks", "service_environments", "service_environment_networks",
+        "project_environments", "project_networks", "project_environment_networks", "services",
+        "service_networks", "service_environments",
             "deployments", "image_builds",
             "delivery_runs", "delivery_targets", "delivery_leases", "agent_commands",
             "workflow_runs", "workflow_node_runs", "workflow_node_attempts",

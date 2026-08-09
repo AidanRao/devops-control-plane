@@ -138,16 +138,22 @@ class ConnectionManager:
     def has_connection(self, device_id: str) -> bool:
         return device_id in self.active_connections
 
-    async def broadcast_command(self, payload: CommandPushPayload) -> None:
-        """向所有在线 Agent 广播 command.push。MVP 不做目标筛选。"""
+    async def broadcast_command(
+        self,
+        payload: CommandPushPayload,
+        targets: list[str],
+    ) -> None:
+        """Send one persisted manual command request to its resolved agents."""
 
         message = {
             "type": "event",
             "event": "command.push",
             "payload": payload.model_dump(),
         }
-        for ws in list(self.active_connections.values()):
-            await ws.send_json(message)
+        for agent_id in targets:
+            ws = self.active_connections.get(agent_id)
+            if ws is not None:
+                await ws.send_json(message)
 
     def attach_terminal_client(self, session_id: str, websocket: WebSocket) -> None:
         ws_id = id(websocket)

@@ -71,19 +71,13 @@ class ContainerRuntimeService:
         environment_name: str | None = None,
     ) -> ContainerRuntimeStatus:
         environment = self._require_service_environment(project_id, service_id, environment_name)
-        snapshot = await self.snapshot_store.get(
-            environment.agent_id,
-            environment.container_name,
-        )
+        snapshot = await self.snapshot_store.get(environment.id)
         if snapshot is not None and self._snapshot_is_fresh(snapshot):
             snapshot.data_source = "snapshot"
             snapshot.is_stale = False
             return snapshot
         async with self._refresh_lock(environment.agent_id, environment.container_name):
-            latest = await self.snapshot_store.get(
-                environment.agent_id,
-                environment.container_name,
-            )
+            latest = await self.snapshot_store.get(environment.id)
             if latest is not None and self._snapshot_is_fresh(latest):
                 latest.data_source = "snapshot"
                 latest.is_stale = False
@@ -117,7 +111,7 @@ class ContainerRuntimeService:
         )
         status.data_source = "live"
         status.is_stale = False
-        await self.snapshot_store.save(status)
+        await self.snapshot_store.save(environment.id, status)
         return status
 
     def _snapshot_is_fresh(self, snapshot: ContainerRuntimeStatus) -> bool:
@@ -156,6 +150,7 @@ class ContainerRuntimeService:
     ) -> ContainerResourceHistory:
         environment = self._require_service_environment(project_id, service_id, environment_name)
         return await self.history_store.list(
+            environment.id,
             environment.agent_id,
             environment.container_name,
             now=self.now(),
@@ -163,11 +158,13 @@ class ContainerRuntimeService:
 
     async def sample_all_containers(self) -> None:
         containers_by_agent: dict[str, dict[str, float]] = {}
-        configured_targets: set[tuple[str, str]] = set()
+        environment_by_target = {}
+        configured_environment_ids: set[str] = set()
         for environment in self.service_environment_repository.list_all():
             if not environment.agent_id or not environment.container_name:
                 continue
-            configured_targets.add((environment.agent_id, environment.container_name))
+            configured_environment_ids.add(environment.id)
+            environment_by_target[(environment.agent_id, environment.container_name)] = environment
             containers_by_agent.setdefault(environment.agent_id, {})[
                 environment.container_name
             ] = float(environment.cpu_limit)
@@ -193,7 +190,8 @@ class ContainerRuntimeService:
                     raise result
                 continue
             for container_name, status in result.items():
-                await self.snapshot_store.save(status)
+                environment = environment_by_target[(agent_id, container_name)]
+                await self.snapshot_store.save(environment.id, status)
                 resources = status.resources
                 if resources is None:
                     continue
@@ -209,13 +207,12 @@ class ContainerRuntimeService:
                     network_tx_bytes=resources.network_tx_bytes,
                 )
                 await self.history_store.append(
-                    agent_id,
-                    container_name,
+                    environment.id,
                     sample,
                     now=self.now(),
                 )
         await self.history_store.prune(now=self.now())
-        await self.snapshot_store.delete_except(configured_targets)
+        await self.snapshot_store.delete_except(configured_environment_ids)
 
     async def start(
         self,
@@ -278,6 +275,7 @@ class ContainerRuntimeService:
             raise ValueError(message or f"docker {docker_action} failed")
         if action == "delete":
             await self.snapshot_store.save(
+                environment.id,
                 ContainerRuntimeStatus(
                     agent_id=environment.agent_id,
                     container_name=environment.container_name,
@@ -289,10 +287,7 @@ class ContainerRuntimeService:
                 )
             )
         else:
-            await self.snapshot_store.invalidate(
-                environment.agent_id,
-                environment.container_name,
-            )
+            await self.snapshot_store.invalidate(environment.id)
         return ContainerActionResult(
             action=action,
             agent_id=environment.agent_id,

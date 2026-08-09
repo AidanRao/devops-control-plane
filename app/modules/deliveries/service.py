@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import asyncio
 import uuid
 from datetime import datetime
 from typing import Optional
 
 from ...core.config import settings
-from ...infrastructure.registry import RegistryClientError
 from ...shared.utils import utcnow
 from ..deployments.service import DeploymentService
 from ..image_builds.service import ImageBuildService
@@ -234,18 +232,19 @@ class DeliveryService:
         record = self.repository.get_record(target_id)
         if record is None:
             raise KeyError("delivery record not found")
-        current = await self._current_record(record)
+        current = await self._snapshot_current_record(record)
         target_summary = self._rollback_summary(record)
         current_summary = self._rollback_summary(current) if current else None
-        reason = self._rollback_disabled_reason(record, current)
+        reason = self._rollback_request_disabled_reason(record)
         if not reason:
             try:
-                await self._validate_rollback_image(record)
-            except (ValueError, RegistryClientError) as exc:
+                self._rollback_image_source(record)
+            except ValueError as exc:
                 reason = str(exc) or "Rollback image validation failed"
         return {
             "allowed": not reason,
             "disabled_reason": reason,
+            "validation_pending": True,
             "environment": record.target.environment_name,
             "current": current_summary,
             "target": target_summary,
@@ -256,21 +255,33 @@ class DeliveryService:
         target_id: str,
         *,
         config_strategy: str,
+        request_id: str | None = None,
     ) -> DeliveryRun:
         if config_strategy not in {"latest", "target"}:
             raise ValueError("unsupported rollback configuration strategy")
         record = self.repository.get_record(target_id)
         if record is None:
             raise KeyError("delivery record not found")
-        current = await self._current_record(record)
-        reason = self._rollback_disabled_reason(record, current)
+        clean_request_id = str(request_id or "").strip()
+        trigger_id = f"rollback:{clean_request_id or uuid.uuid4()}"
+        existing = self.repository.find_by_trigger(
+            trigger_id,
+            record.run.service_id,
+        )
+        if existing is not None:
+            rollback = existing.trigger_payload.get("rollback")
+            if not isinstance(rollback, dict) or (
+                str(rollback.get("source_delivery_target_id") or "") != target_id
+                or str(rollback.get("config_strategy") or "") != config_strategy
+            ):
+                raise ValueError("rollback idempotency key was already used")
+            return existing
+        reason = self._rollback_request_disabled_reason(record)
         if reason:
-            if current is not None and current.target.id == record.target.id:
-                raise DeliveryRecordActive(reason)
             raise ValueError(reason)
         if self.repository.has_active_delivery(record.run.service_id):
             raise DeliveryRecordActive("another delivery is active for this service")
-        image_source = await self._validate_rollback_image(record)
+        image_source = self._rollback_image_source(record)
 
         service = self.image_build_service.service_repository.get_service(
             record.run.service_id
@@ -306,14 +317,16 @@ class DeliveryService:
         trigger_payload["rollback"] = {
             "source_delivery_target_id": record.target.id,
             "source_delivery_run_id": record.run.id,
-            "current_delivery_target_id": current.target.id if current else "",
+            # The authoritative current release is resolved by the durable
+            # rollback preflight after the HTTP request has returned.
+            "current_delivery_target_id": "",
             "config_strategy": config_strategy,
             "image_digest": image_source.digest,
         }
         run, _created = self.repository.create(
             project_id=record.run.project_id,
             service_id=record.run.service_id,
-            trigger_id=f"rollback:{uuid.uuid4()}",
+            trigger_id=trigger_id,
             source=record.run.source,
             trigger_payload=trigger_payload,
             environment_names=[record.target.environment_name],
@@ -339,14 +352,27 @@ class DeliveryService:
         if not self.repository.delete_record(target_id):
             raise KeyError("delivery record not found")
 
-    async def _current_record(self, record):
-        if self.container_runtime_service is None:
-            raise ValueError("container runtime service is not configured")
-        status = await self.container_runtime_service.refresh_status(
-            record.run.project_id,
+    async def _snapshot_current_record(self, record):
+        """Return a display-only current record without performing remote I/O."""
+
+        runtime = self.container_runtime_service
+        if runtime is None:
+            return None
+        environment = self.service_environment_repository.get_environment(
             record.run.service_id,
             record.target.environment_name,
         )
+        if environment is None:
+            return None
+        status = await runtime.snapshot_store.get(
+            environment.agent_id,
+            environment.container_name,
+        )
+        return self._record_from_runtime_status(record, status)
+
+    def _record_from_runtime_status(self, record, status):
+        if status is None:
+            return None
         if not status.exists or not status.running:
             return None
         commit_sha = status.image_build.commit_sha if status.image_build else ""
@@ -358,21 +384,15 @@ class DeliveryService:
             commit_sha=commit_sha,
         )
 
-    def _rollback_disabled_reason(self, record, current) -> str:
+    @staticmethod
+    def _rollback_request_disabled_reason(record) -> str:
         if record.public_status != "Ready":
             return "Only Ready deployments can be rolled back"
-        if current is None:
-            return "The current running deployment could not be identified"
-        if current.target.environment_name != record.target.environment_name:
-            return "Rollback is only allowed within the same environment"
-        if current.target.id == record.target.id:
-            return (
-                "This Deployment Is Already In "
-                f"{record.target.environment_name}"
-            )
         return ""
 
-    async def _validate_rollback_image(self, record):
+    def _rollback_image_source(self, record) -> ImageDeliverySource:
+        """Resolve the immutable image identity using persisted data only."""
+
         if isinstance(record.run.source, ImageDeliverySource):
             source = record.run.source
             if not source.repository_id or not source.repository or not source.tag:
@@ -387,22 +407,18 @@ class DeliveryService:
         )
         if build is None or build.status != "Succeeded":
             raise ValueError("A successful image build is required for rollback")
-        if not build.image_repository_id or not build.image_digest:
+        if (
+            not build.image_repository_id
+            or not build.image_tag
+            or not build.image_digest.startswith("sha256:")
+        ):
             raise ValueError("Rollback image identity is incomplete")
-        repository = (
-            self.image_build_service.image_registry_service.resolve_repository_full_name(
-                build.image_repository_id
-            )
-        )
-        if build.resolved_image != f"{repository}:{build.image_tag}":
+        suffix = f":{build.image_tag}"
+        if not build.resolved_image.endswith(suffix):
             raise ValueError("Rollback image repository or tag no longer matches")
-        remote_digest = await asyncio.to_thread(
-            self.image_build_service.image_registry_service.resolve_tag_digest,
-            build.image_repository_id,
-            build.image_tag,
-        )
-        if remote_digest != build.image_digest:
-            raise ValueError("Rollback image digest no longer matches")
+        repository = build.resolved_image[: -len(suffix)]
+        if not repository:
+            raise ValueError("Rollback image identity is incomplete")
         return ImageDeliverySource(
             repository_id=build.image_repository_id,
             repository=repository,

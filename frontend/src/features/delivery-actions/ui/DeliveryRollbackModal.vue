@@ -47,6 +47,7 @@ const loading = ref(false)
 const busy = ref(false)
 const errorMessage = ref('')
 const configStrategy = ref<RollbackConfigStrategy>('latest')
+const requestId = ref('')
 const confirmDisabled = computed(
   () => loading.value || busy.value || !preview.value?.allowed,
 )
@@ -56,6 +57,7 @@ watch(
   ([open]) => {
     if (!open || !props.target) return
     configStrategy.value = 'latest'
+    requestId.value = createRequestId()
     preview.value = null
     errorMessage.value = ''
     void loadPreview()
@@ -88,9 +90,10 @@ async function submit() {
     const result = await rollbackDeliveryRecord(
       props.target.id,
       configStrategy.value,
+      requestId.value || createRequestId(),
     )
     emit('update:open', false)
-    notify.success('Rollback started')
+    notify.success('Rollback queued')
     await router.push({
       name: 'delivery-detail',
       params: { deliveryTargetId: result.id },
@@ -100,6 +103,11 @@ async function submit() {
   } finally {
     busy.value = false
   }
+}
+
+function createRequestId() {
+  return globalThis.crypto?.randomUUID?.()
+    ?? `rollback-${Date.now()}-${Math.random().toString(16).slice(2)}`
 }
 
 function shortImage(item: RollbackReleaseSummary) {
@@ -126,10 +134,13 @@ function releaseTitle(item: RollbackReleaseSummary) {
   >
     <div class="rollback-form">
       <div v-if="loading" class="rollback-loading">
-        Validating current deployment and image…
+        Loading rollback details…
       </div>
 
       <template v-else-if="preview">
+        <div v-if="preview.validation_pending" class="rollback-notice">
+          Runtime state and image availability will be validated by the workflow before deployment.
+        </div>
         <section v-if="preview.current" class="release-section">
           <div class="section-heading">
             <span class="section-label">Current Deployment</span>
@@ -546,6 +557,16 @@ function releaseTitle(item: RollbackReleaseSummary) {
   background: #fff1f2;
   color: #be123c;
   font-size: 12px;
+}
+
+.rollback-notice {
+  padding: 11px 13px;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .rollback-footer {

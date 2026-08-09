@@ -141,8 +141,8 @@ from .schemas import (
 command_store = PostgresCommandStore(SessionLocal)
 
 
-def create_command(req: CreateCommandRequest) -> str:
-    return command_store.create_command(req)
+def create_command(req: CreateCommandRequest, resolved_targets: List[str]) -> str:
+    return command_store.create_command(req, resolved_targets)
 
 
 def get_command_status(task_uuid: str) -> Optional[CommandStatusResponse]:

@@ -78,6 +78,7 @@ class RollbackReleaseSummary(BaseModel):
 
 class RollbackPreviewResponse(BaseModel):
     allowed: bool
+    validation_pending: bool
     disabled_reason: str = ""
     environment: str
     current: Optional[RollbackReleaseSummary] = None

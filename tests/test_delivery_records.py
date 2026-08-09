@@ -34,6 +34,7 @@ from app.modules.image_builds.domain import ImageBuild
 from app.modules.image_builds.repository import PostgresImageBuildRepository
 from app.modules.projects.domain import ProjectNetwork
 from app.modules.services.domain import BranchTracking, DockerService, ServiceEnvironment
+from app.modules.services.models import services
 from app.shared.deployment_snapshots import (
     MASKED_SECRET,
     DeploymentSnapshotCodec,
@@ -46,6 +47,38 @@ from app.modules.workflows.repository import PostgresWorkflowRepository
 
 def snapshot_key() -> str:
     return base64.b64encode(b"k" * SecretBox.KEY_SIZE).decode("ascii")
+
+
+def seed_service(factory, service_id: str = "service-1") -> None:
+    now = datetime.now(timezone.utc)
+    with factory.begin() as session:
+        session.execute(
+            services.insert().values(
+                id=service_id,
+                project_id="project-1",
+                name="api",
+                image_repository_id="repository-1",
+                build_enabled=True,
+                build_agent_id=None,
+                github_installation_id=None,
+                github_repository_id=None,
+                github_repository_full_name=None,
+                github_repository_connected_at=None,
+                dockerfile_path="Dockerfile",
+                build_context_dir=".",
+                multi_platform_build_enabled=False,
+                build_platforms=[],
+                build_timeout_minutes=10,
+                health_check_enabled=False,
+                health_check_port=None,
+                health_check_path="/",
+                health_check_timeout_seconds=5,
+                health_check_interval_seconds=2,
+                health_check_retries=5,
+                created_at=now,
+                updated_at=now,
+            )
+        )
 
 
 def attach_workflow(
@@ -67,6 +100,7 @@ def attach_workflow(
         resource_id=resource_id,
     )
     PostgresWorkflowResourceLinker(factory).link(resource_type, resource_id, run.id)
+    repository.start_next_node(run.id)
     if status == "Succeeded":
         repository.complete_run(
             run.id,
@@ -189,6 +223,7 @@ def test_delivery_records_are_paginated_filtered_and_status_normalized():
     engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
     metadata.create_all(engine)
     factory = sessionmaker(bind=engine, future=True)
+    seed_service(factory)
     repository = DeliveryRepository(factory)
     now = datetime(2026, 7, 29, 12, 0, tzinfo=timezone.utc)
 
@@ -404,6 +439,7 @@ def test_terminal_records_delete_per_target_and_preserve_shared_build():
     engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
     metadata.create_all(engine)
     factory = sessionmaker(bind=engine, future=True)
+    seed_service(factory)
     repository = DeliveryRepository(factory)
     deployment_repository = PostgresDeploymentRepository(factory)
     build_repository = PostgresImageBuildRepository(factory)
@@ -465,6 +501,7 @@ def test_redeploy_uses_same_source_latest_settings_and_optional_existing_image()
     engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
     metadata.create_all(engine)
     factory = sessionmaker(bind=engine, future=True)
+    seed_service(factory)
     repository = DeliveryRepository(factory)
     encoded_key = snapshot_key()
     previous_key = settings.DEPLOYMENT_SNAPSHOT_ENCRYPTION_KEY
@@ -673,12 +710,13 @@ def test_redeploy_endpoint_starts_delivery_workflow_and_returns_target_id():
     assert submitted[0]["workflow_input"]["image_strategy"] == "reuse_existing"
 
 
-def test_rollback_uses_actual_running_release_validates_digest_and_selects_configuration():
+def test_rollback_submission_uses_cached_runtime_and_persisted_digest():
     from app.core.config import settings
 
     engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
     metadata.create_all(engine)
     factory = sessionmaker(bind=engine, future=True)
+    seed_service(factory)
     repository = DeliveryRepository(factory)
     build_repository = PostgresImageBuildRepository(factory)
     deployment_repository = PostgresDeploymentRepository(factory)
@@ -809,15 +847,13 @@ def test_rollback_uses_actual_running_release_validates_digest_and_selects_confi
             old_build.id: old_build,
             current_build.id: current_build,
         }
-        remote_digests = {
-            old_build.image_tag: old_build.image_digest,
-            current_build.image_tag: current_build.image_digest,
-        }
         image_registry_service = SimpleNamespace(
             resolve_repository_full_name=lambda _id: (
                 "registry.example/acme/api"
             ),
-            resolve_tag_digest=lambda _id, tag: remote_digests[tag],
+            resolve_tag_digest=lambda *_args: pytest.fail(
+                "rollback submission must not access the registry"
+            ),
         )
         image_service = SimpleNamespace(
             service_repository=SimpleNamespace(
@@ -827,20 +863,26 @@ def test_rollback_uses_actual_running_release_validates_digest_and_selects_confi
             get_build=lambda build_id: builds.get(build_id),
         )
         runtime_service = SimpleNamespace(
-            refresh_status=lambda *_args: asyncio.sleep(
-                0,
-                result=SimpleNamespace(
-                    exists=True,
-                    running=True,
-                    image=(
-                        "registry.example/acme/api@"
-                        f"{current_build.image_digest}"
+            refresh_status=lambda *_args: pytest.fail(
+                "rollback submission must not refresh the agent"
+            ),
+            snapshot_store=SimpleNamespace(
+                get=lambda *_args: asyncio.sleep(
+                    0,
+                    result=SimpleNamespace(
+                        exists=True,
+                        running=True,
+                        image=(
+                            "registry.example/acme/api@"
+                            f"{current_build.image_digest}"
+                        ),
+                        image_build=SimpleNamespace(
+                            commit_sha=current_run.commit_sha
+                        ),
                     ),
-                    image_build=SimpleNamespace(
-                        commit_sha=current_run.commit_sha
-                    ),
-                ),
-            )
+                )
+            ),
+            agent_online=lambda _agent_id: True,
         )
         delivery_service = DeliveryService(
             repository,
@@ -858,33 +900,39 @@ def test_rollback_uses_actual_running_release_validates_digest_and_selects_confi
             delivery_service.rollback_preview(old_run.targets[0].id)
         )
         assert preview["allowed"] is True, preview
+        assert preview["validation_pending"] is True
         assert preview["current"]["id"] == current_run.targets[0].id
         assert preview["target"]["image_tag"] == old_build.image_tag
 
         current_preview = asyncio.run(
             delivery_service.rollback_preview(current_run.targets[0].id)
         )
-        assert current_preview["allowed"] is False
-        assert current_preview["disabled_reason"] == (
-            "This Deployment Is Already In production"
-        )
+        assert current_preview["allowed"] is True
+        assert current_preview["disabled_reason"] == ""
 
         latest = asyncio.run(
             delivery_service.rollback_record(
                 old_run.targets[0].id,
                 config_strategy="latest",
+                request_id="request-latest",
             )
         )
         assert latest.image_build_id == old_build.id
-        assert latest.trigger_payload["rollback"]["current_delivery_target_id"] == (
-            current_run.targets[0].id
-        )
+        assert latest.trigger_payload["rollback"]["current_delivery_target_id"] == ""
         assert latest.trigger_payload["rollback"]["image_digest"] == (
             old_build.image_digest
         )
         assert codec.restore_environment(
             latest.targets[0].environment_config_snapshot
         ).agent_id == "latest-runtime"
+        duplicate = asyncio.run(
+            delivery_service.rollback_record(
+                old_run.targets[0].id,
+                config_strategy="latest",
+                request_id="request-latest",
+            )
+        )
+        assert duplicate.id == latest.id
 
         latest.status = "Succeeded"
         repository.save(latest)
@@ -899,16 +947,6 @@ def test_rollback_uses_actual_running_release_validates_digest_and_selects_confi
             target.targets[0].environment_config_snapshot
         ).agent_id == "old-runtime"
 
-        remote_digests[old_build.image_tag] = "sha256:" + ("9" * 64)
-        target.status = "Succeeded"
-        repository.save(target)
-        with pytest.raises(ValueError, match="digest no longer matches"):
-            asyncio.run(
-                delivery_service.rollback_record(
-                    old_run.targets[0].id,
-                    config_strategy="latest",
-                )
-            )
     finally:
         settings.DEPLOYMENT_SNAPSHOT_ENCRYPTION_KEY = previous_key
         engine.dispose()
@@ -923,9 +961,10 @@ def test_rollback_endpoint_starts_delivery_workflow_and_returns_target_id():
         targets=[SimpleNamespace(id="target-rollback")],
     )
 
-    async def rollback_record(target_id, config_strategy):
+    async def rollback_record(target_id, config_strategy, request_id=None):
         assert target_id == "target-source"
         assert config_strategy == "target"
+        assert request_id == "request-1"
         return run
 
     response = asyncio.run(
@@ -944,6 +983,7 @@ def test_rollback_endpoint_starts_delivery_workflow_and_returns_target_id():
                     )
                 ),
             ),
+            "request-1",
         )
     )
 
@@ -951,4 +991,7 @@ def test_rollback_endpoint_starts_delivery_workflow_and_returns_target_id():
     assert response.workflowRunId == "workflow-rollback"
     assert submitted[0]["workflow_type"] == "delivery"
     assert submitted[0]["resource_id"] == "run-rollback"
+    assert submitted[0]["idempotency_key"] == (
+        "rollback:service-1:request-1"
+    )
     assert submitted[0]["workflow_input"]["config_strategy"] == "target"

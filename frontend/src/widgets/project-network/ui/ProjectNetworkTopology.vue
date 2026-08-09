@@ -156,7 +156,7 @@ function short(value: string, max = 25) {
             <path d="M8 5.2 4.2 12M10 5.2l3.8 6.8M5.5 15h7" />
           </g>
           <text x="58" y="25" class="node-title">{{ short(network.name, 22) }}</text>
-          <text x="58" y="43" class="node-subtitle">{{ network.environmentCount }} 个环境实例 · {{ network.driver }}</text>
+          <text x="58" y="43" class="node-subtitle">全环境逻辑网络 · {{ network.driver }}</text>
           <circle class="node-port" cx="0" cy="31" r="5" />
           <g class="network-count" transform="translate(213 13)">
             <rect width="27" height="19" rx="9.5" />

@@ -14,8 +14,24 @@ from .schemas import TerminalSession, TerminalSessionSnapshot
 MAX_REPLAY_CHUNKS = 1000
 
 
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _to_iso(value: datetime) -> str:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat()
+
+
+def _parse_timestamp(value: str | datetime) -> datetime:
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
 
 
 class PostgresTerminalSessionStore:
@@ -33,7 +49,7 @@ class PostgresTerminalSessionStore:
         rows: int,
         title: str,
     ) -> TerminalSession:
-        now = _now_iso()
+        now = _to_iso(_now())
         session = TerminalSession(
             sessionId=f"ts_{uuid4().hex}",
             deviceId=device_id,
@@ -62,9 +78,9 @@ class PostgresTerminalSessionStore:
                     env_summary=session.envSummary,
                     cols=session.cols,
                     rows=session.rows,
-                    created_at=session.createdAt,
-                    updated_at=session.updatedAt,
-                    last_active_at=session.lastActiveAt,
+                    created_at=_parse_timestamp(session.createdAt),
+                    updated_at=_parse_timestamp(session.updatedAt),
+                    last_active_at=_parse_timestamp(session.lastActiveAt),
                     exit_code=session.exitCode,
                     close_reason=session.closeReason,
                     agent_session_ref=None,
@@ -115,14 +131,14 @@ class PostgresTerminalSessionStore:
     def update_session_title(self, session_id: str, title: str) -> TerminalSession:
         session = self._require(session_id)
         session.title = title or session.title
-        session.updatedAt = _now_iso()
+        session.updatedAt = _to_iso(_now())
         self._save_session(session)
         return session
 
     def mark_opening(self, session_id: str) -> TerminalSession:
         session = self._require(session_id)
         session.status = "opening"
-        session.updatedAt = _now_iso()
+        session.updatedAt = _to_iso(_now())
         self._save_session(session)
         return session
 
@@ -130,7 +146,7 @@ class PostgresTerminalSessionStore:
         session = self._require(session_id)
         session.status = "closing"
         session.closeReason = reason
-        session.updatedAt = _now_iso()
+        session.updatedAt = _to_iso(_now())
         self._save_session(session)
         return session
 
@@ -147,7 +163,7 @@ class PostgresTerminalSessionStore:
         session.status = "open"
         session.cwd = cwd or session.cwd
         session.title = title or session.title
-        session.updatedAt = _now_iso()
+        session.updatedAt = _to_iso(_now())
         session.lastActiveAt = session.updatedAt
         self._save_session(session, agent_session_ref=agent_session_ref, shell_pid=shell_pid)
         return session
@@ -175,7 +191,7 @@ class PostgresTerminalSessionStore:
         }
         session.cwd = payload["cwd"] or session.cwd
         session.title = payload["title"] or session.title
-        session.updatedAt = _now_iso()
+        session.updatedAt = _to_iso(_now())
         session.lastActiveAt = session.updatedAt
 
         with self.session_factory.begin() as db:
@@ -231,7 +247,7 @@ class PostgresTerminalSessionStore:
         session.cwd = cwd or session.cwd
         session.cols = cols
         session.rows = rows
-        session.updatedAt = updated_at or _now_iso()
+        session.updatedAt = updated_at or _to_iso(_now())
         session.lastActiveAt = session.updatedAt
         self._save_session(session)
         return session
@@ -241,7 +257,7 @@ class PostgresTerminalSessionStore:
         session.status = "closed"
         session.exitCode = exit_code
         session.closeReason = reason
-        session.updatedAt = _now_iso()
+        session.updatedAt = _to_iso(_now())
         session.lastActiveAt = session.updatedAt
         self._save_session(session)
         return session
@@ -250,7 +266,7 @@ class PostgresTerminalSessionStore:
         session = self._require(session_id)
         session.status = "error"
         session.closeReason = message
-        session.updatedAt = _now_iso()
+        session.updatedAt = _to_iso(_now())
         session.lastActiveAt = session.updatedAt
         self._save_session(session)
         return session
@@ -316,9 +332,9 @@ class PostgresTerminalSessionStore:
             "env_summary": session.envSummary,
             "cols": session.cols,
             "rows": session.rows,
-            "created_at": session.createdAt,
-            "updated_at": session.updatedAt,
-            "last_active_at": session.lastActiveAt,
+            "created_at": _parse_timestamp(session.createdAt),
+            "updated_at": _parse_timestamp(session.updatedAt),
+            "last_active_at": _parse_timestamp(session.lastActiveAt),
             "exit_code": session.exitCode,
             "close_reason": session.closeReason,
         }
@@ -346,10 +362,9 @@ class PostgresTerminalSessionStore:
             envSummary=row["env_summary"],
             cols=row["cols"],
             rows=row["rows"],
-            createdAt=row["created_at"],
-            updatedAt=row["updated_at"],
-            lastActiveAt=row["last_active_at"],
+            createdAt=_to_iso(row["created_at"]),
+            updatedAt=_to_iso(row["updated_at"]),
+            lastActiveAt=_to_iso(row["last_active_at"]),
             exitCode=row["exit_code"],
             closeReason=row["close_reason"],
         )
-

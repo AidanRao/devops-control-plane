@@ -98,6 +98,8 @@ workflow_node_attempts = Table(
     Column("execution_ref", String(100), nullable=True, index=True),
     Column("log_stream_id", String(64), ForeignKey("execution_log_streams.id", ondelete="SET NULL"), nullable=True, index=True),
     Column("next_retry_at", DateTime(timezone=True), nullable=True),
+    Column("lease_expires_at", DateTime(timezone=True), nullable=True, index=True),
+    Column("heartbeat_at", DateTime(timezone=True), nullable=True),
     Column("started_at", DateTime(timezone=True), nullable=False),
     Column("finished_at", DateTime(timezone=True), nullable=True),
     UniqueConstraint("node_run_id", "attempt", name="uq_workflow_node_attempt_number"),

@@ -41,6 +41,10 @@ class Settings:
     CELERY_VISIBILITY_TIMEOUT_SECONDS: int = int(
         os.getenv("CELERY_VISIBILITY_TIMEOUT_SECONDS", "10800")
     )
+    WORKFLOW_ATTEMPT_LEASE_SECONDS: int = max(
+        15,
+        int(os.getenv("WORKFLOW_ATTEMPT_LEASE_SECONDS", "60")),
+    )
     # Agent command output arrives as many WebSocket chunks. Keep a bounded
     # diagnostic tail so long-running builds cannot grow a JSON row without
     # limit and make every subsequent chunk progressively more expensive.

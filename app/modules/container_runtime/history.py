@@ -14,8 +14,7 @@ from .models import container_resource_samples
 class ContainerResourceHistoryStore(Protocol):
     async def append(
         self,
-        agent_id: str,
-        container_name: str,
+        service_environment_id: str,
         sample: ContainerResourceHistorySample,
         now: datetime | None = None,
     ) -> None:
@@ -23,6 +22,7 @@ class ContainerResourceHistoryStore(Protocol):
 
     async def list(
         self,
+        service_environment_id: str,
         agent_id: str,
         container_name: str,
         now: datetime | None = None,
@@ -37,20 +37,19 @@ class InMemoryContainerResourceHistoryStore:
     def __init__(self, retention: timedelta = timedelta(hours=6)) -> None:
         self.retention = retention
         self._samples: dict[
-            tuple[str, str],
+            str,
             list[ContainerResourceHistorySample],
         ] = {}
         self._lock = asyncio.Lock()
 
     async def append(
         self,
-        agent_id: str,
-        container_name: str,
+        service_environment_id: str,
         sample: ContainerResourceHistorySample,
         now: datetime | None = None,
     ) -> None:
         cutoff_now = now or _utcnow()
-        key = (agent_id, container_name)
+        key = service_environment_id
         async with self._lock:
             items = self._samples.setdefault(key, [])
             items.append(sample)
@@ -58,12 +57,13 @@ class InMemoryContainerResourceHistoryStore:
 
     async def list(
         self,
+        service_environment_id: str,
         agent_id: str,
         container_name: str,
         now: datetime | None = None,
     ) -> ContainerResourceHistory:
         cutoff_now = now or _utcnow()
-        key = (agent_id, container_name)
+        key = service_environment_id
         async with self._lock:
             items = self._compact(list(self._samples.get(key, [])), cutoff_now)
             self._samples[key] = items
@@ -134,14 +134,12 @@ class PostgresContainerResourceHistoryStore:
 
     async def append(
         self,
-        agent_id: str,
-        container_name: str,
+        service_environment_id: str,
         sample: ContainerResourceHistorySample,
         now: datetime | None = None,
     ) -> None:
         values = {
-            "agent_id": agent_id,
-            "container_name": container_name,
+            "service_environment_id": service_environment_id,
             **asdict(sample),
         }
 
@@ -153,6 +151,7 @@ class PostgresContainerResourceHistoryStore:
 
     async def list(
         self,
+        service_environment_id: str,
         agent_id: str,
         container_name: str,
         now: datetime | None = None,
@@ -164,10 +163,9 @@ class PostgresContainerResourceHistoryStore:
                 return (
                     session.execute(
                         select(container_resource_samples)
-                        .where(container_resource_samples.c.agent_id == agent_id)
                         .where(
-                            container_resource_samples.c.container_name
-                            == container_name
+                            container_resource_samples.c.service_environment_id
+                            == service_environment_id
                         )
                         .where(
                             container_resource_samples.c.sampled_at

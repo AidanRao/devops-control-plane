@@ -19,6 +19,8 @@ export interface WorkflowNodeAttempt {
   execution_ref?: string | null
   log_stream_id?: string | null
   next_retry_at?: string | null
+  lease_expires_at?: string | null
+  heartbeat_at?: string | null
   started_at: string
   finished_at?: string | null
 }

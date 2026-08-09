@@ -9,7 +9,6 @@ from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ...core.config import settings
-from ...shared.output import append_limited_output
 from .models import agents
 
 
@@ -102,13 +101,15 @@ def _normalize_remark(value: Optional[str]) -> Optional[str]:
     text = (value or "").strip()
     return text or None
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from uuid import uuid4
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
-from .models import command_results, commands
+from .models import agent_command_requests, agent_commands
+from ..workflows.models import execution_log_streams
+from ..workflows.repository import PostgresWorkflowRepository
 from .schemas import (
     AgentCommandHistoryItem,
     CommandResultSummary,
@@ -125,145 +126,138 @@ class PostgresCommandStore:
             if output_max_chars is None
             else max(0, output_max_chars)
         )
+        self.workflow_repository = PostgresWorkflowRepository(
+            session_factory,
+            log_max_chars=self.output_max_chars,
+        )
 
-    def create_command(self, req: CreateCommandRequest) -> str:
+    def create_command(
+        self,
+        req: CreateCommandRequest,
+        resolved_targets: List[str] | None = None,
+    ) -> str:
+        if req.idempotencyKey:
+            with self.session_factory() as session:
+                existing = session.scalar(
+                    select(agent_command_requests.c.id).where(
+                        agent_command_requests.c.idempotency_key
+                        == req.idempotencyKey
+                    )
+                )
+                if existing is not None:
+                    return str(existing)
         task_uuid = str(uuid4())
+        targets = list(dict.fromkeys(resolved_targets if resolved_targets is not None else req.targets))
+        now = datetime.now(timezone.utc)
         with self.session_factory.begin() as session:
             session.execute(
-                commands.insert().values(
-                    task_uuid=task_uuid,
+                agent_command_requests.insert().values(
+                    id=task_uuid,
                     command=req.command,
-                    targets=req.targets or [],
+                    targets=targets,
                     work_dir=req.workDir,
                     timeout_seconds=req.timeoutSeconds,
                     idempotency_key=req.idempotencyKey,
-                    status="Dispatching",
-                    created_at=datetime.now(timezone.utc),
+                    created_at=now,
                 )
             )
+            for agent_id in targets:
+                command_id = str(uuid4())
+                stream_id = str(uuid4())
+                session.execute(
+                    execution_log_streams.insert().values(
+                        id=stream_id,
+                        status="Open",
+                        retained_chars=0,
+                        truncated_before_cursor=None,
+                        latest_cursor=-1,
+                        created_at=now,
+                        updated_at=now,
+                        finished_at=None,
+                    )
+                )
+                session.execute(
+                    agent_commands.insert().values(
+                        id=command_id,
+                        request_id=task_uuid,
+                        external_id=task_uuid,
+                        workflow_node_attempt_id=None,
+                        log_stream_id=stream_id,
+                        agent_id=agent_id,
+                        event="command.push",
+                        operation="manual.shell.command",
+                        payload={
+                            "command": req.command,
+                            "workDir": req.workDir,
+                            "timeoutSeconds": req.timeoutSeconds,
+                        },
+                        encrypted_payload=None,
+                        status="Pending",
+                        attempt=1,
+                        delivery_count=1,
+                        deadline=now + timedelta(seconds=req.timeoutSeconds),
+                        result={},
+                        created_at=now,
+                        updated_at=now,
+                        delivered_at=now,
+                        finished_at=None,
+                    )
+                )
         return task_uuid
 
     def get_command_status(self, task_uuid: str) -> Optional[CommandStatusResponse]:
         with self.session_factory() as session:
-            cmd = session.execute(
-                select(commands).where(commands.c.task_uuid == task_uuid)
+            request = session.execute(
+                select(agent_command_requests).where(
+                    agent_command_requests.c.id == task_uuid
+                )
             ).mappings().first()
-            if cmd is None:
+            if request is None:
                 return None
             rows = session.execute(
-                select(command_results).where(command_results.c.task_uuid == task_uuid)
+                select(agent_commands).where(agent_commands.c.request_id == task_uuid)
             ).mappings().all()
-
-        targets = list(cmd["targets"] or [])
-        results = [self._result(row) for row in rows if not targets or row["agent_id"] in targets]
+        results = [self._result(row) for row in rows]
         return CommandStatusResponse(
             task_uuid=task_uuid,
-            status=cmd["status"],
+            status=self._aggregate_status(rows),
             results=results,
         )
 
     def update_result(self, task_uuid: str, agent_id: str, result: CommandResultSummary) -> None:
-        with self.session_factory.begin() as session:
-            cmd = session.execute(
-                select(commands).where(commands.c.task_uuid == task_uuid)
-            ).mappings().first()
-            if cmd and cmd["targets"] and agent_id not in cmd["targets"]:
-                return
+        from .commands import AgentCommandStore
 
-            existing = session.execute(
-                select(command_results).where(
-                    command_results.c.task_uuid == task_uuid,
-                    command_results.c.agent_id == agent_id,
-                )
-            ).mappings().first()
-
-            if existing:
-                stdout, _ = append_limited_output(
-                    existing["stdout"],
-                    result.stdout,
-                    self.output_max_chars,
-                )
-                stderr, _ = append_limited_output(
-                    existing["stderr"],
-                    result.stderr,
-                    self.output_max_chars,
-                )
-                status = "Finished" if result.status == "Finished" else existing["status"] or result.status
-                exit_code = result.exitCode if result.exitCode is not None else existing["exit_code"]
-            else:
-                stdout, _ = append_limited_output(
-                    "",
-                    result.stdout,
-                    self.output_max_chars,
-                )
-                stderr, _ = append_limited_output(
-                    "",
-                    result.stderr,
-                    self.output_max_chars,
-                )
-                status = result.status
-                exit_code = result.exitCode
-
-            command_status = cmd["status"] if cmd else "Dispatching"
-            if result.status == "Running" and command_status in {"Pending", "Dispatching"}:
-                next_status = "Running"
-            elif result.status == "Finished":
-                next_status = "Succeeded" if exit_code == 0 else "Failed"
-            else:
-                next_status = command_status
-
-            if cmd:
-                session.execute(
-                    commands.update()
-                    .where(commands.c.task_uuid == task_uuid)
-                    .values(status=next_status)
-                )
-            else:
-                session.execute(
-                    commands.insert().values(
-                        task_uuid=task_uuid,
-                        command="",
-                        targets=[],
-                        work_dir=None,
-                        timeout_seconds=30,
-                        idempotency_key=None,
-                        status=next_status,
-                        created_at=datetime.now(timezone.utc),
-                    )
-                )
-
-            session.execute(
-                delete(command_results).where(
-                    command_results.c.task_uuid == task_uuid,
-                    command_results.c.agent_id == agent_id,
-                )
-            )
-            session.execute(
-                command_results.insert().values(
-                    task_uuid=task_uuid,
-                    agent_id=agent_id,
-                    status=status,
-                    exit_code=exit_code,
-                    stdout=stdout or None,
-                    stderr=stderr or None,
-                )
-            )
+        store = AgentCommandStore(
+            self.session_factory,
+            output_max_chars=self.output_max_chars,
+        )
+        store.append_command_chunk(
+            task_uuid,
+            {
+                "agentId": agent_id,
+                "seq": int(datetime.now(timezone.utc).timestamp() * 1_000_000),
+                "stdoutChunk": result.stdout or "",
+                "stderrChunk": result.stderr or "",
+                "isFinal": result.status == "Finished",
+                "exitCode": result.exitCode,
+            },
+        )
 
     def list_commands_for_agent(self, device_id: str) -> List[AgentCommandHistoryItem]:
         with self.session_factory() as session:
             rows = session.execute(
-                select(
-                    commands.c.task_uuid.label("task_uuid"),
-                    commands.c.command.label("command"),
-                    commands.c.created_at.label("created_at"),
-                    command_results.c.status.label("result_status"),
-                    command_results.c.exit_code.label("exit_code"),
-                    command_results.c.stdout.label("stdout"),
-                    command_results.c.stderr.label("stderr"),
+                    select(
+                    agent_command_requests.c.id.label("task_uuid"),
+                    agent_command_requests.c.command.label("command"),
+                    agent_command_requests.c.created_at.label("created_at"),
+                    agent_commands,
                 )
-                .join(command_results, commands.c.task_uuid == command_results.c.task_uuid)
-                .where(command_results.c.agent_id == device_id)
-                .order_by(commands.c.created_at.desc())
+                .join(
+                    agent_commands,
+                    agent_command_requests.c.id == agent_commands.c.request_id,
+                )
+                .where(agent_commands.c.agent_id == device_id)
+                .order_by(agent_command_requests.c.created_at.desc())
             ).mappings().all()
 
         items = []
@@ -272,20 +266,48 @@ class PostgresCommandStore:
                 AgentCommandHistoryItem(
                     task_uuid=row["task_uuid"],
                     command=row["command"],
-                    status=row["result_status"],
-                    exitCode=row["exit_code"],
+                    status=row["status"],
+                    exitCode=dict(row.get("result") or {}).get("exitCode"),
                     createdAt=row["created_at"],
-                    stdout=row["stdout"],
-                    stderr=row["stderr"],
+                    stdout=self._output(row)[0] or None,
+                    stderr=self._output(row)[1] or None,
                 )
             )
         return items
 
     def _result(self, row) -> CommandResultSummary:
+        stdout, stderr = self._output(row)
         return CommandResultSummary(
             agent_id=row["agent_id"],
             status=row["status"],
-            exitCode=row["exit_code"],
-            stdout=row["stdout"],
-            stderr=row["stderr"],
+            exitCode=dict(row.get("result") or {}).get("exitCode"),
+            stdout=stdout or None,
+            stderr=stderr or None,
         )
+
+    def _output(self, row) -> tuple[str, str]:
+        stream_id = row.get("log_stream_id")
+        if not stream_id:
+            return "", ""
+        output = self.workflow_repository.read_log_events(
+            str(stream_id), after_cursor=-1, limit=100000
+        ) or {"items": []}
+        return (
+            "".join(
+                item["data"] for item in output["items"] if item["channel"] == "stdout"
+            ),
+            "".join(
+                item["data"] for item in output["items"] if item["channel"] == "stderr"
+            ),
+        )
+
+    @staticmethod
+    def _aggregate_status(rows) -> str:
+        if not rows:
+            return "Dispatching"
+        statuses = {str(row["status"]) for row in rows}
+        if statuses <= {"Succeeded"}:
+            return "Succeeded"
+        if statuses & {"Pending", "Delivered", "Running"}:
+            return "Running"
+        return "Failed"

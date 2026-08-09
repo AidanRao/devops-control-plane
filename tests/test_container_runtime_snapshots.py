@@ -71,6 +71,7 @@ class ContainerRuntimeCacheTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.now = datetime(2026, 7, 29, 12, 0, tzinfo=timezone.utc)
         self.environment = SimpleNamespace(
+            id="service-environment-1",
             agent_id="agent-1",
             container_name="billing_production_api",
             cpu_limit=2.0,
@@ -121,7 +122,7 @@ class ContainerRuntimeCacheTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fresh_snapshot_avoids_live_collection_even_when_agent_is_offline(self) -> None:
         store = InMemoryContainerRuntimeSnapshotStore()
-        await store.save(self.status(self.now - timedelta(seconds=30)))
+        await store.save(self.environment.id, self.status(self.now - timedelta(seconds=30)))
         collector = StubCollector(
             error=ContainerStatusCollectionError("must not be called")
         )
@@ -139,7 +140,7 @@ class ContainerRuntimeCacheTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stale_snapshot_is_returned_when_live_refresh_fails(self) -> None:
         store = InMemoryContainerRuntimeSnapshotStore()
-        await store.save(self.status(self.now - timedelta(seconds=91)))
+        await store.save(self.environment.id, self.status(self.now - timedelta(seconds=91)))
         collector = StubCollector(
             error=ContainerStatusCollectionError("docker unavailable")
         )
@@ -172,13 +173,13 @@ class ContainerRuntimeCacheTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_forced_refresh_bypasses_fresh_snapshot_and_replaces_it(self) -> None:
         store = InMemoryContainerRuntimeSnapshotStore()
-        await store.save(self.status(self.now - timedelta(seconds=10), status="exited"))
+        await store.save(self.environment.id, self.status(self.now - timedelta(seconds=10), status="exited"))
         live = self.status(self.now)
         collector = StubCollector(status=live)
         runtime = self.runtime(store=store, collector=collector)
 
         status = await runtime.refresh_status("project-1", "service-1", "production")
-        cached = await store.get("agent-1", "billing_production_api")
+        cached = await store.get(self.environment.id)
 
         self.assertEqual(status.data_source, "live")
         self.assertFalse(status.is_stale)
@@ -190,7 +191,7 @@ class ContainerRuntimeCacheTests(unittest.IsolatedAsyncioTestCase):
     async def test_forced_refresh_failure_does_not_overwrite_snapshot(self) -> None:
         store = InMemoryContainerRuntimeSnapshotStore()
         original = self.status(self.now - timedelta(seconds=10), status="exited")
-        await store.save(original)
+        await store.save(self.environment.id, original)
         runtime = self.runtime(
             store=store,
             collector=StubCollector(
@@ -201,14 +202,14 @@ class ContainerRuntimeCacheTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ContainerStatusCollectionError, "docker unavailable"):
             await runtime.refresh_status("project-1", "service-1", "production")
 
-        cached = await store.get("agent-1", "billing_production_api")
+        cached = await store.get(self.environment.id)
         assert cached is not None
         self.assertEqual(cached.status, "exited")
         self.assertEqual(cached.sampled_at, original.sampled_at)
 
     async def test_runtime_actions_invalidate_or_replace_snapshots(self) -> None:
         store = InMemoryContainerRuntimeSnapshotStore()
-        await store.save(self.status(self.now - timedelta(seconds=10)))
+        await store.save(self.environment.id, self.status(self.now - timedelta(seconds=10)))
         executor = SuccessfulExecutor()
         runtime = self.runtime(
             store=store,
@@ -217,10 +218,10 @@ class ContainerRuntimeCacheTests(unittest.IsolatedAsyncioTestCase):
         )
 
         await runtime.stop("project-1", "service-1", "production")
-        self.assertIsNone(await store.get("agent-1", "billing_production_api"))
+        self.assertIsNone(await store.get(self.environment.id))
 
         await runtime.delete("project-1", "service-1", "production")
-        deleted = await store.get("agent-1", "billing_production_api")
+        deleted = await store.get(self.environment.id)
         assert deleted is not None
         self.assertFalse(deleted.exists)
         self.assertEqual(deleted.status, "NotFound")
@@ -252,12 +253,13 @@ class SnapshotStoreTests(unittest.IsolatedAsyncioTestCase):
             resources=ContainerResourceUsage(cpu_percent=10.0),
             sampled_at=sampled_at,
         )
-        await self.store.save(first)
+        await self.store.save("environment-api", first)
         first.status = "exited"
         first.running = False
         first.sampled_at = sampled_at + timedelta(seconds=30)
-        await self.store.save(first)
+        await self.store.save("environment-api", first)
         await self.store.save(
+            "environment-api",
             ContainerRuntimeStatus(
                 agent_id="agent-1",
                 container_name="api",
@@ -268,6 +270,7 @@ class SnapshotStoreTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         await self.store.save(
+            "environment-obsolete",
             ContainerRuntimeStatus(
                 agent_id="agent-1",
                 container_name="obsolete",
@@ -278,15 +281,15 @@ class SnapshotStoreTests(unittest.IsolatedAsyncioTestCase):
             )
         )
 
-        loaded = await self.store.get("agent-1", "api")
+        loaded = await self.store.get("environment-api")
         assert loaded is not None
         self.assertEqual(loaded.status, "exited")
         self.assertEqual(loaded.sampled_at, sampled_at + timedelta(seconds=30))
         self.assertEqual(loaded.data_source, "snapshot")
 
-        await self.store.delete_except({("agent-1", "api")})
-        self.assertIsNone(await self.store.get("agent-1", "obsolete"))
-        self.assertIsNotNone(await self.store.get("agent-1", "api"))
+        await self.store.delete_except({"environment-api"})
+        self.assertIsNone(await self.store.get("environment-obsolete"))
+        self.assertIsNotNone(await self.store.get("environment-api"))
 
 
 class CollectorParsingTests(unittest.TestCase):

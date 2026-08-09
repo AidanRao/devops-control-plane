@@ -7,7 +7,6 @@ delivery_runs = Table(
     "delivery_runs",
     metadata,
     Column("id", String(64), primary_key=True),
-    Column("project_id", String(64), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True),
     Column("service_id", String(64), ForeignKey("services.id", ondelete="CASCADE"), nullable=False, index=True),
     Column("trigger_id", String(100), nullable=False),
     Column("source_kind", String(20), nullable=False),

@@ -11,7 +11,6 @@ from nacl.signing import VerifyKey
 from ...core.config import settings
 from .schemas import (
     ChallengePayload,
-    CommandResultSummary,
     ConnectParams,
     EventFrame,
     HeartbeatPayload,
@@ -37,7 +36,6 @@ from ..terminal_sessions.schemas import (
     TerminalStdinWritePayload,
     TerminalStdoutChunkPayload,
 )
-from ..agents.service import update_result
 from ..agents.service import agent_registry
 from ..agents.runtime_operations import RuntimeOperationService
 from ..auth.service import get_current_user
@@ -208,7 +206,7 @@ async def _handle_incoming_event(device_id: str, data: Any) -> None:
     """根据事件类型进行最小处理。
 
     - agent.tick: 更新心跳状态
-    - result.chunk: 解析结果并写入内存 commands 状态，然后回发 result.ack。
+    - result.chunk: 持久化执行日志与命令状态，然后回发 result.ack。
     - runtime.operation.*: 更新自动部署 runtime operation 的等待状态。
     - terminal.*: 更新 terminal session 状态，并向浏览器附着端转发事件。
     """
@@ -249,22 +247,7 @@ async def _handle_incoming_event(device_id: str, data: Any) -> None:
             chunk.model_dump(),
         )
         if not handled:
-            # The manual /commands endpoint still uses the legacy store. Do not
-            # duplicate durable Celery command output into that table.
-            status = "Running" if not chunk.isFinal else "Finished"
-            result = CommandResultSummary(
-                agent_id=chunk.agentId,
-                status=status,
-                exitCode=chunk.exitCode,
-                stdout=chunk.stdoutChunk,
-                stderr=chunk.stderrChunk,
-            )
-            await asyncio.to_thread(
-                update_result,
-                chunk.task_uuid,
-                chunk.agentId,
-                result,
-            )
+            return
 
         # 持久化成功后发送 result.ack，供 Agent 记录（MVP 不做重传窗口）。
         ack = ResultAckPayload(

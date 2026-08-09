@@ -6,8 +6,13 @@ from typing import List, Optional, Protocol
 from sqlalchemy import delete, func, select
 
 from .domain import Project, ProjectEnvironment, ProjectNetwork
-from .models import project_environments, project_networks, projects
-from ..services.models import service_environment_networks, service_networks
+from .models import (
+    project_environment_networks,
+    project_environments,
+    project_networks,
+    projects,
+)
+from ..services.models import service_networks
 from ...shared.utils import utcnow
 
 class ProjectRepository(Protocol):
@@ -135,7 +140,10 @@ class PostgresProjectEnvironmentRepository:
         stmt = (
             select(project_environments)
             .where(project_environments.c.project_id == project_id)
-            .order_by(project_environments.c.is_default.desc(), project_environments.c.name)
+            .order_by(
+                (project_environments.c.name == "production").desc(),
+                project_environments.c.name,
+            )
         )
         with self.session_factory() as session:
             rows = session.execute(stmt).mappings().all()
@@ -155,7 +163,7 @@ class PostgresProjectEnvironmentRepository:
             row = session.execute(
                 select(project_environments)
                 .where(project_environments.c.project_id == project_id)
-                .where(project_environments.c.is_default.is_(True))
+                .where(project_environments.c.name == "production")
             ).mappings().first()
             return self._environment(row) if row else None
 
@@ -167,16 +175,9 @@ class PostgresProjectEnvironmentRepository:
                     project_environments.c.id == environment.id
                 )
             ).scalar_one_or_none()
-            if environment.is_default:
-                session.execute(
-                    project_environments.update()
-                    .where(project_environments.c.project_id == environment.project_id)
-                    .values(is_default=False)
-                )
             values = {
                 "project_id": environment.project_id,
                 "name": environment.name,
-                "is_default": environment.is_default,
                 "updated_at": environment.updated_at,
             }
             if existing_created_at is None:
@@ -217,7 +218,7 @@ class PostgresProjectEnvironmentRepository:
             id=row["id"],
             project_id=row["project_id"],
             name=row["name"],
-            is_default=bool(row["is_default"]),
+            is_default=row["name"] == "production",
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
@@ -229,9 +230,10 @@ class PostgresProjectNetworkRepository:
 
     def list_networks(self, project_id: str) -> List[ProjectNetwork]:
         stmt = (
-            select(project_networks)
+            self._resolved_network_statement()
             .where(project_networks.c.project_id == project_id)
-            .order_by(project_networks.c.name, project_networks.c.environment_name)
+            .where(project_environments.c.name == "production")
+            .order_by(project_networks.c.name)
         )
         with self.session_factory() as session:
             rows = session.execute(stmt).mappings().all()
@@ -249,9 +251,9 @@ class PostgresProjectNetworkRepository:
 
     def list_networks_for_environment(self, project_id: str, environment_name: str) -> List[ProjectNetwork]:
         stmt = (
-            select(project_networks)
+            self._resolved_network_statement()
             .where(project_networks.c.project_id == project_id)
-            .where(project_networks.c.environment_name == environment_name)
+            .where(project_environments.c.name == environment_name)
             .order_by(project_networks.c.name)
         )
         with self.session_factory() as session:
@@ -261,7 +263,12 @@ class PostgresProjectNetworkRepository:
     def get_network(self, network_id: str) -> Optional[ProjectNetwork]:
         with self.session_factory() as session:
             row = session.execute(
-                select(project_networks).where(project_networks.c.id == network_id)
+                self._resolved_network_statement()
+                .where(project_networks.c.id == network_id)
+                .order_by(
+                    (project_environments.c.name == "production").desc(),
+                    project_environments.c.name,
+                )
             ).mappings().first()
             return self._network(row) if row else None
 
@@ -273,35 +280,42 @@ class PostgresProjectNetworkRepository:
     ) -> Optional[ProjectNetwork]:
         with self.session_factory() as session:
             row = session.execute(
-                select(project_networks)
+                self._resolved_network_statement()
                 .where(project_networks.c.project_id == project_id)
-                .where(project_networks.c.environment_name == environment_name)
                 .where(project_networks.c.name == name)
+                .where(project_environments.c.name == environment_name)
             ).mappings().first()
             return self._network(row) if row else None
 
     def find_by_docker_name(self, docker_name: str) -> Optional[ProjectNetwork]:
         with self.session_factory() as session:
             row = session.execute(
-                select(project_networks).where(project_networks.c.docker_name == docker_name)
+                self._resolved_network_statement().where(
+                    project_environment_networks.c.docker_name == docker_name
+                )
             ).mappings().first()
             return self._network(row) if row else None
 
     def save_network(self, network: ProjectNetwork) -> ProjectNetwork:
         network.updated_at = utcnow()
         with self.session_factory.begin() as session:
-            existing_created_at = session.execute(
-                select(project_networks.c.created_at).where(project_networks.c.id == network.id)
-            ).scalar_one_or_none()
+            existing = session.execute(
+                select(project_networks.c.id, project_networks.c.created_at)
+                .where(project_networks.c.project_id == network.project_id)
+                .where(project_networks.c.name == network.name)
+            ).mappings().one_or_none()
+            if existing is None:
+                existing = session.execute(
+                    select(project_networks.c.id, project_networks.c.created_at)
+                    .where(project_networks.c.id == network.id)
+                ).mappings().one_or_none()
             values = {
                 "project_id": network.project_id,
-                "environment_name": network.environment_name,
                 "name": network.name,
-                "docker_name": network.docker_name,
                 "driver": network.driver,
                 "updated_at": network.updated_at,
             }
-            if existing_created_at is None:
+            if existing is None:
                 session.execute(
                     project_networks.insert().values(
                         id=network.id,
@@ -310,11 +324,47 @@ class PostgresProjectNetworkRepository:
                     )
                 )
             else:
-                network.created_at = existing_created_at
+                network.id = str(existing["id"])
+                network.created_at = existing["created_at"]
                 session.execute(
                     project_networks.update()
                     .where(project_networks.c.id == network.id)
                     .values(**values)
+                )
+            environment_id = session.scalar(
+                select(project_environments.c.id)
+                .where(project_environments.c.project_id == network.project_id)
+                .where(project_environments.c.name == network.environment_name)
+            )
+            if environment_id is None:
+                raise KeyError("project environment not found")
+            binding_values = {
+                "docker_name": network.docker_name,
+                "updated_at": network.updated_at,
+            }
+            binding = session.execute(
+                select(project_environment_networks.c.created_at).where(
+                    project_environment_networks.c.project_environment_id == environment_id,
+                    project_environment_networks.c.project_network_id == network.id,
+                )
+            ).scalar_one_or_none()
+            if binding is None:
+                session.execute(
+                    project_environment_networks.insert().values(
+                        project_environment_id=environment_id,
+                        project_network_id=network.id,
+                        created_at=network.created_at,
+                        **binding_values,
+                    )
+                )
+            else:
+                session.execute(
+                    project_environment_networks.update()
+                    .where(
+                        project_environment_networks.c.project_environment_id == environment_id,
+                        project_environment_networks.c.project_network_id == network.id,
+                    )
+                    .values(**binding_values)
                 )
         return network
 
@@ -344,9 +394,26 @@ class PostgresProjectNetworkRepository:
             project_id=row["project_id"],
             name=row["name"],
             docker_name=row["docker_name"],
-            environment_name=row.get("environment_name") or "production",
+            environment_name=row["environment_name"],
             driver=row["driver"] or "bridge",
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
 
+    @staticmethod
+    def _resolved_network_statement():
+        return select(
+            project_networks,
+            project_environments.c.name.label("environment_name"),
+            project_environment_networks.c.docker_name,
+        ).select_from(
+            project_networks.join(
+                project_environment_networks,
+                project_networks.c.id
+                == project_environment_networks.c.project_network_id,
+            ).join(
+                project_environments,
+                project_environment_networks.c.project_environment_id
+                == project_environments.c.id,
+            )
+        )

@@ -53,6 +53,7 @@ NODE_TRANSITIONS: Mapping[NodeStatus, Set[NodeStatus]] = {
         NodeStatus.CANCELLED,
     },
     NodeStatus.WAITING_EXTERNAL: {
+        NodeStatus.WAITING_RETRY,
         NodeStatus.SUCCEEDED,
         NodeStatus.FAILED,
         NodeStatus.CANCELLED,

@@ -1,8 +1,8 @@
 from datetime import datetime, timezone
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 
-from ...infrastructure.registry import RegistryClientError
 from ...bootstrap.presenters import _deployment_view, _image_build_view
 from ...shared.deployment_snapshots import DeploymentSnapshotCodec
 from ..workflows.schemas import CreateWorkflowResponse
@@ -435,8 +435,6 @@ async def preview_delivery_rollback(
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
-    except RegistryClientError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return RollbackPreviewResponse(**preview)
@@ -445,17 +443,26 @@ async def preview_delivery_rollback(
 @router.post(
     "/delivery-records/{delivery_target_id}/rollback",
     response_model=CreateWorkflowResponse,
+    status_code=202,
 )
 async def rollback_delivery_record(
     delivery_target_id: str,
     body: RollbackDeliveryRecordRequest,
     deps: DeliveryDependencies = Depends(get_delivery_dependencies),
+    idempotency_key: Annotated[
+        str | None,
+        Header(
+            alias="Idempotency-Key",
+            max_length=200,
+        ),
+    ] = None,
 ) -> CreateWorkflowResponse:
     try:
         with deps.workflow_launcher.unit_of_work():
             run = await deps.delivery_service.rollback_record(
                 delivery_target_id,
                 config_strategy=body.config_strategy,
+                request_id=idempotency_key,
             )
             workflow = deps.workflow_launcher.start(
                 workflow_type="delivery",
@@ -469,13 +476,16 @@ async def rollback_delivery_record(
                 },
                 resource_type="delivery-run",
                 resource_id=run.id,
+                idempotency_key=(
+                    f"rollback:{run.service_id}:{idempotency_key.strip()}"
+                    if idempotency_key and idempotency_key.strip()
+                    else None
+                ),
             )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
     except DeliveryRecordActive as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except RegistryClientError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

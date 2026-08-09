@@ -38,35 +38,30 @@ agent_presence = Table(
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
 
-commands = Table(
-    "commands",
+agent_command_requests = Table(
+    "agent_command_requests",
     metadata,
-    Column("task_uuid", String(64), primary_key=True),
+    Column("id", String(64), primary_key=True),
     Column("command", Text, nullable=False),
     Column("targets", JSON, nullable=False, default=list),
     Column("work_dir", Text, nullable=True),
     Column("timeout_seconds", Integer, nullable=False),
-    Column("idempotency_key", String(200), nullable=True),
-    Column("status", String(40), nullable=False),
+    Column("idempotency_key", String(200), nullable=True, unique=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
 )
-
-command_results = Table(
-    "command_results",
-    metadata,
-    Column("task_uuid", String(64), ForeignKey("commands.task_uuid", ondelete="CASCADE"), primary_key=True),
-    Column("agent_id", String(200), primary_key=True),
-    Column("status", String(40), nullable=False),
-    Column("exit_code", Integer, nullable=True),
-    Column("stdout", Text, nullable=True),
-    Column("stderr", Text, nullable=True),
-)
-
 
 agent_commands = Table(
     "agent_commands",
     metadata,
     Column("id", String(64), primary_key=True),
+    Column(
+        "request_id",
+        String(64),
+        ForeignKey("agent_command_requests.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    ),
+    Column("external_id", String(64), nullable=False, index=True),
     Column(
         "workflow_node_attempt_id",
         String(64),
@@ -81,7 +76,13 @@ agent_commands = Table(
         nullable=True,
         index=True,
     ),
-    Column("agent_id", String(200), nullable=False, index=True),
+    Column(
+        "agent_id",
+        String(200),
+        ForeignKey("agents.device_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    ),
     Column("event", String(120), nullable=False),
     Column("operation", String(120), nullable=False),
     Column("payload", JSON, nullable=False, default=dict),
@@ -95,4 +96,5 @@ agent_commands = Table(
     Column("updated_at", DateTime(timezone=True), nullable=False),
     Column("delivered_at", DateTime(timezone=True), nullable=True),
     Column("finished_at", DateTime(timezone=True), nullable=True),
+    UniqueConstraint("external_id", "agent_id", name="uq_agent_command_external_agent"),
 )

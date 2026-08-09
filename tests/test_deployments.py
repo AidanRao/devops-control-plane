@@ -184,8 +184,7 @@ class ContainerResourceHistoryStoreTests(unittest.IsolatedAsyncioTestCase):
         store = InMemoryContainerResourceHistoryStore()
 
         await store.append(
-            "agent-1",
-            "billing-api",
+            "environment-1",
             ContainerResourceHistorySample(
                 sampled_at=now - timedelta(hours=6, minutes=1),
                 cpu_percent=5.0,
@@ -196,8 +195,7 @@ class ContainerResourceHistoryStoreTests(unittest.IsolatedAsyncioTestCase):
             now=now,
         )
         await store.append(
-            "agent-1",
-            "billing-api",
+            "environment-1",
             ContainerResourceHistorySample(
                 sampled_at=now - timedelta(hours=5, minutes=59),
                 cpu_percent=10.0,
@@ -212,7 +210,9 @@ class ContainerResourceHistoryStoreTests(unittest.IsolatedAsyncioTestCase):
             now=now,
         )
 
-        history = await store.list("agent-1", "billing-api", now=now)
+        history = await store.list(
+            "environment-1", "agent-1", "billing-api", now=now
+        )
 
         self.assertEqual(len(history.items), 1)
         self.assertEqual(history.items[0].cpu_percent, 10.0)
@@ -235,8 +235,7 @@ class ContainerResourceHistoryStoreTests(unittest.IsolatedAsyncioTestCase):
         for index in range(6):
             sampled_at = now - timedelta(minutes=2, seconds=(5 - index) * 10)
             await store.append(
-                "agent-1",
-                "billing-api",
+                "environment-1",
                 ContainerResourceHistorySample(
                     sampled_at=sampled_at,
                     cpu_percent=float(index),
@@ -250,8 +249,7 @@ class ContainerResourceHistoryStoreTests(unittest.IsolatedAsyncioTestCase):
         for index in range(6):
             sampled_at = now - timedelta(hours=2, seconds=(5 - index) * 60)
             await store.append(
-                "agent-1",
-                "billing-api",
+                "environment-1",
                 ContainerResourceHistorySample(
                     sampled_at=sampled_at,
                     cpu_percent=100.0 + index,
@@ -262,7 +260,9 @@ class ContainerResourceHistoryStoreTests(unittest.IsolatedAsyncioTestCase):
                 now=now,
             )
 
-        history = await store.list("agent-1", "billing-api", now=now)
+        history = await store.list(
+            "environment-1", "agent-1", "billing-api", now=now
+        )
         recent = [item for item in history.items if now - item.sampled_at <= timedelta(minutes=15)]
         old = [
             item
@@ -562,7 +562,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
 
     def create_networked_service(self):
         project = self.project_service.create_project("Joinup", "joinup services")
-        network = self.network_service.create_network(project.id, "Joinup", "joinup")
+        network = self.network_service.create_network(project.id, "Joinup")
         service = self.create_service_record(
             project.id, "gateway", "gateway",
             ports=[{"host_port": 8080, "container_port": 8088}],
@@ -988,10 +988,16 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         project = self.project_service.create_project("Billing")
         self.environment_service.create_environment(project.id, "prod")
 
-        networks = self.network_service.create_network(project.id, "backend")
+        network = self.network_service.create_network(project.id, "backend")
 
         self.assertEqual(
-            [(item.environment_name, item.name, item.docker_name) for item in networks],
+            [
+                (item.environment_name, item.name, item.docker_name)
+                for name in ("production", "prod")
+                for item in self.network_repo.list_networks_for_environment(
+                    project.id, name
+                )
+            ],
             [
                 ("production", "backend", "billing_production_backend"),
                 ("prod", "backend", "billing_prod_backend"),
@@ -1005,16 +1011,14 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.environment_service.create_environment(project.id, "prod")
 
         networks = self.network_service.list_networks(project.id)
-        self.assertIn(
-            ("prod", "backend", "billing_prod_backend"),
-            [(item.environment_name, item.name, item.docker_name) for item in networks],
-        )
+        self.assertEqual(len(networks), 1)
+        resolved = self.network_repo.list_networks_for_environment(project.id, "prod")
+        self.assertEqual(resolved[0].docker_name, "billing_prod_backend")
 
     def test_service_logical_network_applies_to_every_environment(self) -> None:
         project = self.project_service.create_project("Billing")
         self.environment_service.create_environment(project.id, "dev")
-        networks = self.network_service.create_network(project.id, "backend")
-        logical_network = next(item for item in networks if item.environment_name == "production")
+        logical_network = self.network_service.create_network(project.id, "backend")
 
         service = self.create_service_record(
             project.id, "api", "api",
@@ -1041,8 +1045,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
 
     def test_service_network_update_rolls_back_as_one_aggregate(self) -> None:
         project = self.project_service.create_project("Billing")
-        networks = self.network_service.create_network(project.id, "backend")
-        logical_network = next(item for item in networks if item.environment_name == "production")
+        logical_network = self.network_service.create_network(project.id, "backend")
         self.environment_service.create_environment(project.id, "dev")
         service = self.create_service_record(
             project.id,
@@ -1068,8 +1071,7 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
 
     def test_new_service_environment_inherits_service_logical_networks(self) -> None:
         project = self.project_service.create_project("Billing")
-        networks = self.network_service.create_network(project.id, "backend")
-        logical_network = next(item for item in networks if item.environment_name == "production")
+        logical_network = self.network_service.create_network(project.id, "backend")
         service = self.create_service_record(
             project.id, "api", "api",
             network_ids=[logical_network.id],
@@ -1188,14 +1190,12 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(deleted)
         self.assertIsNone(self.project_service.get_project(project.id))
 
-    def test_project_network_rejects_duplicate_docker_name(self) -> None:
-        first = self.project_service.create_project("Joinup")
-        second = self.project_service.create_project("Billing")
+    def test_project_network_rejects_duplicate_logical_name(self) -> None:
+        project = self.project_service.create_project("Joinup")
+        self.network_service.create_network(project.id, "backend")
 
-        self.network_service.create_network(first.id, "Joinup", "joinup")
-
-        with self.assertRaisesRegex(ValueError, "docker network name already exists"):
-            self.network_service.create_network(second.id, "Joinup Copy", "joinup")
+        with self.assertRaisesRegex(ValueError, "project network already exists"):
+            self.network_service.create_network(project.id, "backend")
 
 
 
@@ -1637,8 +1637,12 @@ services:
 
         await runtime.sample_all_containers()
 
-        api_history = await history_store.list("agent-1", api_environment.container_name)
-        worker_history = await history_store.list("agent-1", worker_environment.container_name)
+        api_history = await history_store.list(
+            api_environment.id, "agent-1", api_environment.container_name
+        )
+        worker_history = await history_store.list(
+            worker_environment.id, "agent-1", worker_environment.container_name
+        )
         self.assertEqual(len(api_history.items), 1)
         self.assertEqual(api_history.items[0].cpu_percent, 10.0)
         self.assertEqual(len(worker_history.items), 1)

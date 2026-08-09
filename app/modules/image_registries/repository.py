@@ -154,10 +154,12 @@ class PostgresImageRegistryRepository:
             values = {
                 "registry_id": namespace.registry_id,
                 "name": namespace.name,
-                "username": namespace.username,
-                "password": namespace.password,
-                "api_client_id": namespace.api_client_id,
-                "api_client_secret": namespace.api_client_secret,
+                "credentials": {
+                    "username": namespace.username,
+                    "password": namespace.password,
+                    "api_client_id": namespace.api_client_id,
+                    "api_client_secret": namespace.api_client_secret,
+                },
                 "remark": namespace.remark,
                 "is_healthy": namespace.is_healthy,
                 "last_checked_at": namespace.last_checked_at,
@@ -450,14 +452,15 @@ class PostgresImageRegistryRepository:
 
     @staticmethod
     def _namespace(row) -> ImageNamespace:
+        credentials = dict(row.get("credentials") or {})
         return ImageNamespace(
             id=row["id"],
             registry_id=row["registry_id"],
             name=row["name"],
-            username=row["username"] or "",
-            password=row["password"] or "",
-            api_client_id=row["api_client_id"] or "",
-            api_client_secret=row["api_client_secret"] or "",
+            username=str(credentials.get("username") or ""),
+            password=str(credentials.get("password") or ""),
+            api_client_id=str(credentials.get("api_client_id") or ""),
+            api_client_secret=str(credentials.get("api_client_secret") or ""),
             remark=row["remark"] or "",
             is_healthy=bool(row["is_healthy"]),
             last_checked_at=PostgresImageRegistryRepository._aware_datetime(

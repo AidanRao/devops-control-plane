@@ -11,5 +11,4 @@ export interface ProjectNetwork {
 
 export interface ProjectNetworkPayload {
   name: string
-  docker_name?: string
 }

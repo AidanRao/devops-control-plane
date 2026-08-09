@@ -21,7 +21,13 @@ terminal_sessions = Table(
     "terminal_sessions",
     metadata,
     Column("session_id", String(80), primary_key=True),
-    Column("device_id", String(200), nullable=False, index=True),
+    Column(
+        "device_id",
+        String(200),
+        ForeignKey("agents.device_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    ),
     Column("status", String(40), nullable=False),
     Column("title", String(300), nullable=False),
     Column("shell", String(500), nullable=False),
@@ -29,9 +35,9 @@ terminal_sessions = Table(
     Column("env_summary", JSON, nullable=True),
     Column("cols", Integer, nullable=False),
     Column("rows", Integer, nullable=False),
-    Column("created_at", String(80), nullable=False),
-    Column("updated_at", String(80), nullable=False),
-    Column("last_active_at", String(80), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Column("last_active_at", DateTime(timezone=True), nullable=False),
     Column("exit_code", Integer, nullable=True),
     Column("close_reason", Text, nullable=True),
     Column("agent_session_ref", String(300), nullable=True),
@@ -49,4 +55,3 @@ terminal_replay_chunks = Table(
     Column("title", String(300), nullable=False),
     Column("is_binary", Boolean, nullable=False),
 )
-

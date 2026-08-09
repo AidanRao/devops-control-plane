@@ -4,13 +4,15 @@ from sqlalchemy import update
 
 from ..modules.agents.commands import AgentCommandStore
 from ..modules.workflows.models import workflow_dispatch_outbox
+from ..modules.workflows.repository import PostgresWorkflowRepository
 from ..shared.utils import utcnow
 
 
 def reconcile_persisted_workflows(session_factory) -> int:
     """Recover durable commands and outbox deliveries after process restarts."""
 
-    changed = AgentCommandStore(session_factory).reconcile_stale_commands()
+    changed = PostgresWorkflowRepository(session_factory).expire_stale_attempts()
+    changed += AgentCommandStore(session_factory).reconcile_stale_commands()
     with session_factory.begin() as session:
         released = session.execute(
             update(workflow_dispatch_outbox)

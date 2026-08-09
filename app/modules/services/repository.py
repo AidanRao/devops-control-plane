@@ -6,9 +6,13 @@ from typing import List, Optional, Protocol
 from sqlalchemy import delete, func, select
 
 from .domain import BranchTracking, DockerService, ServiceEnvironment
-from .models import service_environment_networks, service_environments, service_networks, services
+from .models import service_environments, service_networks, services
 from ..projects.domain import ProjectNetwork
-from ..projects.models import project_networks
+from ..projects.models import (
+    project_environment_networks,
+    project_environments,
+    project_networks,
+)
 from ...shared.utils import utcnow
 
 class ServiceRepository(Protocol):
@@ -103,17 +107,18 @@ class PostgresServiceRepository:
             "name": service.name,
             "image_repository_id": service.image_repository_id,
             "build_enabled": service.build_enabled,
-            "build_agent_id": service.build_agent_id,
-            "github_installation_id": service.github_installation_id,
-            "github_repository_id": service.github_repository_id,
-            "github_repository_full_name": service.github_repository_full_name,
+            "build_agent_id": service.build_agent_id or None,
+            "github_installation_id": service.github_installation_id or None,
+            "github_repository_id": service.github_repository_id or None,
+            "github_repository_full_name": service.github_repository_full_name or None,
             "github_repository_connected_at": service.github_repository_connected_at,
             "dockerfile_path": service.dockerfile_path,
             "build_context_dir": service.build_context_dir,
             "multi_platform_build_enabled": service.multi_platform_build_enabled,
             "build_platforms": service.build_platforms,
             "build_timeout_minutes": service.build_timeout_minutes,
-            "health_check_port": service.health_check_port,
+            "health_check_enabled": service.health_check_port > 0,
+            "health_check_port": service.health_check_port or None,
             "health_check_path": service.health_check_path,
             "health_check_timeout_seconds": service.health_check_timeout_seconds,
             "health_check_interval_seconds": service.health_check_interval_seconds,
@@ -140,9 +145,12 @@ class PostgresServiceRepository:
     def _upsert_environment(self, session, environment: ServiceEnvironment) -> None:
         environment.updated_at = utcnow()
         values = {
-            "project_id": environment.project_id,
             "service_id": environment.service_id,
-            "environment_name": environment.environment_name,
+            "project_environment_id": session.scalar(
+                select(project_environments.c.id)
+                .where(project_environments.c.project_id == environment.project_id)
+                .where(project_environments.c.name == environment.environment_name)
+            ),
             "agent_id": environment.agent_id,
             "container_base_name": environment.container_base_name,
             "container_name": environment.container_name,
@@ -158,6 +166,8 @@ class PostgresServiceRepository:
             "branch_match_values": environment.branch_tracking.branches,
             "updated_at": environment.updated_at,
         }
+        if values["project_environment_id"] is None:
+            raise KeyError("project environment not found")
         existing = session.execute(
             select(service_environments.c.created_at).where(service_environments.c.id == environment.id)
         ).scalar_one_or_none()
@@ -170,13 +180,6 @@ class PostgresServiceRepository:
             session.execute(service_environments.update().where(
                 service_environments.c.id == environment.id
             ).values(**values))
-        session.execute(delete(service_environment_networks).where(
-            service_environment_networks.c.service_environment_id == environment.id
-        ))
-        for position, network_id in enumerate(environment.network_ids):
-            session.execute(service_environment_networks.insert().values(
-                service_environment_id=environment.id, network_id=network_id, position=position
-            ))
 
     def delete_service(self, service_id: str) -> bool:
         with self.session_factory.begin() as session:
@@ -191,14 +194,27 @@ class PostgresServiceRepository:
 
     def _service_networks(self, session, service_id: str) -> List[ProjectNetwork]:
         stmt = (
-            select(project_networks)
+            select(
+                project_networks,
+                project_environments.c.name.label("environment_name"),
+                project_environment_networks.c.docker_name,
+            )
             .select_from(
                 service_networks.join(
                     project_networks,
                     service_networks.c.network_id == project_networks.c.id,
+                ).join(
+                    project_environment_networks,
+                    project_networks.c.id
+                    == project_environment_networks.c.project_network_id,
+                ).join(
+                    project_environments,
+                    project_environment_networks.c.project_environment_id
+                    == project_environments.c.id,
                 )
             )
             .where(service_networks.c.service_id == service_id)
+            .where(project_environments.c.name == "production")
             .order_by(service_networks.c.position)
         )
         return [self._network(row) for row in session.execute(stmt).mappings().all()]
@@ -250,9 +266,9 @@ class PostgresServiceEnvironmentRepository:
 
     def list_environments(self, service_id: str) -> List[ServiceEnvironment]:
         stmt = (
-            select(service_environments)
+            self._environment_statement()
             .where(service_environments.c.service_id == service_id)
-            .order_by(service_environments.c.environment_name)
+            .order_by(project_environments.c.name)
         )
         with self.session_factory() as session:
             rows = session.execute(stmt).mappings().all()
@@ -260,8 +276,8 @@ class PostgresServiceEnvironmentRepository:
 
     def list_all(self) -> List[ServiceEnvironment]:
         stmt = (
-            select(service_environments)
-            .order_by(service_environments.c.project_id, service_environments.c.created_at)
+            self._environment_statement()
+            .order_by(services.c.project_id, service_environments.c.created_at)
         )
         with self.session_factory() as session:
             rows = session.execute(stmt).mappings().all()
@@ -270,9 +286,9 @@ class PostgresServiceEnvironmentRepository:
     def get_environment(self, service_id: str, environment_name: str) -> Optional[ServiceEnvironment]:
         with self.session_factory() as session:
             row = session.execute(
-                select(service_environments)
+                self._environment_statement()
                 .where(service_environments.c.service_id == service_id)
-                .where(service_environments.c.environment_name == environment_name)
+                .where(project_environments.c.name == environment_name)
             ).mappings().first()
             return self._environment(row, self._environment_networks(session, row["id"])) if row else None
 
@@ -285,9 +301,12 @@ class PostgresServiceEnvironmentRepository:
                 )
             ).scalar_one_or_none()
             values = {
-                "project_id": environment.project_id,
                 "service_id": environment.service_id,
-                "environment_name": environment.environment_name,
+                "project_environment_id": session.scalar(
+                    select(project_environments.c.id)
+                    .where(project_environments.c.project_id == environment.project_id)
+                    .where(project_environments.c.name == environment.environment_name)
+                ),
                 "agent_id": environment.agent_id,
                 "container_base_name": environment.container_base_name,
                 "container_name": environment.container_name,
@@ -303,6 +322,8 @@ class PostgresServiceEnvironmentRepository:
                 "branch_match_values": environment.branch_tracking.branches,
                 "updated_at": environment.updated_at,
             }
+            if values["project_environment_id"] is None:
+                raise KeyError("project environment not found")
             if existing_created_at is None:
                 session.execute(
                     service_environments.insert().values(
@@ -318,19 +339,6 @@ class PostgresServiceEnvironmentRepository:
                     .where(service_environments.c.id == environment.id)
                     .values(**values)
                 )
-            session.execute(
-                delete(service_environment_networks).where(
-                    service_environment_networks.c.service_environment_id == environment.id
-                )
-            )
-            for position, network_id in enumerate(environment.network_ids):
-                session.execute(
-                    service_environment_networks.insert().values(
-                        service_environment_id=environment.id,
-                        network_id=network_id,
-                        position=position,
-                    )
-                )
         return environment
 
     def delete_environment(self, service_environment_id: str) -> bool:
@@ -342,11 +350,6 @@ class PostgresServiceEnvironmentRepository:
             ).first()
             if not exists:
                 return False
-            session.execute(
-                delete(service_environment_networks).where(
-                    service_environment_networks.c.service_environment_id == service_environment_id
-                )
-            )
             session.execute(delete(service_environments).where(service_environments.c.id == service_environment_id))
             return True
 
@@ -355,23 +358,48 @@ class PostgresServiceEnvironmentRepository:
             return int(
                 session.execute(
                     select(func.count())
-                    .select_from(service_environments)
-                    .where(service_environments.c.project_id == project_id)
-                    .where(service_environments.c.environment_name == environment_name)
+                    .select_from(
+                        service_environments.join(
+                            project_environments,
+                            service_environments.c.project_environment_id
+                            == project_environments.c.id,
+                        )
+                    )
+                    .where(project_environments.c.project_id == project_id)
+                    .where(project_environments.c.name == environment_name)
                 ).scalar_one()
             )
 
     def _environment_networks(self, session, service_environment_id: str) -> List[ProjectNetwork]:
         stmt = (
-            select(project_networks)
+            select(
+                project_networks,
+                project_environments.c.name.label("environment_name"),
+                project_environment_networks.c.docker_name,
+            )
             .select_from(
-                service_environment_networks.join(
+                service_environments.join(
+                    service_networks,
+                    service_environments.c.service_id
+                    == service_networks.c.service_id,
+                ).join(
                     project_networks,
-                    service_environment_networks.c.network_id == project_networks.c.id,
+                    service_networks.c.network_id == project_networks.c.id,
+                ).join(
+                    project_environment_networks,
+                    (project_environment_networks.c.project_network_id == project_networks.c.id)
+                    & (
+                        project_environment_networks.c.project_environment_id
+                        == service_environments.c.project_environment_id
+                    ),
+                ).join(
+                    project_environments,
+                    project_environment_networks.c.project_environment_id
+                    == project_environments.c.id,
                 )
             )
-            .where(service_environment_networks.c.service_environment_id == service_environment_id)
-            .order_by(service_environment_networks.c.position)
+            .where(service_environments.c.id == service_environment_id)
+            .order_by(service_networks.c.position)
         )
         return [self._network(row) for row in session.execute(stmt).mappings().all()]
 
@@ -385,6 +413,23 @@ class PostgresServiceEnvironmentRepository:
             driver=row["driver"] or "bridge",
             created_at=row["created_at"],
             updated_at=row["updated_at"],
+        )
+
+    @staticmethod
+    def _environment_statement():
+        return select(
+            service_environments,
+            services.c.project_id.label("project_id"),
+            project_environments.c.name.label("environment_name"),
+        ).select_from(
+            service_environments.join(
+                services,
+                service_environments.c.service_id == services.c.id,
+            ).join(
+                project_environments,
+                service_environments.c.project_environment_id
+                == project_environments.c.id,
+            )
         )
 
     def _environment(self, row, networks: List[ProjectNetwork]) -> ServiceEnvironment:

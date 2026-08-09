@@ -12,7 +12,6 @@ export interface NetworkTopologyNetwork {
   id: string
   name: string
   driver: string
-  environmentCount: number
 }
 
 export interface NetworkTopologyView {
@@ -28,17 +27,11 @@ export function buildNetworkTopology(
   services: DockerService[],
   networks: ProjectNetwork[],
 ): NetworkTopologyView {
-  const groupedNetworks = new Map<string, NetworkTopologyNetwork>()
-  for (const network of networks) {
-    const current = groupedNetworks.get(network.name)
-    groupedNetworks.set(network.name, {
+  const topologyNetworks = networks.map((network) => ({
       id: network.name,
       name: network.name,
       driver: network.driver,
-      environmentCount: (current?.environmentCount ?? 0) + 1,
-    })
-  }
-  const topologyNetworks = [...groupedNetworks.values()].sort((a, b) => a.name.localeCompare(b.name))
+    })).sort((a, b) => a.name.localeCompare(b.name))
   const availableNames = new Set(topologyNetworks.map((network) => network.name))
   const topologyServices = services.map((service) => ({
     id: service.id,

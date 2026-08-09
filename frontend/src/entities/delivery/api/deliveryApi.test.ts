@@ -104,7 +104,7 @@ describe('delivery record API', () => {
     post.mockResolvedValue({ data: { id: 'target-3', workflowRunId: 'workflow-2' } })
 
     await fetchRollbackPreview('target/1')
-    const result = await rollbackDeliveryRecord('target/1', 'target')
+    const result = await rollbackDeliveryRecord('target/1', 'target', 'request-1')
 
     expect(get).toHaveBeenCalledWith(
       '/api/delivery-records/target%2F1/rollback-preview',
@@ -112,6 +112,7 @@ describe('delivery record API', () => {
     expect(post).toHaveBeenCalledWith(
       '/api/delivery-records/target%2F1/rollback',
       { config_strategy: 'target' },
+      { headers: { 'Idempotency-Key': 'request-1' } },
     )
     expect(result).toEqual({ id: 'target-3', workflowRunId: 'workflow-2' })
   })

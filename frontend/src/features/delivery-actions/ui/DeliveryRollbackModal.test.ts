@@ -28,6 +28,7 @@ const longCommitMessage = 'Merge pull request #2 from AidanRao/AidanRao-patch-2 
 const preview: RollbackPreview = {
   allowed: true,
   disabled_reason: '',
+  validation_pending: true,
   environment: 'production',
   current: {
     id: 'current-1',
@@ -106,6 +107,9 @@ describe('DeliveryRollbackModal', () => {
       'https://github.com/AidanRao/test-project-1/commit/6f49e571234567890',
     ])
     expect(document.body.querySelectorAll('.release-git-icon')).toHaveLength(4)
+    expect(document.body.textContent).toContain(
+      'Runtime state and image availability will be validated by the workflow',
+    )
     expect(document.body.querySelector('.release-commit-message')?.textContent).toBe(
       longCommitMessage,
     )

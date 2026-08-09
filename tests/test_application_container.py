@@ -17,6 +17,7 @@ def test_application_container_accepts_explicit_dependencies():
         GITHUB_API_URL="https://api.example.test",
         CELERY_BROKER_URL="redis://localhost:6379/9",
         COMMAND_OUTPUT_MAX_CHARS=512 * 1024,
+        WORKFLOW_ATTEMPT_LEASE_SECONDS=60,
     )
 
     container = create_application_container(

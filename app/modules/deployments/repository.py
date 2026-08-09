@@ -7,6 +7,7 @@ from sqlalchemy import func, select, update
 
 from .domain import Deployment
 from .models import deployments
+from ..services.models import services
 from ..workflows.models import workflow_runs
 from ...shared.utils import utcnow
 from ...shared.transaction_context import read_session_scope, transaction_scope
@@ -56,9 +57,13 @@ class PostgresDeploymentRepository:
         service_id: Optional[str] = None,
         environment_name: Optional[str] = None,
     ) -> List[Deployment]:
-        stmt = select(deployments).order_by(deployments.c.created_at.desc())
+        stmt = (
+            select(deployments, services.c.project_id.label("project_id"))
+            .join(services, deployments.c.service_id == services.c.id)
+            .order_by(deployments.c.created_at.desc())
+        )
         if project_id is not None:
-            stmt = stmt.where(deployments.c.project_id == project_id)
+            stmt = stmt.where(services.c.project_id == project_id)
         if service_id is not None:
             stmt = stmt.where(deployments.c.service_id == service_id)
         if environment_name is not None:
@@ -70,7 +75,9 @@ class PostgresDeploymentRepository:
     def get_deployment(self, deployment_id: str) -> Optional[Deployment]:
         with read_session_scope(self.session_factory) as session:
             row = session.execute(
-                select(deployments).where(deployments.c.id == deployment_id)
+                select(deployments, services.c.project_id.label("project_id"))
+                .join(services, deployments.c.service_id == services.c.id)
+                .where(deployments.c.id == deployment_id)
             ).mappings().first()
             return self._deployment_with_steps(session, row) if row else None
 
@@ -78,7 +85,6 @@ class PostgresDeploymentRepository:
         deployment.updated_at = utcnow()
         with transaction_scope(self.session_factory) as session:
             values = dict(
-                    project_id=deployment.project_id,
                     service_id=deployment.service_id,
                     environment_name=deployment.environment_name,
                     target_agent_id=deployment.target_agent_id,
@@ -144,7 +150,8 @@ class PostgresDeploymentRepository:
     def find_active(self, target_agent_id: str, container_name: str) -> Optional[Deployment]:
         with read_session_scope(self.session_factory) as session:
             row = session.execute(
-                select(deployments)
+                select(deployments, services.c.project_id.label("project_id"))
+                .join(services, deployments.c.service_id == services.c.id)
                 .join(
                     workflow_runs,
                     deployments.c.workflow_run_id == workflow_runs.c.id,

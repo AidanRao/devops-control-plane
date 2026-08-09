@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import shlex
 from datetime import timedelta
 from typing import Mapping
 
@@ -7,15 +9,19 @@ from ...shared.utils import utcnow
 from ..workflows.domain import (
     ActivityNode,
     CompleteNode,
+    FailNode,
+    FailureCategory,
     NodeExecutionContext,
     NodeStatus,
     RetryPolicy,
     StartChildWorkflow,
     TERMINAL_NODE_STATUSES,
     WaitNode,
+    WorkflowFailure,
     WorkflowGraph,
     WorkflowOutcome,
 )
+from ..workflows.activities import AgentActivityLauncher
 from ..workflows.repository import PostgresWorkflowRepository
 from .domain import GitDeliverySource, ImageDeliverySource
 from .service import DeliveryBusy, DeliveryService
@@ -26,17 +32,46 @@ class DeliveryWorkflowDefinition:
     version = 1
 
     def build_graph(self, workflow_input: Mapping[str, object]) -> WorkflowGraph:
+        rollback = str(workflow_input.get("trigger") or "") == "rollback"
+        prefix = (
+            (
+                ActivityNode(key="resolve_source", handler="delivery.step"),
+                ActivityNode(
+                    key="inspect_rollback_runtime",
+                    handler="delivery.step",
+                    dependencies=("resolve_source",),
+                    retry_policy=RetryPolicy(max_attempts=3),
+                ),
+                ActivityNode(
+                    key="validate_rollback_runtime",
+                    handler="delivery.step",
+                    dependencies=("inspect_rollback_runtime",),
+                    retry_policy=RetryPolicy(max_attempts=1),
+                ),
+                ActivityNode(
+                    key="acquire_delivery_lease",
+                    handler="delivery.step",
+                    dependencies=("validate_rollback_runtime",),
+                ),
+            )
+            if rollback
+            else (
+                ActivityNode(key="acquire_delivery_lease", handler="delivery.step"),
+                ActivityNode(
+                    key="resolve_source",
+                    handler="delivery.step",
+                    dependencies=("acquire_delivery_lease",),
+                ),
+            )
+        )
         nodes = (
-            ActivityNode(key="acquire_delivery_lease", handler="delivery.step"),
-            ActivityNode(
-                key="resolve_source",
-                handler="delivery.step",
-                dependencies=("acquire_delivery_lease",),
-            ),
+            *prefix,
             ActivityNode(
                 key="resolve_image",
                 handler="delivery.step",
-                dependencies=("resolve_source",),
+                dependencies=(
+                    "acquire_delivery_lease" if rollback else "resolve_source",
+                ),
                 retry_policy=RetryPolicy(max_attempts=3),
             ),
             ActivityNode(
@@ -82,9 +117,11 @@ class DeliveryWorkflowHandler:
         self,
         service: DeliveryService,
         workflow_repository: PostgresWorkflowRepository,
+        activities: AgentActivityLauncher,
     ) -> None:
         self.service = service
         self.workflow_repository = workflow_repository
+        self.activities = activities
 
     async def execute(self, context: NodeExecutionContext):
         run = self._run(context)
@@ -98,6 +135,10 @@ class DeliveryWorkflowHandler:
                     "git_branch": run.git_branch,
                 }
             )
+        if context.node_key == "inspect_rollback_runtime":
+            return self._inspect_rollback_runtime(context, run)
+        if context.node_key == "validate_rollback_runtime":
+            return self._validate_rollback_runtime(context, run)
         if context.node_key == "resolve_image":
             return self._resolve_image(run)
         if context.node_key == "select_targets":
@@ -146,6 +187,129 @@ class DeliveryWorkflowHandler:
                 resume_at=utcnow() + timedelta(seconds=5),
             )
         return CompleteNode({"acquired": True})
+
+    def _inspect_rollback_runtime(self, context: NodeExecutionContext, run):
+        _source_record, environment = self._rollback_context(run)
+        runtime = self.service.container_runtime_service
+        if runtime is None:
+            return self._rollback_failure(
+                "RUNTIME_SERVICE_UNAVAILABLE",
+                "container runtime service is not configured",
+                retryable=True,
+            )
+        if not runtime.agent_online(environment.agent_id):
+            return self._rollback_failure(
+                "AGENT_OFFLINE",
+                "rollback target agent is offline",
+                retryable=True,
+            )
+        container_name = shlex.quote(environment.container_name)
+        command = (
+            "docker inspect --format '"
+            "{{json .State.Running}}{{printf \"\\t\"}}"
+            "{{json .Config.Image}}{{printf \"\\t\"}}"
+            "{{json (index .Config.Labels \"devops-control-plane.git.commit\")}}"
+            "{{printf \"\\t\"}}"
+            "{{json (index .Config.Labels \"org.opencontainers.image.revision\")}}' "
+            f"{container_name} 2>/dev/null || "
+            "printf 'false\\t\"\"\\t\"\"\\t\"\"\\n'"
+        )
+        return self.activities.start_shell(
+            context,
+            agent_id=environment.agent_id,
+            command=command,
+            display_command=f"inspect current container {environment.container_name}",
+            timeout_seconds=30,
+        )
+
+    def _validate_rollback_runtime(self, context: NodeExecutionContext, run):
+        source_record, _environment = self._rollback_context(run)
+        output = dict(
+            context.dependency_outputs.get("inspect_rollback_runtime") or {}
+        )
+        raw = str(output.get("stdout") or "").strip()
+        try:
+            fields = raw.splitlines()[-1].split("\t") if raw else []
+            if len(fields) != 4:
+                raise ValueError("unexpected field count")
+            running, runtime_image, primary_commit, fallback_commit = (
+                json.loads(field) for field in fields
+            )
+        except (IndexError, TypeError, ValueError):
+            return self._rollback_failure(
+                "INVALID_RUNTIME_INSPECTION",
+                "agent returned an invalid container inspection result",
+            )
+        if not bool(running):
+            return self._rollback_failure(
+                "CURRENT_DEPLOYMENT_NOT_RUNNING",
+                "the current deployment container is not running",
+            )
+        commit_sha = str(primary_commit or fallback_commit or "")
+        runtime_image = str(runtime_image or "")
+        current = self.service.repository.find_current_record(
+            source_record.run.project_id,
+            source_record.run.service_id,
+            source_record.target.environment_name,
+            runtime_image=runtime_image,
+            commit_sha=commit_sha,
+        )
+        if current is None:
+            return self._rollback_failure(
+                "CURRENT_DELIVERY_NOT_IDENTIFIED",
+                "the current running deployment could not be identified",
+            )
+        if current.target.id == source_record.target.id:
+            return self._rollback_failure(
+                "ROLLBACK_TARGET_ALREADY_CURRENT",
+                (
+                    "this deployment is already running in "
+                    f"{source_record.target.environment_name}"
+                ),
+            )
+        trigger_payload = dict(run.trigger_payload)
+        rollback = dict(trigger_payload.get("rollback") or {})
+        rollback["current_delivery_target_id"] = current.target.id
+        trigger_payload["rollback"] = rollback
+        run.trigger_payload = trigger_payload
+        self.service.repository.save(run)
+        return CompleteNode(
+            {
+                "current_delivery_target_id": current.target.id,
+                "runtime_image": runtime_image,
+            }
+        )
+
+    def _rollback_context(self, run):
+        rollback = run.trigger_payload.get("rollback")
+        if not isinstance(rollback, dict):
+            raise ValueError("rollback metadata is unavailable")
+        source_target_id = str(rollback.get("source_delivery_target_id") or "")
+        source_record = self.service.repository.get_record(source_target_id)
+        if source_record is None:
+            raise ValueError("rollback source delivery record not found")
+        environment = self.service.service_environment_repository.get_environment(
+            run.service_id,
+            source_record.target.environment_name,
+        )
+        if environment is None:
+            raise ValueError("service environment does not exist")
+        return source_record, environment
+
+    @staticmethod
+    def _rollback_failure(code: str, message: str, *, retryable: bool = False):
+        return FailNode(
+            WorkflowFailure(
+                code=code,
+                category=(
+                    FailureCategory.TRANSIENT
+                    if retryable
+                    else FailureCategory.PERMANENT
+                ),
+                message=message,
+                retryable=retryable,
+            )
+        )
 
     def _resolve_image(self, run):
         if isinstance(run.source, ImageDeliverySource):
@@ -207,6 +371,7 @@ class DeliveryWorkflowHandler:
     def _select_targets(self, context: NodeExecutionContext, run):
         image = dict(context.dependency_outputs.get("resolve_image") or {})
         created = []
+        deployment_node_keys = []
         for target in run.targets:
             if target.disposition == "Skipped":
                 continue
@@ -251,9 +416,10 @@ class DeliveryWorkflowHandler:
                     **snapshot_options,
                 )
                 target.deployment_id = deployment.id
+            deployment_node_key = f"deploy:{target.id}"
             self.workflow_repository.add_dynamic_node(
                 run_id=context.workflow_run_id,
-                node_key=f"deploy:{target.id}",
+                node_key=deployment_node_key,
                 node_kind="Subworkflow",
                 handler="delivery.deploy-child",
                 dependencies=["select_targets"],
@@ -263,9 +429,15 @@ class DeliveryWorkflowHandler:
                     "allow_failure": True,
                 },
             )
+            deployment_node_keys.append(deployment_node_key)
             created.append(
                 {"target_id": target.id, "deployment_id": deployment.id}
             )
+        self.workflow_repository.extend_node_dependencies(
+            run_id=context.workflow_run_id,
+            node_key="deploy_targets",
+            dependencies=deployment_node_keys,
+        )
         self.service.repository.save(run)
         return CompleteNode({"deployments": created})
 

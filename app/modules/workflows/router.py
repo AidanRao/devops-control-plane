@@ -104,6 +104,8 @@ def workflow_view(repository: PostgresWorkflowRepository, run) -> WorkflowRunVie
                         execution_ref=attempt.execution_ref,
                         log_stream_id=attempt.log_stream_id,
                         next_retry_at=attempt.next_retry_at,
+                        lease_expires_at=attempt.lease_expires_at,
+                        heartbeat_at=attempt.heartbeat_at,
                         started_at=attempt.started_at,
                         finished_at=attempt.finished_at,
                     )

@@ -139,6 +139,7 @@ export interface RollbackReleaseSummary {
 export interface RollbackPreview {
   allowed: boolean
   disabled_reason: string
+  validation_pending: boolean
   environment: string
   current?: RollbackReleaseSummary | null
   target: RollbackReleaseSummary

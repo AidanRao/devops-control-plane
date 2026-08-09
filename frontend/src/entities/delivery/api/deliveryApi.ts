@@ -91,10 +91,12 @@ export async function fetchRollbackPreview(
 export async function rollbackDeliveryRecord(
   deliveryTargetId: string,
   configStrategy: RollbackConfigStrategy,
+  requestId: string,
 ): Promise<RedeployDeliveryRecordResult> {
   const { data } = await http.post<RedeployDeliveryRecordResult>(
     `/api/delivery-records/${encodeURIComponent(deliveryTargetId)}/rollback`,
     { config_strategy: configStrategy },
+    { headers: { 'Idempotency-Key': requestId } },
   )
   return data
 }

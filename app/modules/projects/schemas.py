@@ -41,7 +41,6 @@ class ProjectEnvironmentsResponse(BaseModel):
 
 class ProjectNetworkPayload(BaseModel):
     name: str = Field(..., max_length=100)
-    docker_name: str = Field(default="", max_length=200)
 
 
 class ProjectNetworkView(ProjectNetworkPayload):

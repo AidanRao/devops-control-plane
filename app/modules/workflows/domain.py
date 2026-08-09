@@ -172,6 +172,21 @@ class WorkflowGraph:
                 raise ValueError(
                     f"workflow node {node.key!r} has unknown dependencies: {sorted(missing)}"
                 )
+        remaining = {node.key: set(node.dependencies) for node in self.nodes}
+        ready = [key for key, dependencies in remaining.items() if not dependencies]
+        visited = 0
+        while ready:
+            completed = ready.pop()
+            visited += 1
+            for key, dependencies in remaining.items():
+                if completed not in dependencies:
+                    continue
+                dependencies.remove(completed)
+                if not dependencies:
+                    ready.append(key)
+        if visited != len(self.nodes):
+            cyclic = sorted(key for key, dependencies in remaining.items() if dependencies)
+            raise ValueError(f"workflow graph contains a dependency cycle: {cyclic}")
 
 
 class WorkflowDefinition(Protocol):
@@ -314,6 +329,8 @@ class WorkflowNodeAttempt:
     execution_ref: str | None = None
     log_stream_id: str | None = None
     next_retry_at: datetime | None = None
+    lease_expires_at: datetime | None = None
+    heartbeat_at: datetime | None = None
     started_at: datetime = field(default_factory=utcnow)
     finished_at: datetime | None = None
 

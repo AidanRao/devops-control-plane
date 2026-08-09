@@ -34,3 +34,6 @@ class WorkflowOutboxDispatcher:
             self.repository.mark_outbox_delivered(event["id"])
             dispatched += 1
         return dispatched
+
+    def reconcile_stale_attempts(self, limit: int = 50) -> int:
+        return self.repository.expire_stale_attempts(limit)

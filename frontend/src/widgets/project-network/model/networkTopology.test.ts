@@ -4,10 +4,9 @@ import type { ProjectNetwork } from '@/entities/project-network'
 import { buildNetworkTopology } from './networkTopology'
 
 describe('buildNetworkTopology', () => {
-  it('collapses physical environment networks into one logical network', () => {
+  it('uses the logical project networks directly', () => {
     const networks = [
-      { id: 'prod-backend', environment_name: 'production', name: 'backend', driver: 'bridge' },
-      { id: 'dev-backend', environment_name: 'dev', name: 'backend', driver: 'bridge' },
+      { id: 'backend', name: 'backend', driver: 'bridge' },
     ] as ProjectNetwork[]
     const services = [{
       id: 'api',
@@ -22,7 +21,6 @@ describe('buildNetworkTopology', () => {
       id: 'backend',
       name: 'backend',
       driver: 'bridge',
-      environmentCount: 2,
     }])
     expect(view.connections).toEqual([{ serviceId: 'api', networkId: 'backend' }])
   })

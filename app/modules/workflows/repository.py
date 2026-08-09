@@ -30,16 +30,28 @@ from .models import (
     workflow_node_runs,
     workflow_runs,
 )
+from .state_machine import ensure_node_transition, ensure_workflow_transition
 
 
 class WorkflowConflictError(RuntimeError):
     pass
 
 
+class WorkflowClaimLostError(WorkflowConflictError):
+    pass
+
+
 class PostgresWorkflowRepository:
-    def __init__(self, session_factory, *, log_max_chars: int = 512 * 1024) -> None:
+    def __init__(
+        self,
+        session_factory,
+        *,
+        log_max_chars: int = 512 * 1024,
+        attempt_lease_seconds: int = 60,
+    ) -> None:
         self.session_factory = session_factory
         self.log_max_chars = max(0, log_max_chars)
+        self.attempt_lease_seconds = max(15, attempt_lease_seconds)
 
     def create_run(
         self,
@@ -242,6 +254,31 @@ class PostgresWorkflowRepository:
         assert node is not None
         return node
 
+    def extend_node_dependencies(
+        self,
+        *,
+        run_id: str,
+        node_key: str,
+        dependencies: list[str],
+    ) -> None:
+        if not dependencies:
+            return
+        with transaction_scope(self.session_factory) as session:
+            row = session.execute(
+                select(workflow_node_runs)
+                .where(workflow_node_runs.c.workflow_run_id == run_id)
+                .where(workflow_node_runs.c.node_key == node_key)
+                .with_for_update()
+            ).mappings().one_or_none()
+            if row is None:
+                raise KeyError("workflow node run not found")
+            merged = list(dict.fromkeys([*list(row["dependencies"] or []), *dependencies]))
+            session.execute(
+                update(workflow_node_runs)
+                .where(workflow_node_runs.c.id == row["id"])
+                .values(dependencies=merged)
+            )
+
     def list_attempts(self, node_run_id: str) -> list[WorkflowNodeAttempt]:
         with read_session_scope(self.session_factory) as session:
             rows = session.execute(
@@ -294,6 +331,7 @@ class PostgresWorkflowRepository:
                 self._cancel_run(session, run_id, now)
                 return None
             if run.status in {WorkflowStatus.QUEUED, WorkflowStatus.WAITING}:
+                ensure_workflow_transition(run.status, WorkflowStatus.RUNNING)
                 session.execute(
                     update(workflow_runs)
                     .where(workflow_runs.c.id == run_id)
@@ -307,6 +345,9 @@ class PostgresWorkflowRepository:
                 )
 
             self._refresh_waiting_children(session, run_id, now)
+            ensure_node_transition(
+                NodeStatus.WAITING_RETRY, NodeStatus.READY
+            )
             session.execute(
                 update(workflow_node_runs)
                 .where(workflow_node_runs.c.workflow_run_id == run_id)
@@ -325,6 +366,9 @@ class PostgresWorkflowRepository:
             ).mappings().one_or_none()
             if node_row is None:
                 return None
+            ensure_node_transition(
+                NodeStatus(node_row["status"]), NodeStatus.RUNNING
+            )
             attempt_number = int(node_row["current_attempt"] or 0) + 1
             attempt_id = str(uuid.uuid4())
             stream_id = str(uuid.uuid4())
@@ -353,6 +397,9 @@ class PostgresWorkflowRepository:
                     execution_ref=None,
                     log_stream_id=stream_id,
                     next_retry_at=None,
+                    lease_expires_at=now
+                    + timedelta(seconds=self.attempt_lease_seconds),
+                    heartbeat_at=now,
                     started_at=now,
                     finished_at=None,
                 )
@@ -369,11 +416,78 @@ class PostgresWorkflowRepository:
                     error_message=None,
                 )
             )
+            has_more_ready = session.scalar(
+                select(func.count())
+                .select_from(workflow_node_runs)
+                .where(workflow_node_runs.c.workflow_run_id == run_id)
+                .where(workflow_node_runs.c.status == NodeStatus.READY.value)
+                .where(workflow_node_runs.c.id != node_row["id"])
+            )
+            if has_more_ready:
+                self._enqueue_wakeup(session, run_id, now)
         refreshed = self.get(run_id)
         node = self.get_node(str(node_row["id"]))
         attempt = self.get_attempt(attempt_id)
         assert refreshed is not None and node is not None and attempt is not None
         return refreshed, node, attempt
+
+    def renew_attempt_lease(self, attempt_id: str) -> bool:
+        now = utcnow()
+        with transaction_scope(self.session_factory) as session:
+            changed = session.execute(
+                update(workflow_node_attempts)
+                .where(workflow_node_attempts.c.id == attempt_id)
+                .where(
+                    workflow_node_attempts.c.status == AttemptStatus.RUNNING.value
+                )
+                .values(
+                    heartbeat_at=now,
+                    lease_expires_at=now
+                    + timedelta(seconds=self.attempt_lease_seconds),
+                )
+            )
+            return changed.rowcount == 1
+
+    def expire_stale_attempts(self, limit: int = 50) -> int:
+        now = utcnow()
+        expired = 0
+        with transaction_scope(self.session_factory) as session:
+            rows = session.execute(
+                select(
+                    workflow_node_attempts.c.id,
+                    workflow_node_attempts.c.node_run_id,
+                )
+                .join(
+                    workflow_node_runs,
+                    workflow_node_attempts.c.node_run_id
+                    == workflow_node_runs.c.id,
+                )
+                .join(
+                    workflow_runs,
+                    workflow_node_runs.c.workflow_run_id == workflow_runs.c.id,
+                )
+                .where(
+                    workflow_node_attempts.c.status
+                    == AttemptStatus.RUNNING.value
+                )
+                .where(workflow_node_attempts.c.lease_expires_at <= now)
+                .where(workflow_runs.c.cancellation_requested_at.is_(None))
+                .order_by(workflow_node_attempts.c.lease_expires_at)
+                .limit(limit)
+            ).mappings().all()
+            for row in rows:
+                if self.fail_node(
+                    str(row["node_run_id"]),
+                    str(row["id"]),
+                    category=FailureCategory.TIMED_OUT,
+                    code="WORKFLOW_ATTEMPT_LEASE_EXPIRED",
+                    message="workflow worker stopped renewing the attempt lease",
+                    retryable=True,
+                    attempt_status=AttemptStatus.TIMED_OUT,
+                    only_if_lease_expired_at=now,
+                ):
+                    expired += 1
+        return expired
 
     def get_node(self, node_run_id: str) -> WorkflowNodeRun | None:
         with read_session_scope(self.session_factory) as session:
@@ -418,10 +532,39 @@ class PostgresWorkflowRepository:
         now = utcnow()
         with transaction_scope(self.session_factory) as session:
             run_id = session.scalar(
-                select(workflow_node_runs.c.workflow_run_id).where(workflow_node_runs.c.id == node_run_id)
+                select(workflow_node_runs.c.workflow_run_id).where(
+                    workflow_node_runs.c.id == node_run_id
+                )
             )
             if run_id is None:
                 raise KeyError("workflow node run not found")
+            run = session.execute(
+                select(workflow_runs)
+                .where(workflow_runs.c.id == run_id)
+                .with_for_update()
+            ).mappings().one()
+            if run["cancellation_requested_at"] is not None:
+                raise WorkflowClaimLostError("workflow cancellation was requested")
+            node = session.execute(
+                select(workflow_node_runs)
+                .where(workflow_node_runs.c.id == node_run_id)
+                .with_for_update()
+            ).mappings().one_or_none()
+            if node is None or node["status"] != NodeStatus.RUNNING.value:
+                raise WorkflowClaimLostError("workflow node claim was lost")
+            attempt = session.execute(
+                select(workflow_node_attempts)
+                .where(workflow_node_attempts.c.id == attempt_id)
+                .with_for_update()
+            ).mappings().one_or_none()
+            if attempt is None or attempt["status"] != AttemptStatus.RUNNING.value:
+                raise WorkflowClaimLostError("workflow attempt lease was lost")
+            ensure_node_transition(
+                NodeStatus(node["status"]), NodeStatus.WAITING_RETRY
+            )
+            ensure_workflow_transition(
+                WorkflowStatus(run["status"]), WorkflowStatus.WAITING
+            )
             stream_id = session.scalar(
                 select(workflow_node_attempts.c.log_stream_id).where(
                     workflow_node_attempts.c.id == attempt_id
@@ -441,6 +584,7 @@ class PostgresWorkflowRepository:
             session.execute(
                 update(workflow_node_runs)
                 .where(workflow_node_runs.c.id == node_run_id)
+                .where(workflow_node_runs.c.status == NodeStatus.RUNNING.value)
                 .values(
                     status=NodeStatus.WAITING_RETRY.value,
                     output=dict(output or {}),
@@ -465,46 +609,113 @@ class PostgresWorkflowRepository:
         log_stream_id: str | None = None,
     ) -> None:
         with transaction_scope(self.session_factory) as session:
+            node = session.execute(
+                select(workflow_node_runs)
+                .where(workflow_node_runs.c.id == node_run_id)
+                .with_for_update()
+            ).mappings().one_or_none()
+            attempt = session.execute(
+                select(workflow_node_attempts)
+                .where(workflow_node_attempts.c.id == attempt_id)
+                .with_for_update()
+            ).mappings().one_or_none()
+            if (
+                node is None
+                or node["status"] != NodeStatus.RUNNING.value
+                or attempt is None
+                or attempt["status"] != AttemptStatus.RUNNING.value
+            ):
+                raise WorkflowClaimLostError("workflow node claim was lost")
+            ensure_node_transition(
+                NodeStatus(node["status"]), NodeStatus.WAITING_EXTERNAL
+            )
             values: dict[str, Any] = {
                 "status": AttemptStatus.WAITING_EXTERNAL.value,
                 "execution_ref": execution_ref,
             }
             if log_stream_id:
                 values["log_stream_id"] = log_stream_id
-            session.execute(
+            attempt_changed = session.execute(
                 update(workflow_node_attempts)
                 .where(workflow_node_attempts.c.id == attempt_id)
                 .where(workflow_node_attempts.c.status == AttemptStatus.RUNNING.value)
-                .values(**values)
+                .values(**values, lease_expires_at=None)
             )
-            session.execute(
+            node_changed = session.execute(
                 update(workflow_node_runs)
                 .where(workflow_node_runs.c.id == node_run_id)
+                .where(workflow_node_runs.c.status == NodeStatus.RUNNING.value)
                 .values(status=NodeStatus.WAITING_EXTERNAL.value)
             )
+            if attempt_changed.rowcount != 1 or node_changed.rowcount != 1:
+                raise WorkflowClaimLostError("workflow node claim was lost")
 
     def attach_child(self, node_run_id: str, attempt_id: str, child_run_id: str) -> None:
         now = utcnow()
         with transaction_scope(self.session_factory) as session:
-            session.execute(
+            parent_run_id = session.scalar(
+                select(workflow_node_runs.c.workflow_run_id).where(
+                    workflow_node_runs.c.id == node_run_id
+                )
+            )
+            if parent_run_id is None:
+                raise KeyError("workflow node run not found")
+            parent_run = session.execute(
+                select(workflow_runs)
+                .where(workflow_runs.c.id == parent_run_id)
+                .with_for_update()
+            ).mappings().one()
+            if parent_run["cancellation_requested_at"] is not None:
+                raise WorkflowClaimLostError("workflow cancellation was requested")
+            node = session.execute(
+                select(workflow_node_runs)
+                .where(workflow_node_runs.c.id == node_run_id)
+                .with_for_update()
+            ).mappings().one_or_none()
+            attempt = session.execute(
+                select(workflow_node_attempts)
+                .where(workflow_node_attempts.c.id == attempt_id)
+                .with_for_update()
+            ).mappings().one_or_none()
+            if (
+                node is None
+                or node["status"] != NodeStatus.RUNNING.value
+                or attempt is None
+                or attempt["status"] != AttemptStatus.RUNNING.value
+            ):
+                raise WorkflowClaimLostError("workflow node claim was lost")
+            ensure_node_transition(
+                NodeStatus(node["status"]), NodeStatus.WAITING_CHILD
+            )
+            attempt_changed = session.execute(
                 update(workflow_node_attempts)
                 .where(workflow_node_attempts.c.id == attempt_id)
-                .values(status=AttemptStatus.WAITING_EXTERNAL.value, execution_ref=child_run_id)
+                .where(workflow_node_attempts.c.status == AttemptStatus.RUNNING.value)
+                .values(
+                    status=AttemptStatus.WAITING_EXTERNAL.value,
+                    execution_ref=child_run_id,
+                    lease_expires_at=None,
+                )
             )
-            session.execute(
+            node_changed = session.execute(
                 update(workflow_node_runs)
                 .where(workflow_node_runs.c.id == node_run_id)
+                .where(workflow_node_runs.c.status == NodeStatus.RUNNING.value)
                 .values(status=NodeStatus.WAITING_CHILD.value, child_workflow_run_id=child_run_id)
             )
-            parent_run_id = session.scalar(
-                select(workflow_node_runs.c.workflow_run_id).where(workflow_node_runs.c.id == node_run_id)
-            )
+            if attempt_changed.rowcount != 1 or node_changed.rowcount != 1:
+                raise WorkflowClaimLostError("workflow node claim was lost")
             if parent_run_id:
-                session.execute(
-                    update(workflow_runs)
-                    .where(workflow_runs.c.id == parent_run_id)
-                    .values(status=WorkflowStatus.WAITING.value, updated_at=now)
-                )
+                current_status = WorkflowStatus(parent_run["status"])
+                if current_status == WorkflowStatus.RUNNING:
+                    ensure_workflow_transition(
+                        current_status, WorkflowStatus.WAITING
+                    )
+                    session.execute(
+                        update(workflow_runs)
+                        .where(workflow_runs.c.id == parent_run_id)
+                        .values(status=WorkflowStatus.WAITING.value, updated_at=now)
+                    )
 
     def fail_node(
         self,
@@ -515,27 +726,74 @@ class PostgresWorkflowRepository:
         code: str,
         message: str,
         retryable: bool,
-    ) -> None:
+        attempt_status: AttemptStatus = AttemptStatus.FAILED,
+        only_if_lease_expired_at: datetime | None = None,
+    ) -> bool:
         now = utcnow()
         with transaction_scope(self.session_factory) as session:
+            workflow_run_id = session.scalar(
+                select(workflow_node_runs.c.workflow_run_id).where(
+                    workflow_node_runs.c.id == node_run_id
+                )
+            )
+            if workflow_run_id is None:
+                return False
+            run = session.execute(
+                select(workflow_runs)
+                .where(workflow_runs.c.id == workflow_run_id)
+                .with_for_update()
+            ).mappings().one_or_none()
+            if run is None or run["cancellation_requested_at"] is not None:
+                return False
             node = session.execute(
                 select(workflow_node_runs)
                 .where(workflow_node_runs.c.id == node_run_id)
                 .with_for_update()
-            ).mappings().one()
+            ).mappings().one_or_none()
+            if node is None or node["status"] not in {
+                NodeStatus.RUNNING.value,
+                NodeStatus.WAITING_EXTERNAL.value,
+            }:
+                return False
+            attempt = session.execute(
+                select(workflow_node_attempts)
+                .where(workflow_node_attempts.c.id == attempt_id)
+                .with_for_update()
+            ).mappings().one_or_none()
+            if attempt is None or attempt["status"] not in {
+                AttemptStatus.RUNNING.value,
+                AttemptStatus.WAITING_EXTERNAL.value,
+            }:
+                return False
+            if only_if_lease_expired_at is not None:
+                still_expired = session.scalar(
+                    select(workflow_node_attempts.c.id)
+                    .where(workflow_node_attempts.c.id == attempt_id)
+                    .where(
+                        workflow_node_attempts.c.lease_expires_at
+                        <= only_if_lease_expired_at
+                    )
+                )
+                if still_expired is None:
+                    return False
             policy = RetryPolicy(**dict(node["retry_policy"] or {}))
             can_retry = retryable and int(node["current_attempt"]) < policy.max_attempts
+            target_node_status = (
+                NodeStatus.WAITING_RETRY if can_retry else NodeStatus.FAILED
+            )
+            ensure_node_transition(NodeStatus(node["status"]), target_node_status)
             next_retry_at = policy.delay_for(int(node["current_attempt"])) + now if can_retry else None
             session.execute(
                 update(workflow_node_attempts)
                 .where(workflow_node_attempts.c.id == attempt_id)
                 .values(
-                    status=AttemptStatus.FAILED.value,
+                    status=attempt_status.value,
                     failure_category=category.value,
                     error_code=code,
                     error_message=message,
                     retryable=retryable,
                     next_retry_at=next_retry_at,
+                    lease_expires_at=None,
                     finished_at=now,
                 )
             )
@@ -543,7 +801,7 @@ class PostgresWorkflowRepository:
                 update(workflow_node_runs)
                 .where(workflow_node_runs.c.id == node_run_id)
                 .values(
-                    status=(NodeStatus.WAITING_RETRY if can_retry else NodeStatus.FAILED).value,
+                    status=target_node_status.value,
                     error_code=code,
                     error_message=message,
                     available_at=next_retry_at,
@@ -562,6 +820,7 @@ class PostgresWorkflowRepository:
                 # A terminal node failure still needs one final engine tick to
                 # settle the owning workflow and skip its blocked descendants.
                 self._enqueue_wakeup(session, str(node["workflow_run_id"]), now)
+            return True
 
     def complete_run(
         self,
@@ -572,21 +831,36 @@ class PostgresWorkflowRepository:
     ) -> WorkflowRun:
         now = utcnow()
         with transaction_scope(self.session_factory) as session:
-            changed = session.execute(
-                update(workflow_runs)
+            current = session.execute(
+                select(workflow_runs)
                 .where(workflow_runs.c.id == run_id)
-                .where(workflow_runs.c.status.not_in([status.value for status in TERMINAL_WORKFLOW_STATUSES]))
-                .values(
-                    status=WorkflowStatus.SUCCEEDED.value,
-                    output={"code": outcome_code, **dict(output)},
-                    error_code=None,
-                    error_message=None,
-                    available_at=None,
-                    updated_at=now,
-                    finished_at=now,
+                .with_for_update()
+            ).mappings().one_or_none()
+            changed = None
+            if (
+                current is not None
+                and WorkflowStatus(current["status"])
+                not in TERMINAL_WORKFLOW_STATUSES
+                and current["cancellation_requested_at"] is None
+            ):
+                ensure_workflow_transition(
+                    WorkflowStatus(current["status"]), WorkflowStatus.SUCCEEDED
                 )
-            )
-            if changed.rowcount:
+                changed = session.execute(
+                    update(workflow_runs)
+                    .where(workflow_runs.c.id == run_id)
+                    .where(workflow_runs.c.status == current["status"])
+                    .values(
+                        status=WorkflowStatus.SUCCEEDED.value,
+                        output={"code": outcome_code, **dict(output)},
+                        error_code=None,
+                        error_message=None,
+                        available_at=None,
+                        updated_at=now,
+                        finished_at=now,
+                    )
+                )
+            if changed is not None and changed.rowcount:
                 self._wake_parent(session, run_id, now)
         run = self.get(run_id)
         assert run is not None
@@ -602,21 +876,36 @@ class PostgresWorkflowRepository:
     ) -> WorkflowRun:
         now = utcnow()
         with transaction_scope(self.session_factory) as session:
-            changed = session.execute(
-                update(workflow_runs)
+            current = session.execute(
+                select(workflow_runs)
                 .where(workflow_runs.c.id == run_id)
-                .where(workflow_runs.c.status.not_in([status.value for status in TERMINAL_WORKFLOW_STATUSES]))
-                .values(
-                    status=WorkflowStatus.FAILED.value,
-                    output=dict(output or {}),
-                    error_code=code,
-                    error_message=message,
-                    available_at=None,
-                    updated_at=now,
-                    finished_at=now,
+                .with_for_update()
+            ).mappings().one_or_none()
+            changed = None
+            if (
+                current is not None
+                and WorkflowStatus(current["status"])
+                not in TERMINAL_WORKFLOW_STATUSES
+                and current["cancellation_requested_at"] is None
+            ):
+                ensure_workflow_transition(
+                    WorkflowStatus(current["status"]), WorkflowStatus.FAILED
                 )
-            )
-            if changed.rowcount:
+                changed = session.execute(
+                    update(workflow_runs)
+                    .where(workflow_runs.c.id == run_id)
+                    .where(workflow_runs.c.status == current["status"])
+                    .values(
+                        status=WorkflowStatus.FAILED.value,
+                        output=dict(output or {}),
+                        error_code=code,
+                        error_message=message,
+                        available_at=None,
+                        updated_at=now,
+                        finished_at=now,
+                    )
+                )
+            if changed is not None and changed.rowcount:
                 self._wake_parent(session, run_id, now)
         run = self.get(run_id)
         assert run is not None
@@ -627,6 +916,18 @@ class PostgresWorkflowRepository:
     ) -> WorkflowRun:
         now = utcnow()
         with transaction_scope(self.session_factory) as session:
+            current = session.execute(
+                select(workflow_runs)
+                .where(workflow_runs.c.id == run_id)
+                .with_for_update()
+            ).mappings().one_or_none()
+            if current is None or WorkflowStatus(current["status"]) in TERMINAL_WORKFLOW_STATUSES:
+                raise WorkflowConflictError("workflow already finished or does not exist")
+            if current["cancellation_requested_at"] is not None:
+                raise WorkflowConflictError("workflow cancellation already requested")
+            ensure_workflow_transition(
+                WorkflowStatus(current["status"]), WorkflowStatus.CANCELLING
+            )
             changed = session.execute(
                 update(workflow_runs)
                 .where(workflow_runs.c.id == run_id)
@@ -706,62 +1007,66 @@ class PostgresWorkflowRepository:
         metadata: Mapping[str, Any] | None = None,
     ) -> bool:
         now = utcnow()
-        try:
-            with transaction_scope(self.session_factory) as session:
-                stream = session.execute(
-                    select(execution_log_streams)
-                    .where(execution_log_streams.c.id == stream_id)
-                    .with_for_update()
-                ).mappings().one_or_none()
-                if stream is None or stream["status"] == "Complete":
-                    return False
-                latest_cursor = stream["latest_cursor"]
-                cursor = int(latest_cursor if latest_cursor is not None else -1) + 1
-                session.execute(
-                    execution_log_events.insert().values(
-                        stream_id=stream_id,
-                        cursor=cursor,
-                        producer_seq=producer_seq,
-                        channel=channel,
-                        data=data,
-                        metadata=dict(metadata or {}),
-                        created_at=now,
-                    )
-                )
-                retained = int(stream["retained_chars"] or 0) + len(data)
-                truncated_before = stream["truncated_before_cursor"]
-                if retained > self.log_max_chars:
-                    rows = session.execute(
-                        select(
-                            execution_log_events.c.cursor,
-                            func.length(execution_log_events.c.data).label("size"),
+        with transaction_scope(self.session_factory) as session:
+            stream = session.execute(
+                select(execution_log_streams)
+                .where(execution_log_streams.c.id == stream_id)
+                .with_for_update()
+            ).mappings().one_or_none()
+            if stream is None or stream["status"] == "Complete":
+                return False
+            latest_cursor = stream["latest_cursor"]
+            cursor = int(latest_cursor if latest_cursor is not None else -1) + 1
+            try:
+                # Duplicate producer sequences are expected after reconnects.
+                # Isolate the unique-constraint conflict in a savepoint so a
+                # PostgreSQL transaction remains usable by append_command_chunk.
+                with session.begin_nested():
+                    session.execute(
+                        execution_log_events.insert().values(
+                            stream_id=stream_id,
+                            cursor=cursor,
+                            producer_seq=producer_seq,
+                            channel=channel,
+                            data=data,
+                            metadata=dict(metadata or {}),
+                            created_at=now,
                         )
+                    )
+            except IntegrityError:
+                return True
+            retained = int(stream["retained_chars"] or 0) + len(data)
+            truncated_before = stream["truncated_before_cursor"]
+            if retained > self.log_max_chars:
+                rows = session.execute(
+                    select(
+                        execution_log_events.c.cursor,
+                        func.length(execution_log_events.c.data).label("size"),
+                    )
+                    .where(execution_log_events.c.stream_id == stream_id)
+                    .order_by(execution_log_events.c.cursor)
+                ).mappings().all()
+                for event in rows:
+                    if retained <= self.log_max_chars:
+                        break
+                    session.execute(
+                        delete(execution_log_events)
                         .where(execution_log_events.c.stream_id == stream_id)
-                        .order_by(execution_log_events.c.cursor)
-                    ).mappings().all()
-                    for event in rows:
-                        if retained <= self.log_max_chars:
-                            break
-                        session.execute(
-                            delete(execution_log_events)
-                            .where(execution_log_events.c.stream_id == stream_id)
-                            .where(execution_log_events.c.cursor == event["cursor"])
-                        )
-                        retained -= int(event["size"] or 0)
-                        truncated_before = int(event["cursor"])
-                session.execute(
-                    update(execution_log_streams)
-                    .where(execution_log_streams.c.id == stream_id)
-                    .values(
-                        retained_chars=retained,
-                        truncated_before_cursor=truncated_before,
-                        latest_cursor=cursor,
-                        updated_at=now,
+                        .where(execution_log_events.c.cursor == event["cursor"])
                     )
+                    retained -= int(event["size"] or 0)
+                    truncated_before = int(event["cursor"])
+            session.execute(
+                update(execution_log_streams)
+                .where(execution_log_streams.c.id == stream_id)
+                .values(
+                    retained_chars=retained,
+                    truncated_before_cursor=truncated_before,
+                    latest_cursor=cursor,
+                    updated_at=now,
                 )
-            return True
-        except IntegrityError:
-            return True
+            )
+        return True
 
     def complete_external_attempt(
         self,
@@ -772,6 +1077,21 @@ class PostgresWorkflowRepository:
         """Idempotently completes an externally executed node and wakes its workflow."""
         now = utcnow()
         with transaction_scope(self.session_factory) as session:
+            identity = session.execute(
+                select(
+                    workflow_node_attempts.c.node_run_id,
+                    workflow_node_attempts.c.status,
+                ).where(workflow_node_attempts.c.id == attempt_id)
+            ).mappings().one_or_none()
+            if identity is None or identity["status"] != AttemptStatus.WAITING_EXTERNAL.value:
+                return False
+            node = session.execute(
+                select(workflow_node_runs)
+                .where(workflow_node_runs.c.id == identity["node_run_id"])
+                .with_for_update()
+            ).mappings().one_or_none()
+            if node is None or node["status"] != NodeStatus.WAITING_EXTERNAL.value:
+                return False
             attempt = session.execute(
                 select(workflow_node_attempts)
                 .where(workflow_node_attempts.c.id == attempt_id)
@@ -779,22 +1099,26 @@ class PostgresWorkflowRepository:
             ).mappings().one_or_none()
             if attempt is None or attempt["status"] != AttemptStatus.WAITING_EXTERNAL.value:
                 return False
-            node = session.execute(
-                select(workflow_node_runs).where(
-                    workflow_node_runs.c.id == attempt["node_run_id"]
-                )
-            ).mappings().one()
+            ensure_node_transition(
+                NodeStatus(node["status"]), NodeStatus.SUCCEEDED
+            )
             session.execute(
                 update(workflow_node_attempts)
                 .where(workflow_node_attempts.c.id == attempt_id)
-                .values(status=AttemptStatus.SUCCEEDED.value, finished_at=now)
+                .values(
+                    status=AttemptStatus.SUCCEEDED.value,
+                    lease_expires_at=None,
+                    finished_at=now,
+                )
             )
-            session.execute(
+            node_changed = session.execute(
                 update(workflow_node_runs)
                 .where(workflow_node_runs.c.id == node["id"])
                 .where(workflow_node_runs.c.status == NodeStatus.WAITING_EXTERNAL.value)
                 .values(status=NodeStatus.SUCCEEDED.value, output=dict(output), finished_at=now)
             )
+            if node_changed.rowcount != 1:
+                raise WorkflowClaimLostError("external workflow node claim was lost")
             self._close_attempt_stream(session, attempt_id, now)
             self._enqueue_wakeup(session, str(node["workflow_run_id"]), now)
             return True
@@ -862,21 +1186,43 @@ class PostgresWorkflowRepository:
         now = utcnow()
         with transaction_scope(self.session_factory) as session:
             node = session.execute(
-                select(workflow_node_runs).where(workflow_node_runs.c.id == node_run_id)
+                select(workflow_node_runs)
+                .where(workflow_node_runs.c.id == node_run_id)
+                .with_for_update()
             ).mappings().one_or_none()
             if node is None:
                 raise KeyError("workflow node run not found")
-            session.execute(
+            if node["status"] not in {
+                NodeStatus.RUNNING.value,
+                NodeStatus.WAITING_EXTERNAL.value,
+            }:
+                raise WorkflowClaimLostError("workflow node claim was lost")
+            ensure_node_transition(NodeStatus(node["status"]), status)
+            attempt_changed = session.execute(
                 update(workflow_node_attempts)
                 .where(workflow_node_attempts.c.id == attempt_id)
                 .where(workflow_node_attempts.c.status.in_([AttemptStatus.RUNNING.value, AttemptStatus.WAITING_EXTERNAL.value]))
-                .values(status=AttemptStatus.SUCCEEDED.value, finished_at=now)
+                .values(
+                    status=AttemptStatus.SUCCEEDED.value,
+                    lease_expires_at=None,
+                    finished_at=now,
+                )
             )
-            session.execute(
+            node_changed = session.execute(
                 update(workflow_node_runs)
                 .where(workflow_node_runs.c.id == node_run_id)
+                .where(
+                    workflow_node_runs.c.status.in_(
+                        [
+                            NodeStatus.RUNNING.value,
+                            NodeStatus.WAITING_EXTERNAL.value,
+                        ]
+                    )
+                )
                 .values(status=status.value, output=output, finished_at=now, available_at=None)
             )
+            if attempt_changed.rowcount != 1 or node_changed.rowcount != 1:
+                raise WorkflowClaimLostError("workflow node claim was lost")
             self._close_attempt_stream(session, attempt_id, now)
             self._enqueue_wakeup(session, str(node["workflow_run_id"]), now)
 
@@ -898,6 +1244,7 @@ class PostgresWorkflowRepository:
         for row in rows:
             dependencies = list(row["dependencies"] or [])
             if all(statuses.get(key) in {NodeStatus.SUCCEEDED.value, NodeStatus.SKIPPED.value} for key in dependencies):
+                ensure_node_transition(NodeStatus.BLOCKED, NodeStatus.READY)
                 session.execute(
                     update(workflow_node_runs)
                     .where(workflow_node_runs.c.id == row["id"])
@@ -926,6 +1273,9 @@ class PostgresWorkflowRepository:
             child_succeeded = child["status"] == WorkflowStatus.SUCCEEDED.value
             allow_failure = bool(dict(node.get("input") or {}).get("allow_failure"))
             if child_succeeded or allow_failure:
+                ensure_node_transition(
+                    NodeStatus(node["status"]), NodeStatus.SUCCEEDED
+                )
                 session.execute(
                     update(workflow_node_attempts)
                     .where(workflow_node_attempts.c.id == attempt["id"])
@@ -947,6 +1297,9 @@ class PostgresWorkflowRepository:
                 )
                 self._close_attempt_stream(session, str(attempt["id"]), now)
             else:
+                ensure_node_transition(
+                    NodeStatus(node["status"]), NodeStatus.FAILED
+                )
                 session.execute(
                     update(workflow_node_attempts)
                     .where(workflow_node_attempts.c.id == attempt["id"])
@@ -986,19 +1339,54 @@ class PostgresWorkflowRepository:
             if WorkflowStatus(child["status"]) not in TERMINAL_WORKFLOW_STATUSES
         ]
         if active_child_ids:
+            cancellable_child_statuses = {
+                WorkflowStatus.QUEUED,
+                WorkflowStatus.RUNNING,
+                WorkflowStatus.WAITING,
+            }
+            for child in children:
+                child_status = WorkflowStatus(child["status"])
+                if child_status in cancellable_child_statuses:
+                    ensure_workflow_transition(
+                        child_status, WorkflowStatus.CANCELLING
+                    )
             session.execute(
                 update(workflow_runs)
                 .where(workflow_runs.c.id.in_(active_child_ids))
-                .where(workflow_runs.c.status.not_in([status.value for status in TERMINAL_WORKFLOW_STATUSES]))
+                .where(
+                    workflow_runs.c.status.in_(
+                        [status.value for status in cancellable_child_statuses]
+                    )
+                )
                 .values(status=WorkflowStatus.CANCELLING.value, cancellation_requested_at=now, updated_at=now)
             )
             for child_id in active_child_ids:
                 self._enqueue_wakeup(session, child_id, now)
+        active_nodes = session.execute(
+            select(workflow_node_runs.c.status)
+            .where(workflow_node_runs.c.workflow_run_id == run_id)
+            .where(workflow_node_runs.c.status.not_in([status.value for status in TERMINAL_NODE_STATUSES]))
+        ).scalars().all()
+        for status in active_nodes:
+            ensure_node_transition(NodeStatus(status), NodeStatus.CANCELLED)
         session.execute(
             update(workflow_node_runs)
             .where(workflow_node_runs.c.workflow_run_id == run_id)
             .where(workflow_node_runs.c.status.not_in([status.value for status in TERMINAL_NODE_STATUSES]))
             .values(status=NodeStatus.CANCELLED.value, finished_at=now)
+        )
+        active_stream_ids = select(workflow_node_attempts.c.log_stream_id).where(
+            workflow_node_attempts.c.node_run_id.in_(
+                select(workflow_node_runs.c.id).where(
+                    workflow_node_runs.c.workflow_run_id == run_id
+                )
+            )
+        ).where(workflow_node_attempts.c.log_stream_id.is_not(None))
+        session.execute(
+            update(execution_log_streams)
+            .where(execution_log_streams.c.id.in_(active_stream_ids))
+            .where(execution_log_streams.c.status != "Complete")
+            .values(status="Complete", updated_at=now, finished_at=now)
         )
         session.execute(
             update(workflow_node_attempts)
@@ -1008,7 +1396,11 @@ class PostgresWorkflowRepository:
                 )
             )
             .where(workflow_node_attempts.c.status.in_([AttemptStatus.RUNNING.value, AttemptStatus.WAITING_EXTERNAL.value]))
-            .values(status=AttemptStatus.CANCELLED.value, finished_at=now)
+            .values(
+                status=AttemptStatus.CANCELLED.value,
+                lease_expires_at=None,
+                finished_at=now,
+            )
         )
         if active_child_ids:
             resume_at = now + timedelta(seconds=1)
@@ -1019,6 +1411,9 @@ class PostgresWorkflowRepository:
             )
             self._enqueue_wakeup(session, run_id, resume_at)
         else:
+            ensure_workflow_transition(
+                WorkflowStatus.CANCELLING, WorkflowStatus.CANCELLED
+            )
             session.execute(
                 update(workflow_runs)
                 .where(workflow_runs.c.id == run_id)

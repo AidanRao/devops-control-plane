@@ -95,6 +95,8 @@ class AgentCommandStore:
             session.execute(
                 agent_commands.insert().values(
                     id=command_id,
+                    request_id=None,
+                    external_id=command_id,
                     workflow_node_attempt_id=owner_attempt,
                     log_stream_id=stream_id,
                     agent_id=agent_id,
@@ -123,6 +125,7 @@ class AgentCommandStore:
             stale_deliveries = session.execute(
                 select(agent_commands.c.id)
                 .where(agent_commands.c.agent_id == agent_id)
+                .where(agent_commands.c.request_id.is_(None))
                 .where(agent_commands.c.status == "Delivered")
                 .where(agent_commands.c.updated_at < now - timedelta(seconds=15))
                 .with_for_update(skip_locked=True)
@@ -136,6 +139,7 @@ class AgentCommandStore:
             rows = session.execute(
                 select(agent_commands)
                 .where(agent_commands.c.agent_id == agent_id)
+                .where(agent_commands.c.request_id.is_(None))
                 .where(agent_commands.c.status == "Pending")
                 .where(agent_commands.c.deadline > now)
                 .order_by(agent_commands.c.created_at)
@@ -274,11 +278,15 @@ class AgentCommandStore:
 
     def append_command_chunk(self, command_id: str, payload: dict[str, Any]) -> bool:
         with transaction_scope(self.session_factory) as session:
-            command = session.execute(
-                select(agent_commands)
-                .where(agent_commands.c.id == command_id)
-                .with_for_update()
-            ).mappings().one_or_none()
+            agent_id = str(payload.get("agentId") or "")
+            statement = select(agent_commands).where(
+                (agent_commands.c.id == command_id)
+                | (
+                    (agent_commands.c.external_id == command_id)
+                    & (agent_commands.c.agent_id == agent_id)
+                )
+            )
+            command = session.execute(statement.with_for_update()).mappings().one_or_none()
             if command is None:
                 return False
             if command["status"] in TERMINAL_COMMAND_STATUSES:
@@ -303,13 +311,13 @@ class AgentCommandStore:
                 )
             if payload.get("isFinal"):
                 self.record_result(
-                    command_id,
+                    str(command["id"]),
                     {"exitCode": payload.get("exitCode")},
                 )
             else:
                 session.execute(
                     update(agent_commands)
-                    .where(agent_commands.c.id == command_id)
+                    .where(agent_commands.c.id == command["id"])
                     .where(agent_commands.c.status.in_(["Pending", "Delivered", "Running"]))
                     .values(status="Running", updated_at=utcnow())
                 )
@@ -427,13 +435,13 @@ class AgentCommandStore:
                         finished_at=now,
                     )
                 )
-        for attempt_id in set(attempts):
-            self.workflow_repository.fail_external_attempt(
-                attempt_id,
-                code="COMMAND_EXPIRED",
-                message="agent command expired before completion",
-                retryable=True,
-            )
+            for attempt_id in set(attempts):
+                self.workflow_repository.fail_external_attempt(
+                    attempt_id,
+                    code="COMMAND_EXPIRED",
+                    message="agent command expired before completion",
+                    retryable=True,
+                )
         return len(command_ids)
 
     def cancel_workflow_attempt_commands(self, attempt_id: str) -> int:
@@ -459,15 +467,17 @@ class AgentCommandStore:
                         "reference_id": str(row["id"]),
                     }
                 )
-        for cancellation in cancellations:
-            self.enqueue(
-                command_id=str(uuid.uuid4()),
-                agent_id=cancellation["agent_id"],
-                event=cancellation["event"],
-                operation="cancel",
-                payload={cancellation["reference_key"]: cancellation["reference_id"]},
-                timeout_seconds=30,
-            )
+            for cancellation in cancellations:
+                self.enqueue(
+                    command_id=str(uuid.uuid4()),
+                    agent_id=cancellation["agent_id"],
+                    event=cancellation["event"],
+                    operation="cancel",
+                    payload={
+                        cancellation["reference_key"]: cancellation["reference_id"]
+                    },
+                    timeout_seconds=30,
+                )
         return len(rows)
 
 

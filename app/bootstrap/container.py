@@ -339,6 +339,7 @@ class ApplicationProvider(Provider):
         return PostgresWorkflowRepository(
             factory,
             log_max_chars=self._settings.COMMAND_OUTPUT_MAX_CHARS,
+            attempt_lease_seconds=self._settings.WORKFLOW_ATTEMPT_LEASE_SECONDS,
         )
 
     @provide
@@ -366,7 +367,11 @@ class ApplicationProvider(Provider):
         )
         registry.register_handler(
             "delivery.step",
-            DeliveryWorkflowHandler(delivery_service, workflow_repository),
+            DeliveryWorkflowHandler(
+                delivery_service,
+                workflow_repository,
+                activities,
+            ),
         )
         registry.register_handler(
             "delivery.deploy-child", DeliveryDeployChildHandler()
@@ -402,12 +407,18 @@ class ApplicationProvider(Provider):
         registry: WorkflowRegistry,
         launcher: WorkflowLauncher,
         command_store: DurableAgentCommandStore,
+        delivery_service: DeliveryService,
     ) -> WorkflowEngine:
         return WorkflowEngine(
             repository,
             registry,
             launcher,
             external_execution_canceller=command_store,
+            terminal_finalizer=lambda run: (
+                delivery_service.repository.release_lease_for_workflow(run.id)
+                if run.type == "delivery"
+                else None
+            ),
         )
 
     @provide

@@ -7,7 +7,7 @@ from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import DateTime, create_engine, inspect
 
 from app.infrastructure.database import model_registry as _model_registry
 from app.infrastructure.database.base import metadata
@@ -78,6 +78,7 @@ def test_initial_revision_creates_expected_constraints_and_indexes(
 
     command.upgrade(config, "head")
     inspector = inspect(engine)
+    table_names = set(inspector.get_table_names())
 
     assert {
         "delivery_runs",
@@ -85,10 +86,18 @@ def test_initial_revision_creates_expected_constraints_and_indexes(
         "deployments",
         "image_builds",
         "container_runtime_snapshots",
-    } <= set(inspector.get_table_names())
+        "project_environment_networks",
+        "agent_command_requests",
+        "agent_commands",
+    } <= table_names
+    assert {
+        "commands",
+        "command_results",
+        "service_environment_networks",
+    }.isdisjoint(table_names)
 
     snapshot_primary_key = inspector.get_pk_constraint("container_runtime_snapshots")
-    assert snapshot_primary_key["constrained_columns"] == ["agent_id", "container_name"]
+    assert snapshot_primary_key["constrained_columns"] == ["service_environment_id"]
     snapshot_indexes = {
         index["name"] for index in inspector.get_indexes("container_runtime_snapshots")
     }
@@ -98,7 +107,7 @@ def test_initial_revision_creates_expected_constraints_and_indexes(
         foreign_key["referred_table"]
         for foreign_key in inspector.get_foreign_keys("delivery_runs")
     }
-    assert delivery_foreign_tables == {"projects", "services", "workflow_runs"}
+    assert delivery_foreign_tables == {"services", "workflow_runs"}
 
     target_unique_constraints = {
         constraint["name"]
@@ -134,13 +143,18 @@ def test_initial_revision_creates_expected_constraints_and_indexes(
         for column in inspector.get_columns("deployments")
     }
     assert image_build_columns["image_digest"]["nullable"] is False
+    assert "project_id" not in image_build_columns
     assert deployment_columns["image_digest"]["nullable"] is False
     assert deployment_columns["image_repository_id"]["nullable"] is False
+    assert "project_id" not in deployment_columns
 
     environment_columns = {
         column["name"]: column
         for column in inspector.get_columns("service_environments")
     }
+    assert "project_id" not in environment_columns
+    assert "environment_name" not in environment_columns
+    assert environment_columns["project_environment_id"]["nullable"] is False
     for column_name in (
         "branch_tracking_enabled",
         "branch_match_operator",
@@ -154,6 +168,8 @@ def test_initial_revision_creates_expected_constraints_and_indexes(
     service_columns = set(service_column_details)
     assert "default_git_branch" not in service_columns
     assert service_column_details["github_repository_connected_at"]["nullable"] is True
+    assert service_column_details["health_check_enabled"]["nullable"] is False
+    assert service_column_details["health_check_port"]["nullable"] is True
     assert {
         "default_agent_id",
         "container_name",
@@ -165,6 +181,25 @@ def test_initial_revision_creates_expected_constraints_and_indexes(
         "restart_policy",
     }.isdisjoint(service_columns)
     assert "enabled" not in environment_columns
+
+    namespace_columns = {
+        column["name"]: column
+        for column in inspector.get_columns("image_namespaces")
+    }
+    assert namespace_columns["credentials"]["nullable"] is False
+    assert {
+        "username",
+        "password",
+        "api_client_id",
+        "api_client_secret",
+    }.isdisjoint(namespace_columns)
+
+    terminal_columns = {
+        column["name"]: column
+        for column in inspector.get_columns("terminal_sessions")
+    }
+    for timestamp_column in ("created_at", "updated_at", "last_active_at"):
+        assert isinstance(terminal_columns[timestamp_column]["type"], DateTime)
 
     service_unique_constraints = {
         constraint["name"]

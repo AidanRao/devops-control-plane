@@ -25,6 +25,7 @@ def main() -> int:
         while not stopping:
             now = time.monotonic()
             if now >= next_command_reconciliation:
+                dispatcher.reconcile_stale_attempts()
                 command_store.reconcile_stale_commands()
                 next_command_reconciliation = now + 1.0
             dispatched = dispatcher.dispatch_once()

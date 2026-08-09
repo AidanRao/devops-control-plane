@@ -96,7 +96,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(history[0].command, "uptime")
         self.assertEqual(history[0].exitCode, 0)
 
-    def test_legacy_command_output_is_bounded(self) -> None:
+    def test_manual_command_output_is_bounded(self) -> None:
         from app.modules.agents.repository import PostgresCommandStore
         from app.modules.agents.schemas import CommandResultSummary, CreateCommandRequest
 
@@ -117,7 +117,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
 
         status = store.get_command_status(task_uuid)
         self.assertLessEqual(len(status.results[0].stdout), 80)
-        self.assertIn("truncated", status.results[0].stdout)
+        self.assertEqual(status.results[0].stdout, "b" * 60)
 
     def test_terminal_sessions_persist_snapshot_and_replay(self) -> None:
         from app.modules.terminal_sessions.repository import PostgresTerminalSessionStore
@@ -174,19 +174,17 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         network = network_service.create_network(
             project.id,
             name="Joinup",
-            docker_name="joinup",
         )
         updated = network_service.update_network(
             project.id,
             network.id,
             name="Joinup Internal",
-            docker_name="joinup-internal",
         )
         reloaded = network_repo.get_network(network.id)
 
         self.assertEqual(updated.driver, "bridge")
-        self.assertEqual(reloaded.name, "Joinup Internal")
-        self.assertEqual(reloaded.docker_name, "joinup-internal")
+        self.assertEqual(reloaded.name, "joinup-internal")
+        self.assertEqual(reloaded.docker_name, "joinup_production_joinup_internal")
         self.assertEqual(
             [item.id for item in network_service.list_networks(project.id)],
             [network.id],
