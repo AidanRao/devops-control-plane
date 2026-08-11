@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   PieChartOutlined,
@@ -9,10 +9,12 @@ import {
   MenuUnfoldOutlined,
 } from '@ant-design/icons-vue'
 import { Activity, BookOpen, Layers } from 'lucide-vue-next'
+import { fetchCurrentUser, type CurrentUser } from '@/entities/user'
 import logoUrl from '/logo.png?url'
 
 const route = useRoute()
 const collapsed = ref(false)
+const currentUser = ref<CurrentUser | null>(null)
 
 const emit = defineEmits<{
   (e: 'toggle', value: boolean): void
@@ -22,6 +24,14 @@ const handleToggle = () => {
   collapsed.value = !collapsed.value
   emit('toggle', collapsed.value)
 }
+
+onMounted(async () => {
+  try {
+    currentUser.value = await fetchCurrentUser()
+  } catch {
+    currentUser.value = null
+  }
+})
 
 const menuItems = [
   { name: 'overview', label: '概览', path: '/', icon: PieChartOutlined },
@@ -43,6 +53,13 @@ const activeItem = computed(() => {
 })
 
 const isActive = (name: string) => activeItem.value === name
+
+const userDisplayName = computed(() => {
+  const user = currentUser.value
+  return user?.username || user?.email || user?.sso_user_id || ''
+})
+
+const userInitial = computed(() => userDisplayName.value.trim().slice(0, 1).toUpperCase() || '?')
 </script>
 
 <template>
@@ -69,8 +86,32 @@ const isActive = (name: string) => activeItem.value === name
       </a>
     </nav>
 
-    <div class="sidebar-toggle" @click="handleToggle">
-      <component :is="collapsed ? MenuUnfoldOutlined : MenuFoldOutlined" />
+    <div class="sidebar-footer">
+      <div
+        v-if="currentUser"
+        class="sidebar-user"
+        :aria-label="`${userDisplayName}，${currentUser.email || '未提供邮箱'}`"
+      >
+        <span class="sidebar-user-avatar">
+          <span v-if="!currentUser.avatar_url" class="sidebar-user-avatar-fallback" aria-hidden="true">
+            {{ userInitial }}
+          </span>
+          <img v-else :src="currentUser.avatar_url" :alt="`${userDisplayName}的头像`" />
+        </span>
+        <span v-if="!collapsed" class="sidebar-user-details">
+          <strong>{{ userDisplayName }}</strong>
+          <small>{{ currentUser.email || '未提供邮箱' }}</small>
+        </span>
+      </div>
+
+      <button
+        type="button"
+        class="sidebar-toggle"
+        :aria-label="collapsed ? '展开侧边栏' : '收起侧边栏'"
+        @click="handleToggle"
+      >
+        <component :is="collapsed ? MenuUnfoldOutlined : MenuFoldOutlined" />
+      </button>
     </div>
   </aside>
 </template>
@@ -231,7 +272,96 @@ const isActive = (name: string) => activeItem.value === name
   margin-left: 0;
 }
 
+.sidebar-footer {
+  flex-shrink: 0;
+  border-top: 1px solid #e2e8f0;
+}
+
+.sidebar-user {
+  min-width: 0;
+  padding: 12px 12px 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transition:
+    padding 0.2s ease,
+    gap 0.2s ease;
+}
+
+.sidebar-collapsed .sidebar-user {
+  padding: 12px 0 8px;
+  justify-content: center;
+  gap: 0;
+}
+
+.sidebar-user-avatar,
+.sidebar-user-avatar img,
+.sidebar-user-avatar-fallback {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+}
+
+.sidebar-user-avatar {
+  position: relative;
+  flex: 0 0 36px;
+  overflow: hidden;
+  background: #e2e8f0;
+}
+
+.sidebar-user-avatar img {
+  display: block;
+  object-fit: cover;
+}
+
+.sidebar-user-avatar-fallback {
+  display: grid;
+  place-items: center;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sidebar-user-details {
+  min-width: 0;
+  max-width: 128px;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  overflow: hidden;
+  opacity: 1;
+  transition:
+    max-width 0.2s ease,
+    opacity 0.15s ease;
+}
+
+.sidebar-user-details strong,
+.sidebar-user-details small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-user-details strong {
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sidebar-user-details small {
+  color: #94a3b8;
+  font-size: 11px;
+}
+
+.sidebar-collapsed .sidebar-user-details {
+  max-width: 0;
+  opacity: 0;
+}
+
 .sidebar-toggle {
+  width: 100%;
   height: 48px;
   box-sizing: border-box;
   padding: 12px;
@@ -242,7 +372,9 @@ const isActive = (name: string) => activeItem.value === name
 
   cursor: pointer;
   color: #64748b;
-  border-top: 1px solid #e2e8f0;
+  border: 0;
+  border-top: 1px solid #f1f5f9;
+  background: transparent;
 
   transition:
     color 0.2s,
@@ -265,7 +397,8 @@ const isActive = (name: string) => activeItem.value === name
   }
 
   .sidebar-title,
-  .sidebar-nav-item-label {
+  .sidebar-nav-item-label,
+  .sidebar-user-details {
     max-width: 0;
     opacity: 0;
     margin-left: 0;
@@ -274,6 +407,12 @@ const isActive = (name: string) => activeItem.value === name
   .sidebar-nav-item {
     justify-content: center;
     padding: 0 8px;
+  }
+
+  .sidebar-user {
+    padding: 12px 0 8px;
+    justify-content: center;
+    gap: 0;
   }
 
   .sidebar-toggle {
