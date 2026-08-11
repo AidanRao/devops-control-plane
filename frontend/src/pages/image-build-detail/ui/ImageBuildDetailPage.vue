@@ -11,12 +11,15 @@ import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
 import { fetchImageBuild, type ImageBuild } from '@/entities/image-build'
 import StepDetailPanel from '@/entities/deployment/ui/StepDetailPanel.vue'
 import StepNode from '@/entities/deployment/ui/StepNode.vue'
+import WorkflowDetailSkeleton from '@/entities/deployment/ui/WorkflowDetailSkeleton.vue'
 import { useWorkflowExecution } from '@/entities/workflow'
 
 const props = defineProps<{ buildId: string }>()
 const router = useRouter()
 const build = ref<ImageBuild | null>(null)
 const loading = ref(false)
+const loaded = ref(false)
+const initialLoading = computed(() => !loaded.value)
 const activeStepIndex = ref<number | null>(null)
 const workflow = useWorkflowExecution(() => build.value?.workflow_run_id || null)
 const workflowSteps = computed(() => workflow.nodes.value.map(node => ({
@@ -62,6 +65,7 @@ async function load(showLoading = true) {
     syncPolling()
   } finally {
     if (showLoading) loading.value = false
+    loaded.value = true
   }
 }
 
@@ -100,6 +104,8 @@ watch(
   () => props.buildId,
   () => {
     stopPolling()
+    build.value = null
+    loaded.value = false
     void load()
   },
 )
@@ -120,6 +126,9 @@ onBeforeUnmount(stopPolling)
       <el-button :icon="Refresh" :loading="loading" @click="() => load()">刷新</el-button>
     </header>
 
+    <WorkflowDetailSkeleton v-if="initialLoading" aria-busy="true" />
+
+    <template v-else>
     <section v-if="build" class="panel">
       <div class="summary-row">
         <el-tag :type="statusType(build.status)" effect="dark">{{ build.status }}</el-tag>
@@ -176,6 +185,7 @@ onBeforeUnmount(stopPolling)
         <div class="empty-text">暂无执行步骤</div>
       </div>
     </section>
+    </template>
   </div>
 </template>
 

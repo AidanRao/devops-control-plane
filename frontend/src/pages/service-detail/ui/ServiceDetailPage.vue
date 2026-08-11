@@ -43,6 +43,7 @@ import {
 import { fetchAgents, type AgentInfo } from '@/entities/agent'
 import ServicePageNav from '@/widgets/service-detail/ui/ServicePageNav.vue'
 import ServiceTopBar from '@/widgets/service-detail/ui/ServiceTopBar.vue'
+import ServicePageSkeleton from '@/widgets/service-detail/ui/ServicePageSkeleton.vue'
 import '@/widgets/service-detail/styles/serviceDetail.css'
 import {
   applyServiceCreateForm,
@@ -111,6 +112,18 @@ const configMetadataLoadingProjectId = ref('')
 const agents = ref<AgentInfo[]>([])
 const networks = ref<ProjectNetwork[]>([])
 const contextLoading = ref(false)
+const contextLoaded = ref(false)
+const activePageLoading = ref(false)
+const activePageLoadedKey = ref('')
+const contextInitialLoading = computed(() => !contextLoaded.value)
+const routeDataKey = computed(() => `${props.projectId}:${props.serviceId}:${String(route.name)}`)
+const activePageInitialLoading = computed(() => activePageLoading.value
+  && activePageLoadedKey.value !== routeDataKey.value)
+const pageInitialLoading = computed(() => contextInitialLoading.value || activePageInitialLoading.value)
+const pageSkeletonVariant = computed<'builds' | 'runtime'>(() => {
+  if (route.name === 'service-builds') return 'builds'
+  return 'runtime'
+})
 const buildingImage = ref(false)
 const branchesLoading = ref(false)
 const savingService = ref(false)
@@ -327,15 +340,19 @@ async function load() {
     buildBranch.value = productionBranch(serviceData)
     imageBuildBranches.value = []
     branchesLoaded.value = false
-    await loadActivePage()
   } catch (error: any) {
     notify.error(error?.response?.data?.detail || '加载服务页面失败')
   } finally {
     contextLoading.value = false
+    contextLoaded.value = true
   }
+  if (service.value) await loadRouteData()
 }
 
 async function loadActivePage() {
+  const key = routeDataKey.value
+  activePageLoading.value = true
+  try {
   if (!service.value) return
   if (route.name === 'service-overview') {
     imageBuildPage.value = 1
@@ -366,6 +383,12 @@ async function loadActivePage() {
   }
   if (route.name === 'service-settings') {
     await ensureConfigMetadata()
+  }
+  } finally {
+    if (key === routeDataKey.value) {
+      activePageLoading.value = false
+      activePageLoadedKey.value = key
+    }
   }
 }
 
@@ -765,6 +788,12 @@ watch(() => [props.projectId, props.serviceId, route.name], async (next, previou
     environmentStatuses.value = {}
     containerLogs.value = null
     configMetadataProjectId.value = ''
+    project.value = null
+    service.value = null
+    projects.value = []
+    services.value = []
+    contextLoaded.value = false
+    activePageLoadedKey.value = ''
     await load()
     return
   }
@@ -786,6 +815,7 @@ watch(() => route.query.env, () => {
       :services="services"
       :location-label="locationLabel"
       :loading="contextLoading"
+      :initial-loading="contextInitialLoading"
       :can-write="canWrite"
       :project-switcher-error="projectSwitcherError"
       :service-switcher-error="serviceSwitcherError"
@@ -798,6 +828,10 @@ watch(() => route.query.env, () => {
     <ServicePageNav :project-id="projectId" :service-id="serviceId" />
 
     <div class="page-content">
+      <ServicePageSkeleton
+        v-if="pageInitialLoading && (route.name === 'service-builds' || route.name === 'service-runtime')"
+        :variant="pageSkeletonVariant"
+      />
       <RouterView v-slot="{ Component }">
         <component
           :is="Component"
@@ -806,6 +840,7 @@ watch(() => route.query.env, () => {
           :deployments="deployments"
           :image-builds="imageBuilds"
           :environment-statuses="environmentStatuses"
+          :initial-loading="pageInitialLoading"
           :restarting="restarting"
           :read-only="!canWrite"
           @view-all-deployments="navigateServicePage('service-delivery')"
@@ -828,7 +863,7 @@ watch(() => route.query.env, () => {
         />
         <component
           :is="Component"
-          v-else-if="route.name === 'service-builds'"
+          v-else-if="route.name === 'service-builds' && !pageInitialLoading"
           :service="service"
           :image-builds="imageBuilds"
           :page="imageBuildPage"
@@ -847,7 +882,7 @@ watch(() => route.query.env, () => {
         />
         <component
           :is="Component"
-          v-else-if="route.name === 'service-runtime'"
+          v-else-if="route.name === 'service-runtime' && !pageInitialLoading"
           class="service-detail-logs-pane"
           :project-id="projectId"
           :service-id="serviceId"
@@ -881,6 +916,7 @@ watch(() => route.query.env, () => {
           :saving="savingService"
           :config-form="configForm"
           :config-dirty="configDirty"
+          :initial-loading="pageInitialLoading"
           :read-only="!canWrite"
           @start-edit="startEditSection"
           @cancel-edit="cancelEditSection"

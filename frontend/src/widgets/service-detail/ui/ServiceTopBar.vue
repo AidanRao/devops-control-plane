@@ -2,6 +2,7 @@
 import type { Project } from '@/entities/project'
 import type { DockerService } from '@/entities/service'
 import ServiceContextSwitcher from './ServiceContextSwitcher.vue'
+import { UiSkeleton } from '@/shared/ui'
 
 withDefaults(defineProps<{
   project: Project | null
@@ -10,11 +11,13 @@ withDefaults(defineProps<{
   services: DockerService[]
   locationLabel: string
   loading?: boolean
+  initialLoading?: boolean
   projectSwitcherError?: string
   serviceSwitcherError?: string
   canWrite?: boolean
 }>(), {
   loading: false,
+  initialLoading: false,
   projectSwitcherError: '',
   serviceSwitcherError: '',
   canWrite: false,
@@ -32,6 +35,12 @@ const emit = defineEmits<{
 <template>
   <header class="service-top-bar">
     <div class="service-top-bar-context">
+      <template v-if="initialLoading">
+        <UiSkeleton variant="rect" width="112px" height="32px" />
+        <span class="service-top-bar-separator">/</span>
+        <UiSkeleton variant="rect" width="132px" height="32px" />
+      </template>
+      <template v-else>
       <ServiceContextSwitcher
         :label="project?.name || 'Project'"
         :current-id="project?.id || ''"
@@ -58,6 +67,7 @@ const emit = defineEmits<{
         @clear="emit('clearService')"
         @footer="emit('createService')"
       />
+      </template>
     </div>
 
     <div class="service-top-bar-location" aria-current="page">{{ locationLabel }}</div>

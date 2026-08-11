@@ -19,6 +19,7 @@ import HealthCheckSection from '@/features/services/config/ui/HealthCheckSection
 import NetworkSection from '@/features/services/config/ui/NetworkSection.vue'
 import PortsSection from '@/features/services/config/ui/PortsSection.vue'
 import VolumesSection from '@/features/services/config/ui/VolumesSection.vue'
+import ServiceSettingsLoadingState from '@/widgets/service-detail/ui/ServiceSettingsLoadingState.vue'
 import type {
   EnvRowInput,
   ServiceCreateForm,
@@ -39,8 +40,9 @@ const props = withDefaults(defineProps<{
   saving: boolean
   configForm: ServiceCreateForm
   configDirty: boolean
+  initialLoading?: boolean
   readOnly?: boolean
-}>(), { readOnly: false })
+}>(), { initialLoading: false, readOnly: false })
 const route = useRoute()
 const router = useRouter()
 
@@ -221,10 +223,11 @@ async function removeCurrentEnvironment() {
 
 <template>
   <div
-    v-if="service && environmentService"
+    v-if="initialLoading || (service && environmentService)"
     ref="rootEl"
     class="settings-config-content"
-    :class="{ 'config-read-only': readOnly }"
+    :class="{ 'config-read-only': readOnly || initialLoading }"
+    :aria-busy="initialLoading"
   >
     <aside class="settings-module-sidebar" aria-label="Settings modules">
       <button
@@ -234,6 +237,7 @@ async function removeCurrentEnvironment() {
         class="settings-module-nav-item"
         :class="{ 'is-active': activeModule === module.key }"
         :aria-current="activeModule === module.key ? 'page' : undefined"
+        :disabled="initialLoading"
         @click="selectModule(module.key)"
       >
         {{ module.label }}
@@ -241,6 +245,13 @@ async function removeCurrentEnvironment() {
     </aside>
 
     <div class="settings-module-panel">
+      <ServiceSettingsLoadingState
+        v-if="initialLoading"
+        :module="activeModule"
+        :environment-name="environmentName"
+        :environment-detail="environmentView === 'detail'"
+      />
+      <template v-else-if="service && environmentService">
       <section
         v-show="activeModule === 'general'"
         class="config-group"
@@ -535,6 +546,7 @@ async function removeCurrentEnvironment() {
           @save="emit('save')"
         />
       </section>
+      </template>
     </div>
 
     <UiModal
@@ -675,6 +687,10 @@ async function removeCurrentEnvironment() {
 .settings-module-nav-item:hover {
   color: #18181b;
   background: #ededed;
+}
+
+.settings-module-nav-item:disabled {
+  cursor: default;
 }
 
 .settings-module-nav-item.is-active {

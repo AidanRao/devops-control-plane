@@ -43,6 +43,7 @@ import {
   UiMenuItem,
   UiMenuSeparator,
   UiMultiSelect,
+  UiSkeleton,
   type UiMultiSelectOption,
 } from '@/shared/ui'
 import { currentDeliveryRecordIds } from '../../model/currentDeliveryRecords'
@@ -79,6 +80,8 @@ const facets = ref<DeliveryRecordFacets>({
 const page = ref(1)
 const total = ref(0)
 const loading = ref(false)
+const loaded = ref(false)
+const initialLoading = computed(() => !loaded.value)
 const selectedBranch = ref(ALL_BRANCHES_OPTION)
 const selectedEnvironment = ref(ALL_ENVIRONMENTS_OPTION)
 const selectedStatuses = ref<DeliveryRecordStatus[]>([
@@ -143,9 +146,11 @@ async function load(showLoading = true) {
     return
   }
   loadInFlight = true
+  const projectId = props.projectId
+  const serviceId = props.serviceId
   if (showLoading) loading.value = true
   try {
-    const result = await fetchDeliveryRecords(props.projectId, props.serviceId, {
+    const result = await fetchDeliveryRecords(projectId, serviceId, {
       page: page.value,
       pageSize: PAGE_SIZE,
       branches: selectedBranch.value === ALL_BRANCHES_OPTION
@@ -158,6 +163,7 @@ async function load(showLoading = true) {
       pushedFrom: dateRange.value ? rangeBoundary(dateRange.value[0], false) : undefined,
       pushedTo: dateRange.value ? rangeBoundary(dateRange.value[1], true) : undefined,
     })
+    if (projectId !== props.projectId || serviceId !== props.serviceId) return
     records.value = result.items
     total.value = result.total
     facets.value = {
@@ -170,6 +176,7 @@ async function load(showLoading = true) {
   } finally {
     loadInFlight = false
     if (showLoading) loading.value = false
+    if (projectId === props.projectId && serviceId === props.serviceId) loaded.value = true
     if (reloadPending) {
       reloadPending = false
       void load()
@@ -178,6 +185,14 @@ async function load(showLoading = true) {
 }
 
 function resetAndLoad() {
+  page.value = 1
+  void load()
+}
+
+function resetResourceAndLoad() {
+  records.value = []
+  total.value = 0
+  loaded.value = false
   page.value = 1
   void load()
 }
@@ -250,7 +265,7 @@ watch(
   resetAndLoad,
   { deep: true },
 )
-watch(() => [props.projectId, props.serviceId], resetAndLoad)
+watch(() => [props.projectId, props.serviceId], resetResourceAndLoad)
 onMounted(() => void load())
 onBeforeUnmount(() => {
   if (pollingTimer !== undefined) window.clearInterval(pollingTimer)
@@ -313,10 +328,20 @@ onBeforeUnmount(() => {
 
     <div
       class="delivery-list"
-      :class="{ 'has-records': records.length, 'is-loading': loading }"
+      :class="{ 'has-records': records.length || initialLoading }"
+      :aria-busy="initialLoading || undefined"
       aria-live="polite"
     >
-      <div v-if="records.length" class="delivery-list__scroll">
+      <div v-if="initialLoading" class="delivery-list__scroll" aria-hidden="true">
+        <div v-for="row in 5" :key="row" class="delivery-row delivery-row--skeleton">
+          <UiSkeleton :width="row % 2 ? '76%' : '62%'" />
+          <div class="delivery-skeleton-status"><UiSkeleton variant="circle" width="8px" height="8px" /><UiSkeleton width="72px" /></div>
+          <UiSkeleton variant="rect" width="104px" height="26px" />
+          <div class="delivery-tail delivery-tail--skeleton"><UiSkeleton width="78%" /><UiSkeleton width="68%" /><UiSkeleton width="82%" /></div>
+          <UiSkeleton variant="circle" width="28px" height="28px" />
+        </div>
+      </div>
+      <div v-else-if="records.length" class="delivery-list__scroll">
         <div
           v-for="record in records"
           :key="record.id"
@@ -472,11 +497,10 @@ onBeforeUnmount(() => {
           </span>
         </div>
       </div>
-      <div v-else-if="!loading" class="empty-state">
+      <div v-else class="empty-state">
         <strong>No deployments found</strong>
         <span>Push a matching GitHub branch or adjust the filters.</span>
       </div>
-      <div v-if="loading" class="loading-state">Loading deployments…</div>
     </div>
 
     <ElPagination
@@ -545,10 +569,6 @@ onBeforeUnmount(() => {
   min-height: 0;
 }
 
-.delivery-list.is-loading {
-  opacity: .72;
-}
-
 .delivery-list__scroll {
   overflow-x: auto;
 }
@@ -575,6 +595,9 @@ onBeforeUnmount(() => {
 .delivery-row:last-child {
   border-bottom: 0;
 }
+.delivery-row--skeleton { cursor: default; pointer-events: none; }
+.delivery-skeleton-status { display: flex; align-items: center; gap: 8px; }
+.delivery-tail--skeleton { display: grid; grid-template-columns: minmax(0, 260px) 132px 152px; gap: 12px; align-items: center; }
 
 .delivery-row:hover,
 .delivery-row:focus-visible {
@@ -732,8 +755,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.empty-state,
-.loading-state {
+.empty-state {
   min-height: 132px;
   display: flex;
   align-items: center;
@@ -750,14 +772,6 @@ onBeforeUnmount(() => {
 .empty-state strong {
   color: #27272a;
   font-size: 14px;
-}
-
-.loading-state {
-  position: absolute;
-  inset: 0;
-  background: rgb(255 255 255 / 76%);
-  color: #71717a;
-  font-size: 13px;
 }
 
 .delivery-pagination {

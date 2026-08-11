@@ -29,6 +29,7 @@ import {
   UiInput,
   UiModal,
   UiSelect,
+  UiSkeleton,
 } from '@/shared/ui'
 
 const props = defineProps<{
@@ -286,9 +287,12 @@ watch(sourceMode, () => {
         </button>
       </div>
 
-      <div v-if="optionsLoading" class="modal-state">
-        <LoaderCircle class="spin" :size="20" />
-        <span>Loading deployment options…</span>
+      <div v-if="optionsLoading" class="deployment-options-skeleton" aria-busy="true" aria-label="Loading deployment options">
+        <div class="repository-card" aria-hidden="true"><UiSkeleton variant="circle" width="38px" height="38px" /><div><UiSkeleton width="190px" /><UiSkeleton width="130px" /></div></div>
+        <UiSkeleton width="72%" />
+        <div class="deployment-options-skeleton__field"><UiSkeleton width="140px" /><UiSkeleton variant="rect" height="36px" /></div>
+        <div class="deployment-options-skeleton__field"><UiSkeleton width="104px" /><UiSkeleton variant="rect" height="36px" /></div>
+        <div class="deployment-options-skeleton__chips"><UiSkeleton v-for="chip in 3" :key="chip" variant="rect" width="92px" height="28px" /></div>
       </div>
       <div v-else-if="optionsError" class="inline-alert inline-alert--error">
         <AlertOctagon :size="19" />
@@ -684,8 +688,7 @@ watch(sourceMode, () => {
 
 .image-fields > div { display: grid; gap: 8px; }
 
-.inline-alert,
-.modal-state {
+.inline-alert {
   min-height: 48px;
   display: flex;
   align-items: flex-start;
@@ -698,6 +701,9 @@ watch(sourceMode, () => {
   font-size: 13px;
   line-height: 1.55;
 }
+.deployment-options-skeleton { display: grid; gap: 18px; min-height: 310px; align-content: start; }
+.deployment-options-skeleton__field { display: grid; gap: 8px; }
+.deployment-options-skeleton__chips { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .inline-alert--error {
   color: #b91c1c;
@@ -705,8 +711,7 @@ watch(sourceMode, () => {
   border: 1px solid #fecaca;
 }
 
-.inline-alert svg,
-.modal-state svg { flex: 0 0 auto; margin-top: 1px; }
+.inline-alert svg { flex: 0 0 auto; margin-top: 1px; }
 .status-icon--success { color: #2563eb; }
 .status-icon--error { color: #dc2626; }
 .spin { animation: spin 1s linear infinite; }

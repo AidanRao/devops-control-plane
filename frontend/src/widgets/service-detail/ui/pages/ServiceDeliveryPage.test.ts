@@ -119,6 +119,53 @@ beforeEach(() => {
 })
 
 describe('ServiceDeliveryPage', () => {
+  it('shows five content-shaped rows until the first request settles', async () => {
+    let resolveInitial: (value: DeliveryRecordPage) => void = () => {}
+    fetchDeliveryRecords.mockReturnValueOnce(new Promise((resolve) => {
+      resolveInitial = resolve
+    }))
+    const { wrapper } = await mountTab(record(), false)
+    await flushPromises()
+
+    expect(wrapper.findAll('.delivery-row--skeleton')).toHaveLength(5)
+    expect(wrapper.find('.empty-state').exists()).toBe(false)
+    expect(wrapper.get('.delivery-list').attributes('aria-busy')).toBe('true')
+
+    resolveInitial(recordPage(record()))
+    await flushPromises()
+
+    expect(wrapper.find('.delivery-row--skeleton').exists()).toBe(false)
+    expect(wrapper.get('.commit-message').text()).toBe('Keep this commit title')
+    wrapper.unmount()
+  })
+
+  it('keeps committed rows visible while a filter refresh is pending', async () => {
+    const item = record()
+    let resolveRefresh: (value: DeliveryRecordPage) => void = () => {}
+    fetchDeliveryRecords
+      .mockResolvedValueOnce(recordPage(item))
+      .mockReturnValueOnce(new Promise((resolve) => {
+        resolveRefresh = resolve
+      }))
+    const { wrapper } = await mountTab(item, false)
+    await flushPromises()
+
+    await wrapper.get('button[aria-label="Filter by status"]').trigger('click')
+    await flushPromises()
+    const canceled = [...document.body.querySelectorAll<HTMLElement>(
+      '[role="menuitemcheckbox"]',
+    )].find(option => option.getAttribute('aria-label') === 'Canceled')
+    canceled?.click()
+    await flushPromises()
+
+    expect(wrapper.get('.commit-message').text()).toBe('Keep this commit title')
+    expect(wrapper.find('.delivery-row--skeleton').exists()).toBe(false)
+
+    resolveRefresh(recordPage(item))
+    await flushPromises()
+    wrapper.unmount()
+  })
+
   it('replaces redeploy Git metadata with a source deployment link', async () => {
     const { router, wrapper } = await mountTab(record())
 

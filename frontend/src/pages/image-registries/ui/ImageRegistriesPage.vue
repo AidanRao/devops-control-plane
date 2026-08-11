@@ -48,12 +48,15 @@ import {
   UiRemarkTooltip,
   UiSelect,
   UiSheet,
+  UiSkeleton,
 } from '@/shared/ui'
 import { confirm, notify } from '@/shared/lib/uiFeedback'
 
 const router = useRouter()
 const catalog = ref<ImageRegistryCatalogItem[]>([])
 const loading = ref(false)
+const loaded = ref(false)
+const initialLoading = computed(() => !loaded.value)
 const saving = ref(false)
 const selectedRegistryId = ref('')
 const activeTab = ref<'repositories' | 'namespaces'>('repositories')
@@ -153,6 +156,7 @@ async function loadCatalog(preferredRegistryId = selectedRegistryId.value) {
     notify.error(errorMessage(error, '加载镜像仓库失败'))
   } finally {
     loading.value = false
+    loaded.value = true
   }
 }
 
@@ -388,9 +392,25 @@ onMounted(() => loadCatalog())
           </el-dropdown-menu>
         </template>
       </el-dropdown>
+      <UiSkeleton v-else-if="initialLoading" variant="rect" width="164px" height="36px" />
     </header>
 
-    <template v-if="selectedRegistry">
+    <template v-if="initialLoading">
+      <section class="registry-overview registry-overview--skeleton" aria-hidden="true">
+        <div class="registry-identity"><div><UiSkeleton width="160px" height="22px" /><UiSkeleton width="110px" /></div><UiSkeleton width="280px" /></div>
+        <div v-for="metric in 2" :key="metric" class="overview-metric"><UiSkeleton width="68px" /><UiSkeleton width="42px" height="28px" /></div>
+        <UiSkeleton variant="rect" width="68px" height="36px" />
+      </section>
+      <section class="workspace-card registry-workspace-skeleton" aria-busy="true" aria-label="正在加载镜像仓库">
+        <div class="registry-workspace-skeleton__tabs"><UiSkeleton width="96px" height="22px" /><UiSkeleton width="88px" height="22px" /></div>
+        <div class="tab-toolbar repository-toolbar"><UiSkeleton variant="rect" height="36px" /><UiSkeleton variant="rect" height="36px" /><UiSkeleton variant="rect" width="132px" height="36px" /></div>
+        <div v-for="row in 5" :key="row" class="registry-workspace-skeleton__row" aria-hidden="true">
+          <UiSkeleton :width="row % 2 ? '70%' : '82%'" /><UiSkeleton width="68%" /><UiSkeleton width="84%" /><UiSkeleton variant="rect" width="68px" height="24px" /><UiSkeleton width="72%" />
+        </div>
+      </section>
+    </template>
+
+    <template v-else-if="selectedRegistry">
       <section class="registry-overview">
         <div class="registry-identity">
           <div>
@@ -410,7 +430,7 @@ onMounted(() => loadCatalog())
         <el-button @click="openRegistryDialog(selectedRegistry)">编辑</el-button>
       </section>
 
-      <section v-loading="loading" class="workspace-card">
+      <section class="workspace-card">
         <el-tabs v-model="activeTab">
           <el-tab-pane name="repositories">
             <template #label>
@@ -631,8 +651,8 @@ onMounted(() => loadCatalog())
       </section>
     </template>
 
-    <section v-else v-loading="loading" class="empty-catalog-card">
-      <el-empty v-if="!loading" description="暂无镜像源">
+    <section v-else class="empty-catalog-card">
+      <el-empty description="暂无镜像源">
         <el-button type="primary" @click="openRegistryDialog()">
           新增镜像源
         </el-button>
@@ -899,6 +919,7 @@ h1 {
   align-items: baseline;
   gap: 10px;
 }
+.registry-overview--skeleton .registry-identity > div { align-items: flex-start; flex-direction: column; gap: 7px; }
 
 .registry-identity strong {
   color: #1f2937;
@@ -952,6 +973,10 @@ h1 {
 .workspace-card {
   padding: 0 16px 16px;
 }
+.registry-workspace-skeleton { padding-top: 14px; }
+.registry-workspace-skeleton__tabs { display: flex; gap: 28px; min-height: 40px; align-items: center; border-bottom: 1px solid #e4e7ed; }
+.registry-workspace-skeleton__row { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(150px, .8fr) minmax(360px, 1.8fr) 110px minmax(180px, 1fr); gap: 20px; align-items: center; min-height: 52px; padding: 0 12px; box-sizing: border-box; border-bottom: 1px solid #ebeef5; }
+.registry-workspace-skeleton__row:last-child { border-bottom: 0; }
 
 .empty-catalog-card {
   display: grid;

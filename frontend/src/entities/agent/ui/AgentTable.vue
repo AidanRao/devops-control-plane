@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import {
   ElTable,
@@ -17,9 +17,12 @@ import { Check, Close, EditPen, Refresh } from '@element-plus/icons-vue'
 import { useAgentStore } from '@/entities/agent/model/agentStore'
 import { formatRelative, heartbeatLevel } from '@/shared/lib/time'
 import type { AgentInfo } from '@/entities/agent'
+import { UiSkeleton } from '@/shared/ui'
 
 const store = useAgentStore()
 const { agents, selected, loading, selectedCount, allSelected, indeterminate } = storeToRefs(store)
+const loaded = ref(agents.value.length > 0)
+const initialLoading = computed(() => !loaded.value)
 
 // 触发相对时间每秒刷新（不发请求，仅让模板重渲染）
 const tick = ref(0)
@@ -30,7 +33,11 @@ const remarkDraft = ref('')
 const savingId = ref<string | null>(null)
 
 async function refresh() {
-  await store.refresh()
+  try {
+    await store.refresh()
+  } finally {
+    loaded.value = true
+  }
 }
 
 onMounted(() => {
@@ -146,6 +153,7 @@ function formatHeartbeat(iso?: string | null) {
 
     <el-table
       :data="agents"
+      :aria-busy="initialLoading || undefined"
       size="small"
       stripe
       border
@@ -153,7 +161,18 @@ function formatHeartbeat(iso?: string | null) {
       empty-text=" "
     >
       <template #empty>
-        <el-empty v-if="!loading" description="暂无在线机器" :image-size="64" />
+        <div v-if="initialLoading" class="agent-table-skeleton" aria-hidden="true">
+          <div v-for="row in 5" :key="row" class="agent-table-skeleton__row">
+            <UiSkeleton variant="rect" width="16px" height="16px" />
+            <div class="agent-table-skeleton__device">
+              <UiSkeleton variant="circle" width="8px" height="8px" />
+              <UiSkeleton :width="row % 2 ? '72%' : '84%'" />
+            </div>
+            <UiSkeleton variant="rect" width="86px" height="24px" />
+            <UiSkeleton :width="row % 2 ? '56%' : '70%'" />
+          </div>
+        </div>
+        <el-empty v-else description="暂无在线机器" :image-size="64" />
       </template>
       <el-table-column width="56" align="center">
         <template #header>
@@ -251,6 +270,18 @@ function formatHeartbeat(iso?: string | null) {
 </template>
 
 <style scoped>
+.agent-table-skeleton { width: 100%; }
+.agent-table :deep(.el-table__empty-text) { width: 100%; }
+.agent-table-skeleton__row {
+  display: grid;
+  grid-template-columns: 56px minmax(240px, 1fr) 160px minmax(220px, 1fr);
+  align-items: center;
+  min-height: 44px;
+  border-bottom: 1px solid #ebeef5;
+}
+.agent-table-skeleton__row:last-child { border-bottom: 0; }
+.agent-table-skeleton__row > :first-child { justify-self: center; }
+.agent-table-skeleton__device { display: flex; align-items: center; gap: 10px; padding: 0 12px; }
 .agent-table {
   background: #ffffff;
   border: 1px solid #e5e7eb;

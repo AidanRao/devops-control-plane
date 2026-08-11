@@ -23,6 +23,10 @@ const settingsSource = readFileSync(
   resolve(frontendSrc, 'widgets/service-detail/ui/pages/ServiceSettingsPage.vue'),
   'utf8',
 )
+const settingsLoadingSource = readFileSync(
+  resolve(frontendSrc, 'widgets/service-detail/ui/ServiceSettingsLoadingState.vue'),
+  'utf8',
+)
 const deliverySource = readFileSync(
   resolve(frontendSrc, 'widgets/service-detail/ui/pages/ServiceDeliveryPage.vue'),
   'utf8',
@@ -115,6 +119,18 @@ describe('Service top bar and context switchers', () => {
 })
 
 describe('Service settings routing', () => {
+  it('keeps the real Settings shell and skeletonizes only module data', () => {
+    expect(componentSource).toContain("v-else-if=\"route.name === 'service-settings'\"")
+    expect(componentSource).toContain(':initial-loading="pageInitialLoading"')
+    expect(settingsSource).toContain(':aria-busy="initialLoading"')
+    expect(settingsSource).toContain('<ServiceSettingsLoadingState')
+    expect(settingsLoadingSource).toContain('服务名称')
+    expect(settingsLoadingSource).toContain('Running Machine')
+    expect(settingsLoadingSource).toContain('服务网络')
+    expect(settingsLoadingSource).toContain('检查端口')
+    expect(settingsLoadingSource).toContain('构建状态')
+  })
+
   it('normalizes missing or invalid Settings tabs to General without parsing legacy settings', () => {
     expect(componentSource).toContain("tab: 'general'")
     expect(componentSource).not.toContain('query.settings')

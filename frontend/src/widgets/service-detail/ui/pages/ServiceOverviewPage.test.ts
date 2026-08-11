@@ -8,6 +8,15 @@ const componentSource = readFileSync(resolve(currentDir, 'ServiceOverviewPage.vu
 const stylesSource = readFileSync(resolve(currentDir, '../../styles/serviceDetail.css'), 'utf8')
 
 describe('ServiceOverviewPage environment source metadata', () => {
+  it('keeps the real overview layout visible and skeletonizes only loading data', () => {
+    expect(componentSource).toContain(':aria-busy="initialLoading"')
+    expect(componentSource).toContain('v-for="environment in overviewEnvironments"')
+    expect(componentSource).toContain('CPU 使用率')
+    expect(componentSource).toContain('最近发布')
+    expect(componentSource).toContain('v-if="initialLoading" class="compact-table"')
+    expect(componentSource).toContain('!initialLoading && !environments.length')
+  })
+
   it('renders image build source after the port cell when container metadata exists', () => {
     expect(componentSource).toContain('imageBuildInfo(environment)')
     expect(componentSource).toContain('environment-port-cell')

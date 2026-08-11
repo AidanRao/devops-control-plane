@@ -47,7 +47,7 @@ import {
   isPrecheckCurrent,
   type BuildPrecheckSnapshot,
 } from '@/features/services/create/model/serviceBuildPrecheck'
-import { UiModal } from '@/shared/ui'
+import { UiModal, UiSkeleton } from '@/shared/ui'
 import { notify } from '@/shared/lib/uiFeedback'
 import {
   buildComposePreview,
@@ -69,6 +69,8 @@ const registries = ref<ImageRegistry[]>([])
 const repositories = ref<ImageRepository[]>([])
 const networks = ref<ProjectNetwork[]>([])
 const loading = ref(false)
+const loaded = ref(false)
+const initialLoading = computed(() => !loaded.value)
 const saving = ref(false)
 const importingCompose = ref(false)
 const composeFileName = ref('')
@@ -132,6 +134,7 @@ async function load() {
     notify.error(error?.response?.data?.detail || '加载新建服务页面失败')
   } finally {
     loading.value = false
+    loaded.value = true
   }
 }
 
@@ -420,11 +423,20 @@ watch(() => form.buildEnabled, (enabled) => {
 watch(() => form.networkIds, syncSelectedNetworks, { deep: true })
 
 onMounted(load)
+watch(() => props.projectId, () => {
+  project.value = null
+  agents.value = []
+  registries.value = []
+  repositories.value = []
+  networks.value = []
+  loaded.value = false
+  void load()
+})
 onBeforeUnmount(stopPrecheckPolling)
 </script>
 
 <template>
-  <main v-loading="loading" class="service-create-page">
+  <main class="service-create-page" :aria-busy="initialLoading || undefined">
     <header class="service-create-header">
       <div class="service-create-title">
         <button type="button" class="service-create-back" @click="goBack">
@@ -432,7 +444,8 @@ onBeforeUnmount(stopPrecheckPolling)
           <span>返回项目</span>
         </button>
         <div>
-          <p>{{ project?.name || '项目' }} / SERVICES</p>
+          <p v-if="!initialLoading">{{ project?.name || '项目' }} / SERVICES</p>
+          <UiSkeleton v-else width="180px" />
           <h1>新建服务</h1>
         </div>
       </div>
@@ -455,6 +468,24 @@ onBeforeUnmount(stopPrecheckPolling)
       </div>
     </header>
 
+    <div v-if="initialLoading" class="service-create-skeleton" aria-hidden="true">
+      <div class="service-create-skeleton__steps">
+        <div v-for="step in 5" :key="step"><UiSkeleton variant="circle" width="30px" height="30px" /><UiSkeleton width="88px" /></div>
+      </div>
+      <div class="service-create-layout">
+        <section class="service-create-form-card service-create-skeleton__form">
+          <UiSkeleton width="180px" height="24px" />
+          <UiSkeleton width="340px" />
+          <div class="service-create-skeleton__fields">
+            <div v-for="field in 6" :key="field"><UiSkeleton width="92px" /><UiSkeleton variant="rect" height="36px" /></div>
+          </div>
+          <footer class="service-create-actions"><UiSkeleton variant="rect" width="68px" height="36px" /><span class="service-create-actions__spacer" /><UiSkeleton variant="rect" width="92px" height="36px" /><UiSkeleton variant="rect" width="82px" height="36px" /></footer>
+        </section>
+        <aside class="service-create-skeleton__preview"><UiSkeleton width="120px" height="22px" /><UiSkeleton variant="rect" height="108px" /><UiSkeleton :lines="4" /></aside>
+      </div>
+    </div>
+
+    <template v-else>
     <ServiceCreateSteps :active="activeStep" @select="selectStep" />
 
     <div class="service-create-layout">
@@ -519,6 +550,7 @@ onBeforeUnmount(stopPrecheckPolling)
         :agent-name="defaultAgentName"
       />
     </div>
+    </template>
 
     <UiModal
       v-model:open="composeCandidateDialogVisible"

@@ -141,4 +141,34 @@ describe('CreateDeploymentModal', () => {
     expect(wrapper.text()).toContain('latest')
     expect(wrapper.text()).toContain('07/30 16:00:00')
   })
+
+  it('shows a structured skeleton while deployment options are pending', async () => {
+    fetchDeploymentCreationOptions.mockReturnValueOnce(new Promise(() => {}))
+    const wrapper = mount(CreateDeploymentModal, {
+      props: {
+        open: false,
+        projectId: 'project-1',
+        serviceId: 'service-1',
+        currentEnvironment: 'production',
+      },
+      global: {
+        stubs: {
+          UiModal,
+          UiButton,
+          UiInput,
+          UiSelect,
+          ElOption: true,
+          GitBranch: true,
+          Box: true,
+          LoaderCircle: true,
+        },
+      },
+    })
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+
+    expect(wrapper.get('.deployment-options-skeleton').attributes('aria-busy')).toBe('true')
+    expect(wrapper.findAll('.ui-skeleton').length).toBeGreaterThan(8)
+    expect(wrapper.text()).not.toContain('Loading deployment options')
+  })
 })

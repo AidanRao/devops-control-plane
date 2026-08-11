@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { Check, ChevronsUpDown, Plus, X } from 'lucide-vue-next'
-import { UiPopover } from '@/shared/ui'
+import { UiPopover, UiSkeleton } from '@/shared/ui'
 
 export interface ServiceContextSwitcherItem {
   id: string
@@ -100,7 +100,9 @@ function openFooter() {
       </div>
 
       <div class="service-context-list" role="listbox">
-        <div v-if="loading" class="service-context-state">Loading...</div>
+        <div v-if="loading" class="service-context-options-skeleton" aria-hidden="true">
+          <div v-for="row in 4" :key="row"><UiSkeleton :width="row % 2 ? '68%' : '82%'" /><UiSkeleton v-if="row === 1" variant="circle" width="18px" height="18px" /></div>
+        </div>
         <div v-else-if="error" class="service-context-state is-error">{{ error }}</div>
         <div v-else-if="!filteredItems.length" class="service-context-state">{{ emptyText }}</div>
         <template v-else>
@@ -147,6 +149,8 @@ function openFooter() {
 .service-context-switcher-popover .ui-popover-arrow {
   display: none;
 }
+.service-context-options-skeleton { display: grid; gap: 4px; padding: 6px; }
+.service-context-options-skeleton > div { display: flex; align-items: center; justify-content: space-between; min-height: 38px; padding: 0 10px; }
 </style>
 
 <style scoped>

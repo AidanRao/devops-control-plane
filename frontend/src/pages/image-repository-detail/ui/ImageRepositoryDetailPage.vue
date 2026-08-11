@@ -18,13 +18,19 @@ import {
 } from '@/features/image-registries/repository-detail/model/tagRows'
 import { useCopyText } from '@/shared/lib/clipboard'
 import { formatAbsoluteTime } from '@/shared/lib/time'
-import { UiRemarkTooltip } from '@/shared/ui'
+import { UiRemarkTooltip, UiSkeleton } from '@/shared/ui'
 
 const props = defineProps<{ repositoryId: string }>()
 const router = useRouter()
 const detail = ref<ImageRepositoryDetail | null>(null)
 const tags = ref<ImageTag[]>([])
-const loading = ref(false)
+const detailLoading = ref(false)
+const detailLoaded = ref(false)
+const tagsLoading = ref(false)
+const tagsLoaded = ref(false)
+const loading = computed(() => detailLoading.value || tagsLoading.value)
+const detailInitialLoading = computed(() => !detailLoaded.value)
+const tagsInitialLoading = computed(() => !tagsLoaded.value)
 const syncing = ref(false)
 const notFound = ref(false)
 const currentPage = ref(1)
@@ -43,20 +49,42 @@ function errorMessage(error: any, fallback: string) {
 }
 
 async function loadPage() {
-  loading.value = true
   notFound.value = false
   currentPage.value = 1
+  await Promise.all([loadDetail(), loadTags()])
+}
+
+async function loadDetail() {
+  detailLoading.value = true
   try {
-    ;[detail.value, tags.value] = await Promise.all([
-      fetchImageRepositoryDetail(props.repositoryId),
-      fetchImageTags(props.repositoryId),
-    ])
+    detail.value = await fetchImageRepositoryDetail(props.repositoryId)
   } catch (error: any) {
     if (error?.response?.status === 404) notFound.value = true
     else notify.error(errorMessage(error, '加载仓库详情失败'))
   } finally {
-    loading.value = false
+    detailLoading.value = false
+    detailLoaded.value = true
   }
+}
+
+async function loadTags() {
+  tagsLoading.value = true
+  try {
+    tags.value = await fetchImageTags(props.repositoryId)
+  } catch (error: any) {
+    if (error?.response?.status !== 404) notify.error(errorMessage(error, '加载镜像 Tag 失败'))
+  } finally {
+    tagsLoading.value = false
+    tagsLoaded.value = true
+  }
+}
+
+function resetRepository() {
+  detail.value = null
+  tags.value = []
+  detailLoaded.value = false
+  tagsLoaded.value = false
+  notFound.value = false
 }
 
 async function syncTags() {
@@ -101,14 +129,43 @@ async function copyImageAddress(tag: string) {
 }
 
 onMounted(loadPage)
-watch(() => props.repositoryId, loadPage)
+watch(() => props.repositoryId, () => {
+  resetRepository()
+  void loadPage()
+})
 </script>
 
 <template>
-  <main v-loading="loading" class="detail-page">
+  <main class="detail-page" :aria-busy="loading || undefined">
     <el-empty v-if="notFound" description="仓库不存在或已被删除">
       <el-button type="primary" @click="router.push({ name: 'image-registries' })">返回仓库目录</el-button>
     </el-empty>
+
+    <template v-else-if="detailInitialLoading">
+      <header class="detail-header" aria-hidden="true">
+        <UiSkeleton variant="rect" width="126px" height="32px" />
+        <UiSkeleton variant="rect" width="104px" height="32px" />
+      </header>
+      <section class="repository-hero repository-hero--skeleton" aria-hidden="true">
+        <div class="repository-title repository-title--skeleton">
+          <UiSkeleton width="210px" />
+          <UiSkeleton width="260px" height="32px" />
+          <UiSkeleton width="360px" />
+          <UiSkeleton width="300px" />
+        </div>
+        <div class="repository-stats">
+          <div v-for="stat in 3" :key="stat"><UiSkeleton width="70%" height="26px" /><UiSkeleton width="76%" /></div>
+        </div>
+      </section>
+      <div class="detail-content">
+        <section class="panel tags-panel tags-panel--skeleton">
+          <div class="panel-head tag-panel-head"><div><UiSkeleton width="120px" height="22px" /><UiSkeleton width="310px" /></div><UiSkeleton variant="circle" width="28px" height="28px" /></div>
+          <div v-for="row in 5" :key="row" class="tag-row-skeleton">
+            <UiSkeleton width="70%" /><UiSkeleton width="64%" /><UiSkeleton width="58%" /><UiSkeleton width="76%" /><UiSkeleton width="76%" /><UiSkeleton width="44%" />
+          </div>
+        </section>
+      </div>
+    </template>
 
     <template v-else-if="detail">
       <header class="detail-header">
@@ -162,11 +219,20 @@ watch(() => props.repositoryId, loadPage)
           </div>
           <el-table
             :data="tagRows"
+            :aria-busy="tagsInitialLoading || undefined"
             row-key="key"
             :span-method="tagSpanMethod"
             class="tag-table"
             empty-text="暂无 Tag，点击右上角同步"
           >
+            <template #empty>
+              <div v-if="tagsInitialLoading" class="tag-table-skeleton" aria-hidden="true">
+                <div v-for="row in 5" :key="row" class="tag-row-skeleton">
+                  <UiSkeleton width="70%" /><UiSkeleton width="64%" /><UiSkeleton width="58%" /><UiSkeleton width="76%" /><UiSkeleton width="76%" /><UiSkeleton width="44%" />
+                </div>
+              </div>
+              <span v-else>暂无 Tag，点击右上角同步</span>
+            </template>
             <el-table-column
               prop="tag"
               label="Tag"
@@ -258,6 +324,8 @@ watch(() => props.repositoryId, loadPage)
 .sync-button:hover, .sync-button:focus { color: #18181b; background: #fafafa; border-color: #d4d4d8; }
 .repository-hero { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 28px; width: min(1180px, 100%); box-sizing: border-box; margin: 0 auto 20px; padding: 24px; border: 1px solid #eaeaea; border-radius: 10px; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 2%); }
 .repository-title { min-width: 0; }
+.repository-title--skeleton { display: grid; gap: 10px; }
+.repository-hero--skeleton .repository-stats > div { min-width: 110px; }
 .breadcrumb { display: flex; align-items: center; gap: 7px; margin-bottom: 7px; color: #71717a; font-size: 12px; }
 .breadcrumb i { color: #a1a1aa; font-style: normal; }
 .breadcrumb-name { display: inline-flex; align-items: center; gap: 4px; }
@@ -280,6 +348,12 @@ h2 { margin: 0; color: #18181b; font-size: 17px; font-weight: 600; line-height: 
 .panel-description { max-width: 720px; margin: 8px 0 0; color: #52525b; font-size: 13px; line-height: 1.6; }
 .count-badge { min-width: 26px; height: 26px; display: grid; place-items: center; box-sizing: border-box; padding: 0 7px; color: #52525b; background: #f4f4f5; border: 1px solid #e4e4e7; border-radius: 999px; font-size: 12px; font-weight: 600; }
 .tag-table { border: 0; }
+.tags-panel--skeleton { overflow: hidden; }
+.tags-panel--skeleton .tag-panel-head > div { display: grid; gap: 8px; }
+.tag-table-skeleton { width: 100%; }
+.tag-table :deep(.el-table__empty-text) { width: 100%; }
+.tag-row-skeleton { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(140px, .8fr) 110px minmax(180px, 1fr) minmax(180px, 1fr) 100px; gap: 20px; align-items: center; min-height: 52px; padding: 0 16px; box-sizing: border-box; border-bottom: 1px solid #eaeaea; }
+.tag-row-skeleton:last-child { border-bottom: 0; }
 :deep(.tag-table th.el-table__cell) { height: 42px; padding: 0; color: #71717a; background: #fafafa; font-size: 12px; font-weight: 500; }
 :deep(.tag-table td.el-table__cell) { height: 52px; padding: 6px 0; color: #3f3f46; border-bottom-color: #eaeaea; font-size: 12px; }
 :deep(.tag-table .cell) { padding: 0 16px; }

@@ -12,15 +12,20 @@ import {
   type AgentCommandHistoryItem,
   type AgentInfo,
 } from '@/entities/agent'
-import { UiFormField, UiInput, UiModal } from '@/shared/ui'
+import { UiFormField, UiInput, UiModal, UiSkeleton } from '@/shared/ui'
 import { notify } from '@/shared/lib/uiFeedback'
 
 const props = defineProps<{ deviceId: string }>()
 
 const router = useRouter()
 const agent = ref<AgentInfo | null>(null)
+const agentLoading = ref(false)
+const agentLoaded = ref(false)
 const history = ref<AgentCommandHistoryItem[]>([])
 const loadingHistory = ref(false)
+const historyLoaded = ref(false)
+const agentInitialLoading = computed(() => !agentLoaded.value)
+const historyInitialLoading = computed(() => !historyLoaded.value)
 const terminalRef = ref<InstanceType<typeof TerminalSessions> | null>(null)
 let historyTimer: number | undefined
 let agentTimer: number | undefined
@@ -31,8 +36,14 @@ const remarkDraft = ref('')
 const savingRemark = ref(false)
 
 async function loadAgent() {
-  const list = await fetchAgents()
-  agent.value = list.find((a) => a.device_id === props.deviceId) ?? null
+  agentLoading.value = true
+  try {
+    const list = await fetchAgents()
+    agent.value = list.find((a) => a.device_id === props.deviceId) ?? null
+  } finally {
+    agentLoading.value = false
+    agentLoaded.value = true
+  }
 }
 
 async function loadHistory() {
@@ -41,6 +52,7 @@ async function loadHistory() {
     history.value = await fetchAgentCommands(props.deviceId)
   } finally {
     loadingHistory.value = false
+    historyLoaded.value = true
   }
 }
 
@@ -128,8 +140,12 @@ onUnmounted(() => {
 watch(
   () => props.deviceId,
   () => {
-    loadAgent()
-    loadHistory()
+    agent.value = null
+    history.value = []
+    agentLoaded.value = false
+    historyLoaded.value = false
+    void loadAgent()
+    void loadHistory()
   },
 )
 </script>
@@ -143,6 +159,11 @@ watch(
       </button>
 
       <div class="title-block">
+        <template v-if="agentInitialLoading">
+          <UiSkeleton width="190px" height="28px" />
+          <UiSkeleton width="240px" />
+        </template>
+        <template v-else>
         <div class="name-row">
           <h1 class="name-title">{{ displayName }}</h1>
           <el-button
@@ -165,6 +186,7 @@ watch(
             复制
           </el-button>
         </div>
+        </template>
       </div>
     </header>
 
@@ -173,6 +195,7 @@ watch(
         :device-id="deviceId"
         :history="history"
         :loading-history="loadingHistory"
+        :history-initial-loading="historyInitialLoading"
         @refresh-history="loadHistory"
         @replay-command="replayCommand"
         @apply-command="applyCommand"

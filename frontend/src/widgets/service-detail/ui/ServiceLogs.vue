@@ -2,6 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { Search, Delete, Download, FullScreen } from '@element-plus/icons-vue'
 import { ElInput, ElButton } from 'element-plus'
+import { UiSkeleton } from '@/shared/ui'
 
 export interface LogEntry {
   line: number
@@ -12,6 +13,7 @@ export interface LogEntry {
 const props = defineProps<{
   logs: string
   loading: boolean
+  initialLoading?: boolean
   fill?: boolean
 }>()
 
@@ -137,8 +139,11 @@ watch(() => props.logs, () => {
       </div>
     </div>
 
-    <div class="logs-container" v-loading="loading">
-      <div v-if="filteredLogs.length === 0" class="empty-logs">
+    <div class="logs-container" :aria-busy="initialLoading || undefined">
+      <div v-if="initialLoading" class="logs-skeleton" aria-hidden="true">
+        <div v-for="line in 10" :key="line"><UiSkeleton width="34px" /><UiSkeleton :width="`${48 + (line % 5) * 9}%`" /></div>
+      </div>
+      <div v-else-if="filteredLogs.length === 0" class="empty-logs">
         {{ logs ? '没有匹配的日志' : '暂无日志' }}
       </div>
       <div
@@ -164,6 +169,8 @@ watch(() => props.logs, () => {
   display: flex;
   flex-direction: column;
 }
+.logs-skeleton { display: grid; gap: 9px; padding: 16px; --ui-bg-active: #e2e8f0; --ui-bg-hover: #f1f5f9; }
+.logs-skeleton > div { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 12px; align-items: center; }
 
 .logs-wrapper--fill {
   flex: 1;

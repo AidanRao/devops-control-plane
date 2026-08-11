@@ -31,6 +31,7 @@ import {
   UiResourceList,
   UiSelect,
   UiSettingsSection,
+  UiSkeleton,
 } from '@/shared/ui'
 
 const props = defineProps<{ projectId: string }>()
@@ -44,8 +45,10 @@ const filter = ref('')
 const roleFilter = ref<ProjectRole | ''>('')
 const memberSort = ref<'newest' | 'oldest'>('newest')
 const loading = ref(false)
+const loaded = ref(false)
 const saving = ref(false)
 const candidateLoading = ref(false)
+const initialLoading = computed(() => !loaded.value)
 
 const canManage = computed(() => hasProjectPermission(project.value, 'project.members.manage'))
 const filteredMembers = computed(() => {
@@ -81,6 +84,7 @@ async function load() {
     notify.error(error?.response?.data?.detail || '加载项目成员失败')
   } finally {
     loading.value = false
+    loaded.value = true
   }
 }
 
@@ -173,15 +177,36 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="members-page" v-loading="loading">
+  <div class="members-page" :aria-busy="initialLoading || undefined">
     <header class="page-header">
       <button class="back-button" @click="router.push({ name: 'project-detail', params: { projectId } })">
         <ArrowLeft :size="16" /> 返回项目
       </button>
       <h1>Members</h1>
-      <p>管理 {{ project?.name || '项目' }} 的成员和访问角色</p>
+      <p v-if="!initialLoading">管理 {{ project?.name || '项目' }} 的成员和访问角色</p>
+      <UiSkeleton v-else width="280px" />
     </header>
 
+    <div v-if="initialLoading" class="members-skeleton" aria-hidden="true">
+      <UiSkeleton variant="rect" height="172px" />
+      <div class="members-skeleton__heading"><UiSkeleton width="150px" /><UiSkeleton width="22px" /></div>
+      <div class="members-skeleton__toolbar">
+        <UiSkeleton variant="rect" height="36px" />
+        <UiSkeleton variant="rect" height="36px" />
+        <UiSkeleton variant="rect" height="36px" />
+      </div>
+      <div class="members-skeleton__list">
+        <div v-for="row in 5" :key="row" class="members-skeleton__row">
+          <UiSkeleton variant="circle" width="40px" height="40px" />
+          <div><UiSkeleton width="42%" /><UiSkeleton width="66%" /><UiSkeleton width="54%" /></div>
+          <UiSkeleton width="82%" />
+          <UiSkeleton variant="rect" width="96px" height="30px" />
+          <UiSkeleton variant="circle" width="28px" height="28px" />
+        </div>
+      </div>
+    </div>
+
+    <template v-else>
     <UiSettingsSection
       v-if="canManage"
       class="invite-panel"
@@ -270,6 +295,7 @@ onMounted(load)
       </UiResourceList>
       <div v-else class="member-empty"><ElEmpty description="没有匹配的成员" :image-size="64" /></div>
     </section>
+    </template>
   </div>
 </template>
 
@@ -290,6 +316,13 @@ onMounted(load)
 .back-button:hover { color: var(--ui-text); }
 
 .invite-panel { margin-bottom: 38px; }
+.members-skeleton { display: grid; gap: 22px; }
+.members-skeleton__heading { display: flex; gap: 8px; align-items: center; padding-bottom: 14px; border-bottom: 1px solid var(--ui-border); }
+.members-skeleton__toolbar { display: grid; grid-template-columns: minmax(260px, 1fr) 210px 180px; gap: 10px; }
+.members-skeleton__list { overflow: hidden; border: 1px solid var(--ui-border); border-radius: var(--ui-radius-md); }
+.members-skeleton__row { display: grid; grid-template-columns: 40px minmax(220px, 1fr) 150px 160px 32px; gap: 14px; align-items: center; min-height: 72px; padding: 12px 16px; box-sizing: border-box; border-bottom: 1px solid var(--ui-border); }
+.members-skeleton__row:last-child { border-bottom: 0; }
+.members-skeleton__row > div { display: grid; gap: 5px; }
 .invite-form { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(180px, .52fr); gap: 12px; }
 .invite-field { display: flex; min-width: 0; flex-direction: column; gap: 8px; }
 .invite-field > span { font-size: 13px; font-weight: 500; color: #3f3f46; }
@@ -324,6 +357,10 @@ onMounted(load)
   .member-toolbar { grid-template-columns: 1fr 1fr; }
   .member-toolbar > :first-child { grid-column: 1 / -1; }
   .member-row { grid-template-columns: 40px minmax(0, 1fr) 150px 32px; }
+  .members-skeleton__toolbar { grid-template-columns: 1fr 1fr; }
+  .members-skeleton__toolbar > :first-child { grid-column: 1 / -1; }
+  .members-skeleton__row { grid-template-columns: 40px minmax(0, 1fr) 150px 32px; }
+  .members-skeleton__row > :nth-child(3) { display: none; }
   .member-joined { display: none; }
 }
 

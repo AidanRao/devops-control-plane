@@ -26,7 +26,7 @@ import {
 } from '@/entities/project'
 import { fetchServices, type DockerService } from '@/entities/service'
 import ProjectNetworkTopology from '@/widgets/project-network/ui/ProjectNetworkTopology.vue'
-import { UiEnvironmentBadge, UiFormField, UiInput, UiModal } from '@/shared/ui'
+import { UiEnvironmentBadge, UiFormField, UiInput, UiModal, UiSkeleton } from '@/shared/ui'
 import { confirm, notify } from '@/shared/lib/uiFeedback'
 
 const props = defineProps<{ projectId: string }>()
@@ -35,7 +35,24 @@ const project = ref<Project | null>(null)
 const environments = ref<ProjectEnvironment[]>([])
 const services = ref<DockerService[]>([])
 const networks = ref<ProjectNetwork[]>([])
-const loading = ref(false)
+const projectLoading = ref(false)
+const projectLoaded = ref(false)
+const environmentsLoading = ref(false)
+const environmentsLoaded = ref(false)
+const servicesLoading = ref(false)
+const servicesLoaded = ref(false)
+const networksLoading = ref(false)
+const networksLoaded = ref(false)
+const loading = computed(() => projectLoading.value
+  || environmentsLoading.value
+  || servicesLoading.value
+  || networksLoading.value)
+const projectInitialLoading = computed(() => !projectLoaded.value)
+const environmentsInitialLoading = computed(() => !environmentsLoaded.value)
+const servicesInitialLoading = computed(() => !servicesLoaded.value)
+const networksInitialLoading = computed(() => (
+  !networksLoaded.value || !servicesLoaded.value
+))
 const networkDialogVisible = ref(false)
 const environmentDialogVisible = ref(false)
 const savingNetwork = ref(false)
@@ -66,22 +83,64 @@ const networkGroups = computed(() => {
   }))
 })
 
-async function load() {
-  loading.value = true
+async function loadProjectData() {
+  projectLoading.value = true
   try {
-    const [projectData, environmentData, serviceData, networkData] = await Promise.all([
-      fetchProject(props.projectId),
-      fetchProjectEnvironments(props.projectId),
-      fetchServices(props.projectId),
-      fetchProjectNetworks(props.projectId),
-    ])
-    project.value = projectData
-    environments.value = environmentData
-    services.value = serviceData
-    networks.value = networkData
+    project.value = await fetchProject(props.projectId)
   } finally {
-    loading.value = false
+    projectLoading.value = false
+    projectLoaded.value = true
   }
+}
+
+async function loadEnvironments() {
+  environmentsLoading.value = true
+  try {
+    environments.value = await fetchProjectEnvironments(props.projectId)
+  } finally {
+    environmentsLoading.value = false
+    environmentsLoaded.value = true
+  }
+}
+
+async function loadServices() {
+  servicesLoading.value = true
+  try {
+    services.value = await fetchServices(props.projectId)
+  } finally {
+    servicesLoading.value = false
+    servicesLoaded.value = true
+  }
+}
+
+async function loadNetworks() {
+  networksLoading.value = true
+  try {
+    networks.value = await fetchProjectNetworks(props.projectId)
+  } finally {
+    networksLoading.value = false
+    networksLoaded.value = true
+  }
+}
+
+async function load() {
+  await Promise.all([
+    loadProjectData(),
+    loadEnvironments(),
+    loadServices(),
+    loadNetworks(),
+  ])
+}
+
+function resetLoadedProject() {
+  project.value = null
+  environments.value = []
+  services.value = []
+  networks.value = []
+  projectLoaded.value = false
+  environmentsLoaded.value = false
+  servicesLoaded.value = false
+  networksLoaded.value = false
 }
 
 function openCreatePage() {
@@ -213,7 +272,10 @@ async function removeNetworkGroup(items: ProjectNetwork[]) {
 }
 
 onMounted(load)
-watch(() => props.projectId, load)
+watch(() => props.projectId, () => {
+  resetLoadedProject()
+  void load()
+})
 </script>
 
 <template>
@@ -224,8 +286,14 @@ watch(() => props.projectId, load)
         <span>返回</span>
       </button>
       <div class="title-block">
-        <h1>{{ project?.name || '项目' }}</h1>
-        <div class="subhead">{{ project?.description || '服务配置与发布' }}</div>
+        <template v-if="projectInitialLoading">
+          <UiSkeleton width="180px" height="26px" />
+          <UiSkeleton width="260px" />
+        </template>
+        <template v-else>
+          <h1>{{ project?.name || '项目' }}</h1>
+          <div class="subhead">{{ project?.description || '服务配置与发布' }}</div>
+        </template>
       </div>
       <div class="actions">
         <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
@@ -235,7 +303,7 @@ watch(() => props.projectId, load)
       </div>
     </header>
 
-    <section v-loading="loading" class="panel environments-panel">
+    <section class="panel environments-panel" :aria-busy="environmentsInitialLoading || undefined">
       <div class="panel-head">
         <div>
           <h2>项目环境</h2>
@@ -243,7 +311,16 @@ watch(() => props.projectId, load)
         </div>
         <el-button v-if="canWrite" type="primary" plain :icon="Plus" @click="openCreateEnvironment">新建环境</el-button>
       </div>
-      <div v-if="environments.length" class="environment-list">
+      <div v-if="environmentsInitialLoading" class="environment-list" aria-hidden="true">
+        <div v-for="row in 3" :key="row" class="environment-row environment-row--skeleton">
+          <div class="environment-main">
+            <UiSkeleton variant="rect" :width="row === 1 ? '92px' : '76px'" height="24px" />
+            <UiSkeleton v-if="row === 1" variant="rect" width="48px" height="24px" />
+          </div>
+          <UiSkeleton variant="circle" width="32px" height="32px" />
+        </div>
+      </div>
+      <div v-else-if="environments.length" class="environment-list">
         <div v-for="environment in environments" :key="environment.id" class="environment-row">
           <div class="environment-main">
             <UiEnvironmentBadge :name="environment.name" />
@@ -265,7 +342,7 @@ watch(() => props.projectId, load)
       <el-empty v-else description="暂无项目环境" :image-size="60" />
     </section>
 
-    <section v-loading="loading" class="panel networks-panel">
+    <section class="panel networks-panel" :aria-busy="networksInitialLoading || undefined">
       <div class="panel-head">
         <div>
           <h2>网络</h2>
@@ -274,7 +351,11 @@ watch(() => props.projectId, load)
         <el-button v-if="canWrite" type="primary" plain :icon="Plus" @click="openCreateNetwork">新建网络</el-button>
       </div>
 
+      <div v-if="networksInitialLoading" class="network-topology-skeleton" aria-hidden="true">
+        <UiSkeleton variant="rect" height="220px" />
+      </div>
       <ProjectNetworkTopology
+        v-else
         :services="services"
         :networks="networks"
       />
@@ -286,7 +367,14 @@ watch(() => props.projectId, load)
         </div>
         <span>{{ networkGroups.length }} 个网络</span>
       </div>
-      <div v-if="networkGroups.length" class="network-list">
+      <div v-if="networksInitialLoading" class="network-list" aria-hidden="true">
+        <div v-for="row in 3" :key="row" class="network-row network-row--skeleton">
+          <div class="network-main"><UiSkeleton variant="circle" width="32px" height="32px" /><div><UiSkeleton width="112px" /><UiSkeleton width="190px" /></div></div>
+          <UiSkeleton variant="rect" width="82px" height="24px" />
+          <UiSkeleton variant="circle" width="32px" height="32px" />
+        </div>
+      </div>
+      <div v-else-if="networkGroups.length" class="network-list">
         <div v-for="group in networkGroups" :key="group.name" class="network-row">
           <div class="network-main">
             <span class="logical-network-icon"><Layers3 :size="16" /></span>
@@ -312,14 +400,25 @@ watch(() => props.projectId, load)
       <el-empty v-else description="暂无项目网络" :image-size="60" />
     </section>
 
-    <section v-loading="loading" class="panel services-panel">
+    <section class="panel services-panel" :aria-busy="servicesInitialLoading || undefined">
       <div class="panel-head">
         <div>
           <h2>服务</h2>
           <p>当前项目的容器服务配置</p>
         </div>
       </div>
-      <div v-if="services.length" class="service-grid">
+      <div v-if="servicesInitialLoading" class="service-grid" aria-hidden="true">
+        <article v-for="card in 3" :key="card" class="service-card service-card--skeleton">
+          <div class="service-card-head">
+            <div class="service-title-block"><UiSkeleton width="128px" height="22px" /><UiSkeleton width="164px" /></div>
+            <UiSkeleton variant="rect" width="64px" height="24px" />
+          </div>
+          <div class="service-meta">
+            <div v-for="item in 2" :key="item" class="meta-item"><UiSkeleton width="96px" /><UiSkeleton :width="item === 1 ? '72%' : '54%'" /></div>
+          </div>
+        </article>
+      </div>
+      <div v-else-if="services.length" class="service-grid">
         <router-link
           v-for="service in services"
           :key="service.id"
@@ -489,6 +588,9 @@ h1 {
   min-width: 0;
   gap: 8px;
 }
+.environment-row--skeleton,
+.network-row--skeleton { pointer-events: none; }
+.network-topology-skeleton { margin-bottom: 2px; }
 .network-main {
   display: flex;
   align-items: center;
@@ -615,6 +717,9 @@ h1 {
 .service-title-block {
   min-width: 0;
 }
+.service-card--skeleton { pointer-events: none; }
+.service-card--skeleton .service-title-block,
+.service-card--skeleton .meta-item { display: grid; gap: 7px; }
 h2 {
   margin: 0;
   font-size: 16px;

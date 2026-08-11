@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElButton, ElTag } from 'element-plus'
 import { notify } from '@/shared/lib/uiFeedback'
-import { UiMenu, UiMenuItem } from '@/shared/ui'
+import { UiMenu, UiMenuItem, UiSkeleton } from '@/shared/ui'
 import {
   ArrowRight,
   CircleCheck,
@@ -34,9 +34,10 @@ const props = withDefaults(defineProps<{
   deployments: Deployment[]
   imageBuilds: ImageBuild[]
   environmentStatuses: Record<string, ContainerStatus | null>
+  initialLoading?: boolean
   restarting?: boolean
   readOnly?: boolean
-}>(), { readOnly: false })
+}>(), { initialLoading: false, readOnly: false })
 
 const emit = defineEmits<{
   (e: 'view-all-deployments'): void
@@ -50,6 +51,31 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const environments = computed(() => props.service?.environments ?? [])
+const loadingEnvironment: ServiceEnvironment = {
+  id: '__loading__',
+  project_id: '',
+  service_id: '',
+  environment_name: '',
+  agent_id: '',
+  container_base_name: '',
+  container_name: '',
+  remark: '',
+  ports: [],
+  env: [],
+  volumes: [],
+  memory_limit_mb: 0,
+  cpu_limit: 0,
+  restart_policy: '',
+  branch_tracking: { enabled: false, operator: 'is', branches: [] },
+  network_ids: [],
+  networks: [],
+  created_at: '',
+  updated_at: '',
+}
+const overviewEnvironments = computed<ServiceEnvironment[]>(() => (
+  props.initialLoading && environments.value.length === 0 ? [loadingEnvironment] : environments.value
+))
+const isLoadingEnvironment = (environment: ServiceEnvironment) => environment.id === loadingEnvironment.id
 const latestBuild = computed(() => props.imageBuilds[0] ?? null)
 const latestDeployment = computed(() => props.deployments[0] ?? null)
 const recentBuilds = computed(() => props.imageBuilds.slice(0, 3))
@@ -221,42 +247,51 @@ function openBuild(build: ImageBuild) {
 </script>
 
 <template>
-  <div class="overview-content">
+  <div class="overview-content" :aria-busy="initialLoading">
     <div class="overview-dashboard">
       <section class="environment-overview-grid">
         <article
-          v-for="environment in environments"
+          v-for="environment in overviewEnvironments"
           :key="environment.id"
           class="environment-overview-card"
         >
           <div class="environment-card-head">
             <div class="environment-card-title">
-              <strong>{{ environment.environment_name }}</strong>
+              <UiSkeleton
+                v-if="isLoadingEnvironment(environment)"
+                width="84px"
+                height="24px"
+              />
+              <strong v-else>{{ environment.environment_name }}</strong>
               <span v-if="environment.remark" class="environment-remark">{{ environment.remark }}</span>
             </div>
             <div class="environment-status-meta">
-              <span v-if="sampledAtLabel(environment) !== '-'">
-                更新于 {{ sampledAtLabel(environment) }}
-              </span>
-              <ElTag
-                v-if="environmentStatus(environment)?.is_stale"
-                size="small"
-                type="warning"
-              >
-                数据已过期
-              </ElTag>
-              <ElTag size="small" :type="statusType(displayStatus(environment))">
-                {{ displayStatus(environment) }}
-              </ElTag>
+              <UiSkeleton v-if="initialLoading" width="64px" height="24px" />
+              <template v-else>
+                <span v-if="sampledAtLabel(environment) !== '-'">
+                  更新于 {{ sampledAtLabel(environment) }}
+                </span>
+                <ElTag
+                  v-if="environmentStatus(environment)?.is_stale"
+                  size="small"
+                  type="warning"
+                >
+                  数据已过期
+                </ElTag>
+                <ElTag size="small" :type="statusType(displayStatus(environment))">
+                  {{ displayStatus(environment) }}
+                </ElTag>
+              </template>
             </div>
           </div>
           <div class="environment-card-primary">
             <div class="environment-info-cell">
               <span>镜像版本</span>
               <div class="environment-copyable">
-                <strong class="mono truncate">{{ displayImage(environment) }}</strong>
+                <UiSkeleton v-if="initialLoading" width="108px" />
+                <strong v-else class="mono truncate">{{ displayImage(environment) }}</strong>
                 <ElButton
-                  v-if="displayImage(environment) !== '-'"
+                  v-if="!initialLoading && displayImage(environment) !== '-'"
                   :icon="DocumentCopy"
                   class="compact-copy-button"
                   size="small"
@@ -269,8 +304,10 @@ function openBuild(build: ImageBuild) {
             <div class="environment-info-cell">
               <span>容器名</span>
               <div class="environment-copyable">
-                <strong class="mono truncate">{{ environment.container_name }}</strong>
+                <UiSkeleton v-if="isLoadingEnvironment(environment)" width="126px" />
+                <strong v-else class="mono truncate">{{ environment.container_name }}</strong>
                 <ElButton
+                  v-if="!isLoadingEnvironment(environment)"
                   :icon="DocumentCopy"
                   class="compact-copy-button"
                   size="small"
@@ -282,11 +319,13 @@ function openBuild(build: ImageBuild) {
             </div>
             <div class="environment-info-cell">
               <span>部署时间</span>
-              <strong class="mono truncate">{{ lastDeployTime(environment) }}</strong>
+              <UiSkeleton v-if="initialLoading" width="118px" />
+              <strong v-else class="mono truncate">{{ lastDeployTime(environment) }}</strong>
             </div>
             <div class="environment-info-cell">
               <span>健康检查</span>
-              <strong class="environment-health" :class="{ 'is-ok': healthCheckPassed(environment) }">
+              <UiSkeleton v-if="initialLoading" width="54px" />
+              <strong v-else class="environment-health" :class="{ 'is-ok': healthCheckPassed(environment) }">
                 <el-icon>
                   <CircleCheck v-if="healthCheckPassed(environment)" />
                   <Warning v-else />
@@ -298,25 +337,30 @@ function openBuild(build: ImageBuild) {
           <div class="environment-card-metrics">
             <div class="environment-meter">
               <span>CPU 使用率</span>
-              <strong>{{ formatCpuLimitPercent(cpuMeterPercent(environment)) }}</strong>
-              <em>{{ formatCpuCores(cpuUsedCores(environment)) }} vCPU / {{ cpuLimitText(environment) }}</em>
+              <UiSkeleton v-if="initialLoading" width="44px" height="16px" />
+              <strong v-else>{{ formatCpuLimitPercent(cpuMeterPercent(environment)) }}</strong>
+              <UiSkeleton v-if="initialLoading" width="108px" height="11px" />
+              <em v-else>{{ formatCpuCores(cpuUsedCores(environment)) }} vCPU / {{ cpuLimitText(environment) }}</em>
               <div class="meter-line">
-                <i :style="{ width: `${cpuMeterPercent(environment)}%` }" />
+                <i :style="{ width: initialLoading ? '0%' : `${cpuMeterPercent(environment)}%` }" />
               </div>
             </div>
             <div class="environment-meter">
               <span>内存使用率</span>
-              <strong>{{ Math.round(memoryPercent(environment)) }}%</strong>
-              <em>{{ memoryText(environment) }}</em>
+              <UiSkeleton v-if="initialLoading" width="44px" height="16px" />
+              <strong v-else>{{ Math.round(memoryPercent(environment)) }}%</strong>
+              <UiSkeleton v-if="initialLoading" width="108px" height="11px" />
+              <em v-else>{{ memoryText(environment) }}</em>
               <div class="meter-line">
-                <i :style="{ width: `${memoryPercent(environment)}%` }" />
+                <i :style="{ width: initialLoading ? '0%' : `${memoryPercent(environment)}%` }" />
               </div>
             </div>
             <div class="environment-info-cell environment-port-cell">
               <span>端口</span>
-              <strong class="mono truncate">{{ portsText(environment) }}</strong>
+              <UiSkeleton v-if="isLoadingEnvironment(environment)" width="82px" />
+              <strong v-else class="mono truncate">{{ portsText(environment) }}</strong>
             </div>
-            <div v-if="imageBuildInfo(environment)" class="environment-info-cell environment-source-cell">
+            <div v-if="!initialLoading && imageBuildInfo(environment)" class="environment-info-cell environment-source-cell">
               <span>构建来源</span>
               <div class="environment-source-row">
                 <GitBranch :size="14" />
@@ -336,6 +380,7 @@ function openBuild(build: ImageBuild) {
               type="primary"
               size="small"
               class="environment-action-button"
+              :disabled="initialLoading"
               @click="emit('view-logs', environment.environment_name)"
             >
               <el-icon><View /></el-icon>
@@ -346,6 +391,7 @@ function openBuild(build: ImageBuild) {
               type="primary"
               size="small"
               class="environment-action-button"
+              :disabled="initialLoading"
               @click="emit('view-deployments', environment.environment_name)"
             >
               <el-icon><Tickets /></el-icon>
@@ -358,13 +404,13 @@ function openBuild(build: ImageBuild) {
               size="small"
               class="environment-action-button"
               :loading="restarting"
-              :disabled="!canRestartEnvironment(environment)"
+              :disabled="initialLoading || !canRestartEnvironment(environment)"
               @click="emit('restart-environment', environment.environment_name)"
             >
               <el-icon><RefreshRight /></el-icon>
               重启
             </ElButton>
-            <UiMenu v-if="!readOnly">
+            <UiMenu v-if="!readOnly && !initialLoading">
               <template #trigger>
                 <ElButton
                   size="small"
@@ -388,9 +434,18 @@ function openBuild(build: ImageBuild) {
                 停止容器
               </UiMenuItem>
             </UiMenu>
+            <ElButton
+              v-else-if="!readOnly"
+              size="small"
+              class="environment-more-button"
+              disabled
+            >
+              更多操作
+              <el-icon><MoreFilled /></el-icon>
+            </ElButton>
           </div>
         </article>
-        <div v-if="!environments.length" class="empty-state">暂无可用环境</div>
+        <div v-if="!initialLoading && !environments.length" class="empty-state">暂无可用环境</div>
       </section>
 
       <aside class="overview-side-cards">
@@ -404,12 +459,14 @@ function openBuild(build: ImageBuild) {
           <div class="compact-description">
             <div>
               <span>服务名称</span>
-              <strong>{{ service?.name || '-' }}</strong>
+              <UiSkeleton v-if="initialLoading && !service" width="112px" />
+              <strong v-else>{{ service?.name || '-' }}</strong>
             </div>
             <div>
               <span>镜像仓库</span>
               <div class="copyable-value">
-                <strong class="mono wrap-text">{{ service?.image_repository || '-' }}</strong>
+                <UiSkeleton v-if="initialLoading && !service" width="184px" />
+                <strong v-else class="mono wrap-text">{{ service?.image_repository || '-' }}</strong>
                 <ElButton
                   v-if="service?.image_repository"
                   :icon="DocumentCopy"
@@ -423,11 +480,13 @@ function openBuild(build: ImageBuild) {
             </div>
             <div>
               <span>构建状态</span>
-              <strong>{{ service?.build.enabled ? '已启用' : '未启用' }}</strong>
+              <UiSkeleton v-if="initialLoading && !service" width="48px" />
+              <strong v-else>{{ service?.build.enabled ? '已启用' : '未启用' }}</strong>
             </div>
             <div>
               <span>健康检查</span>
-              <strong>{{ service?.health_check.enabled ? `${service.health_check.path} :${service.health_check.port}` : '跳过' }}</strong>
+              <UiSkeleton v-if="initialLoading && !service" width="92px" />
+              <strong v-else>{{ service?.health_check.enabled ? `${service.health_check.path} :${service.health_check.port}` : '跳过' }}</strong>
             </div>
           </div>
         </section>
@@ -449,7 +508,19 @@ function openBuild(build: ImageBuild) {
               <el-icon><ArrowRight /></el-icon>
             </ElButton>
           </div>
-          <div v-if="latestDeployment" class="compact-table">
+          <div v-if="initialLoading" class="compact-table" aria-hidden="true">
+            <div class="compact-table-row compact-table-head">
+              <span>环境</span>
+              <span>镜像</span>
+              <span>状态</span>
+            </div>
+            <div v-for="row in 2" :key="row" class="compact-table-row">
+              <UiSkeleton :width="row === 1 ? '52px' : '68px'" />
+              <UiSkeleton :width="row === 1 ? '82%' : '68%'" />
+              <UiSkeleton width="48px" height="22px" />
+            </div>
+          </div>
+          <div v-else-if="latestDeployment" class="compact-table">
             <div class="compact-table-row compact-table-head">
               <span>环境</span>
               <span>镜像</span>
@@ -489,7 +560,19 @@ function openBuild(build: ImageBuild) {
               <el-icon><ArrowRight /></el-icon>
             </ElButton>
           </div>
-          <div v-if="latestBuild" class="compact-table">
+          <div v-if="initialLoading" class="compact-table" aria-hidden="true">
+            <div class="compact-table-row compact-table-head">
+              <span>镜像标签</span>
+              <span>状态</span>
+              <span>构建时间</span>
+            </div>
+            <div v-for="row in 2" :key="row" class="compact-table-row">
+              <UiSkeleton :width="row === 1 ? '74%' : '62%'" />
+              <UiSkeleton width="48px" height="22px" />
+              <UiSkeleton width="88px" />
+            </div>
+          </div>
+          <div v-else-if="latestBuild" class="compact-table">
             <div class="compact-table-row compact-table-head">
               <span>镜像标签</span>
               <span>状态</span>

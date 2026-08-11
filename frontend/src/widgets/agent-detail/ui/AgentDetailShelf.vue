@@ -9,11 +9,13 @@ import {
   type CommonCommandPresetInput,
 } from '@/features/agents/commands/model/useCommonCommands'
 import type { AgentCommandHistoryItem } from '@/entities/agent'
+import { UiSkeleton } from '@/shared/ui'
 
 const props = defineProps<{
   deviceId: string
   history: AgentCommandHistoryItem[]
   loadingHistory: boolean
+  historyInitialLoading: boolean
 }>()
 
 const emit = defineEmits<{
@@ -63,7 +65,8 @@ function openCreatePreset() {
             </div>
           </div>
           <div class="shelf-trigger-right">
-            <span class="trigger-meta">{{ historySummaryText }}</span>
+            <UiSkeleton v-if="historyInitialLoading" width="68px" />
+            <span v-else class="trigger-meta">{{ historySummaryText }}</span>
             <el-button
               size="small"
               text
@@ -83,6 +86,7 @@ function openCreatePreset() {
           <AgentHistoryPanel
             :history="history"
             :loading="loadingHistory"
+            :initial-loading="historyInitialLoading"
             @replay-command="emit('replay-command', $event)"
           />
         </div>

@@ -29,6 +29,7 @@ import {
   UiButton,
   UiEnvironmentBadge,
   UiModal,
+  UiSkeleton,
 } from '@/shared/ui'
 
 const props = defineProps<{
@@ -133,8 +134,12 @@ function releaseTitle(item: RollbackReleaseSummary) {
     @update:open="emit('update:open', $event)"
   >
     <div class="rollback-form">
-      <div v-if="loading" class="rollback-loading">
-        Loading rollback details…
+      <div v-if="loading" class="rollback-skeleton" aria-busy="true" aria-label="Loading rollback details">
+        <section v-for="release in 2" :key="release" class="release-section" aria-hidden="true">
+          <div class="section-heading"><UiSkeleton width="138px" /><UiSkeleton variant="rect" width="96px" height="26px" /></div>
+          <div class="release-card"><UiSkeleton variant="circle" width="34px" height="34px" /><div class="release-content"><UiSkeleton :width="release === 1 ? '72%' : '64%'" height="20px" /><UiSkeleton width="46%" /><UiSkeleton width="58%" /></div></div>
+        </section>
+        <div class="rollback-skeleton__strategy"><UiSkeleton width="160px" /><UiSkeleton variant="rect" height="44px" /><UiSkeleton variant="rect" height="44px" /></div>
       </div>
 
       <template v-else-if="preview">
@@ -317,14 +322,8 @@ function releaseTitle(item: RollbackReleaseSummary) {
   gap: 20px;
 }
 
-.rollback-loading {
-  min-height: 220px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #71717a;
-  font-size: 13px;
-}
+.rollback-skeleton { display: grid; gap: 20px; }
+.rollback-skeleton__strategy { display: grid; gap: 10px; }
 
 .section-heading {
   display: flex;

@@ -47,6 +47,7 @@ import {
   UiEnvironmentBadge,
   UiMenu,
   UiMenuItem,
+  UiSkeleton,
 } from '@/shared/ui'
 
 const props = defineProps<{ deliveryTargetId: string }>()
@@ -55,10 +56,13 @@ const record = ref<DeliveryRecordDetail | null>(null)
 const project = ref<Project | null>(null)
 const machines = ref<AgentInfo[]>([])
 const loading = ref(false)
+const loaded = ref(false)
+const initialLoading = computed(() => !loaded.value)
 const actionBusy = ref(false)
 const redeployOpen = ref(false)
 const expanded = ref<string[]>([])
 let pollingTimer: number | undefined
+let loadGeneration = 0
 const workflow = useWorkflowExecution(
   () => record.value?.workflow_run_id || null,
 )
@@ -105,17 +109,21 @@ function syncPolling() {
 }
 
 async function load(showLoading = true) {
-  if (loading.value) return
+  const generation = ++loadGeneration
+  const deliveryTargetId = props.deliveryTargetId
   if (showLoading) loading.value = true
   try {
-    const nextRecord = await fetchDeliveryRecord(props.deliveryTargetId)
+    const nextRecord = await fetchDeliveryRecord(deliveryTargetId)
+    if (generation !== loadGeneration) return
     const buildJustStarted = nextRecord.build?.status === 'Running'
       && record.value?.build?.status !== 'Running'
     const deploymentJustStarted = nextRecord.deployment?.status === 'Running'
       && record.value?.deployment?.status !== 'Running'
     record.value = nextRecord
     if (project.value?.id !== nextRecord.project_id) {
-      project.value = await fetchProject(nextRecord.project_id)
+      const nextProject = await fetchProject(nextRecord.project_id)
+      if (generation !== loadGeneration) return
+      project.value = nextProject
     }
     const activePipelines = [
       buildJustStarted ? 'build' : '',
@@ -124,7 +132,10 @@ async function load(showLoading = true) {
     expanded.value = [...new Set([...expanded.value, ...activePipelines])]
     syncPolling()
   } finally {
-    if (showLoading) loading.value = false
+    if (generation === loadGeneration) {
+      if (showLoading) loading.value = false
+      loaded.value = true
+    }
   }
 }
 
@@ -249,7 +260,18 @@ async function removeRecord() {
   }
 }
 
-watch(() => props.deliveryTargetId, () => void load())
+watch(() => props.deliveryTargetId, () => {
+  loadGeneration += 1
+  if (pollingTimer !== undefined) {
+    window.clearInterval(pollingTimer)
+    pollingTimer = undefined
+  }
+  record.value = null
+  project.value = null
+  machines.value = []
+  loaded.value = false
+  void refresh()
+})
 onMounted(() => void refresh())
 onBeforeUnmount(() => {
   if (pollingTimer !== undefined) window.clearInterval(pollingTimer)
@@ -269,7 +291,26 @@ onBeforeUnmount(() => {
       </ElButton>
     </div>
 
-    <template v-if="record">
+    <div v-if="initialLoading" class="delivery-detail-skeleton" aria-busy="true" aria-label="Loading deployment details">
+      <section class="details-card" aria-hidden="true">
+        <header class="details-card__header"><UiSkeleton width="190px" height="24px" /><UiSkeleton variant="circle" width="38px" height="38px" /></header>
+        <div class="summary-grid">
+          <div v-for="item in 4" :key="item" class="summary-item"><UiSkeleton width="72px" /><UiSkeleton :width="item % 2 ? '68%' : '54%'" height="24px" /></div>
+          <div v-for="item in 2" :key="`wide-${item}`" class="summary-item summary-item--wide"><UiSkeleton width="64px" /><UiSkeleton :width="item === 1 ? '76%' : '62%'" height="22px" /><UiSkeleton width="48%" /></div>
+        </div>
+        <div class="delivery-detail-skeleton__settings"><UiSkeleton variant="circle" width="20px" height="20px" /><UiSkeleton width="94px" /><UiSkeleton width="220px" /></div>
+      </section>
+      <section class="pipeline-card" aria-hidden="true">
+        <div v-for="pipeline in 2" :key="pipeline" class="delivery-detail-skeleton__pipeline">
+          <UiSkeleton variant="circle" width="20px" height="20px" />
+          <UiSkeleton :width="pipeline === 1 ? '72px' : '104px'" />
+          <UiSkeleton width="68px" />
+          <UiSkeleton variant="rect" width="104px" height="26px" />
+        </div>
+      </section>
+    </div>
+
+    <template v-else-if="record">
       <section class="details-card">
         <header class="details-card__header">
           <h1>Deployment Details</h1>
@@ -619,8 +660,8 @@ onBeforeUnmount(() => {
       </section>
     </template>
 
-    <section v-else class="loading-card">
-      {{ loading ? 'Loading deployment details…' : 'Deployment record was not found.' }}
+    <section v-else class="not-found-card">
+      Deployment record was not found.
     </section>
 
     <DeliveryRedeployModal
@@ -650,7 +691,7 @@ onBeforeUnmount(() => {
 
 .details-card,
 .pipeline-card,
-.loading-card {
+.not-found-card {
   max-width: 1440px;
   margin: 0 auto 16px;
   overflow: hidden;
@@ -668,6 +709,10 @@ onBeforeUnmount(() => {
   padding: 22px;
   border-bottom: 1px solid #ececef;
 }
+.delivery-detail-skeleton__settings,
+.delivery-detail-skeleton__pipeline { display: flex; align-items: center; gap: 12px; padding: 18px 22px; border-top: 1px solid #ececef; }
+.delivery-detail-skeleton__pipeline { min-height: 58px; box-sizing: border-box; }
+.delivery-detail-skeleton__pipeline > :last-child { margin-left: auto; }
 
 h1 {
   max-width: 900px;
@@ -1122,7 +1167,7 @@ pre {
   background: #fafafa;
 }
 
-.loading-card {
+.not-found-card {
   min-height: 260px;
   display: flex;
   align-items: center;

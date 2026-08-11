@@ -13,6 +13,7 @@ import { LineChart, type LineSeriesOption } from 'echarts/charts'
 import { CanvasRenderer } from 'echarts/renderers'
 import type { ComposeOption, ECharts } from 'echarts/core'
 import { fetchContainerResourceHistory, type ContainerResourceHistory, type ContainerStatus } from '@/entities/service'
+import { UiSkeleton } from '@/shared/ui'
 
 echarts.use([GridComponent, LegendComponent, TooltipComponent, LineChart, CanvasRenderer])
 
@@ -57,9 +58,11 @@ let refreshTimer: number | null = null
 
 const resourceHistory = ref<ContainerResourceHistory | null>(null)
 const historyLoading = ref(false)
+const historyLoaded = ref(false)
 const historyError = ref('')
 const historyItems = computed(() => resourceHistory.value?.items ?? [])
 const hasHistory = computed(() => historyItems.value.length > 0)
+const initialLoading = computed(() => historyLoading.value && !historyLoaded.value)
 
 const memoryLimit = computed(() => {
   const latestWithLimit = [...historyItems.value].reverse().find((item) => item.memory_limit)
@@ -334,6 +337,7 @@ async function loadHistory() {
     historyError.value = e?.response?.data?.detail || '读取资源历史失败'
   } finally {
     historyLoading.value = false
+    historyLoaded.value = true
   }
 }
 
@@ -360,6 +364,7 @@ watch(
   () => props.environmentName,
   () => {
     resourceHistory.value = null
+    historyLoaded.value = false
     historyError.value = ''
     if (props.active) startPolling()
   },
@@ -397,7 +402,12 @@ onBeforeUnmount(() => {
 <template>
   <section class="history-section">
     <div v-if="historyError" class="error-box">{{ historyError }}</div>
-    <div v-else-if="historyLoading && !hasHistory" class="empty-state">正在加载资源历史</div>
+    <div v-else-if="initialLoading" class="chart-grid resource-history-skeleton" aria-busy="true" aria-label="正在加载资源历史">
+      <div v-for="chart in 4" :key="chart" class="chart-panel" aria-hidden="true">
+        <div class="chart-title"><UiSkeleton width="110px" /><UiSkeleton width="86px" /></div>
+        <UiSkeleton variant="rect" height="220px" />
+      </div>
+    </div>
     <div v-else-if="!hasHistory" class="empty-state">暂无资源历史数据</div>
     <div v-show="hasHistory" class="chart-grid">
       <div class="chart-panel">

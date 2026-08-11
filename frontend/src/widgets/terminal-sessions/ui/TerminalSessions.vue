@@ -6,6 +6,7 @@ import {
   listTerminalSessions,
 } from '@/entities/terminal-session'
 import TerminalConsole from '@/widgets/terminal-console/ui/TerminalConsole.vue'
+import { UiSkeleton } from '@/shared/ui'
 
 const props = defineProps<{
   deviceId: string
@@ -28,6 +29,8 @@ const consoleRefs = ref<Record<string, InstanceType<typeof TerminalConsole> | nu
 const showRail = computed(() => sessions.value.length > 1)
 const activeSession = computed(() => sessions.value.find(s => s.id === activeSessionId.value))
 const loadingSessions = ref(false)
+const sessionsLoaded = ref(false)
+const initialLoading = computed(() => !sessionsLoaded.value)
 const creatingSession = ref(false)
 
 const MAX_SESSIONS = 8
@@ -72,6 +75,7 @@ async function loadSessions() {
     persistActiveSession()
   } finally {
     loadingSessions.value = false
+    sessionsLoaded.value = true
   }
 }
 
@@ -167,6 +171,7 @@ watch(
     sessions.value = []
     activeSessionId.value = ''
     consoleRefs.value = {}
+    sessionsLoaded.value = false
     void loadSessions()
   },
 )
@@ -174,8 +179,12 @@ watch(
 
 <template>
   <div class="terminal-sessions">
+    <div v-if="initialLoading" class="terminal-sessions-skeleton" aria-busy="true" aria-label="正在加载终端会话">
+      <div class="terminal-sessions-skeleton__bar"><UiSkeleton width="120px" /><UiSkeleton width="70px" /></div>
+      <div class="terminal-sessions-skeleton__body"><UiSkeleton width="42%" /><UiSkeleton width="68%" /><UiSkeleton width="54%" /><UiSkeleton width="76%" /></div>
+    </div>
     <TerminalConsole
-      v-if="activeSession"
+      v-else-if="activeSession"
       :key="activeSession!.id"
       :ref="(el) => setConsoleRef(activeSession!.id, el as any)"
       :device-id="deviceId"
@@ -232,6 +241,9 @@ watch(
 .terminal-sessions {
   height: 100%;
 }
+.terminal-sessions-skeleton { display: grid; grid-template-rows: 44px 1fr; height: 100%; min-height: 420px; overflow: hidden; background: #0f172a; border-radius: 10px; --ui-bg-active: #1e293b; --ui-bg-hover: #334155; }
+.terminal-sessions-skeleton__bar { display: flex; align-items: center; justify-content: space-between; padding: 0 16px; border-bottom: 1px solid #273449; }
+.terminal-sessions-skeleton__body { display: grid; align-content: start; gap: 14px; padding: 22px; }
 
 .rail-list {
   display: flex;

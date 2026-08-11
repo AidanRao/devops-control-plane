@@ -14,6 +14,7 @@ import { notify } from '@/shared/lib/uiFeedback'
 import { CopyDocument, Refresh } from '@element-plus/icons-vue'
 import type { AgentCommandHistoryItem } from '@/entities/agent'
 import { formatRelative } from '@/shared/lib/time'
+import { UiSkeleton } from '@/shared/ui'
 
 type ExitCodeFilter = 'all' | 'success' | 'failed'
 type QuickRange = 'all' | '15m' | '1h' | 'today' | '7d'
@@ -21,6 +22,7 @@ type QuickRange = 'all' | '15m' | '1h' | 'today' | '7d'
 const props = defineProps<{
   history: AgentCommandHistoryItem[]
   loading: boolean
+  initialLoading: boolean
 }>()
 
 const emit = defineEmits<{
@@ -174,7 +176,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="history-panel">
+  <div class="history-panel" :aria-busy="initialLoading || undefined">
     <div class="history-filters">
       <div class="filters-row filters-row--search">
         <el-input
@@ -212,11 +214,17 @@ onUnmounted(() => {
     </div>
 
     <el-scrollbar class="history-scroll">
-      <div v-if="history.length === 0 && !loading" class="history-empty">
+      <ul v-if="initialLoading" class="history-list history-list--skeleton" aria-hidden="true">
+        <li v-for="row in 5" :key="row" class="history-item">
+          <div class="history-item-main"><UiSkeleton variant="circle" width="8px" height="8px" /><UiSkeleton width="12px" /><UiSkeleton :width="row % 2 ? '62%' : '78%'" /></div>
+          <div class="history-item-right"><UiSkeleton width="72px" /><UiSkeleton variant="circle" width="26px" height="26px" /></div>
+        </li>
+      </ul>
+      <div v-else-if="history.length === 0" class="history-empty">
         <el-empty description="暂无历史命令" :image-size="54" />
       </div>
 
-      <div v-else-if="filteredHistory.length === 0 && !loading" class="history-empty">
+      <div v-else-if="filteredHistory.length === 0" class="history-empty">
         <el-empty description="没有匹配结果" :image-size="54" />
       </div>
 

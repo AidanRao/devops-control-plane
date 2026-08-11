@@ -9,16 +9,18 @@ import {
 } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { createProject, fetchProjects, type Project } from '@/entities/project'
-import { UiFormField, UiInput, UiModal } from '@/shared/ui'
+import { UiFormField, UiInput, UiModal, UiSkeleton } from '@/shared/ui'
 import { notify } from '@/shared/lib/uiFeedback'
 
 const router = useRouter()
 const projects = ref<Project[]>([])
 const loading = ref(false)
+const loaded = ref(false)
 const dialogVisible = ref(false)
 const saving = ref(false)
 const form = reactive({ name: '', description: '' })
 const formDirty = computed(() => Boolean(form.name || form.description))
+const initialLoading = computed(() => !loaded.value)
 
 async function loadProjects() {
   loading.value = true
@@ -26,6 +28,7 @@ async function loadProjects() {
     projects.value = await fetchProjects()
   } finally {
     loading.value = false
+    loaded.value = true
   }
 }
 
@@ -72,9 +75,23 @@ onMounted(loadProjects)
     </header>
 
     <section class="panel">
-      <el-table :data="projects" v-loading="loading" size="small" stripe border empty-text=" ">
+      <el-table
+        :data="projects"
+        :aria-busy="initialLoading || undefined"
+        size="small"
+        stripe
+        border
+        empty-text=" "
+      >
         <template #empty>
-          <el-empty description="暂无项目" :image-size="72" />
+          <div v-if="initialLoading" class="project-table-skeleton" aria-hidden="true">
+            <div v-for="row in 5" :key="row" class="project-table-skeleton__row">
+              <UiSkeleton :width="row % 2 ? '68%' : '82%'" />
+              <UiSkeleton :width="row % 2 ? '88%' : '74%'" />
+              <UiSkeleton width="72%" />
+            </div>
+          </div>
+          <el-empty v-else description="暂无项目" :image-size="72" />
         </template>
         <el-table-column prop="name" label="项目" min-width="180">
           <template #default="{ row }: { row: Project }">
@@ -147,6 +164,19 @@ h1 {
   border-radius: 8px;
   padding: 14px;
 }
+.project-table-skeleton { width: 100%; }
+.panel :deep(.el-table__empty-text) { width: 100%; }
+.project-table-skeleton__row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(260px, 1.45fr) 210px;
+  gap: 24px;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  border-bottom: 1px solid #ebeef5;
+}
+.project-table-skeleton__row:last-child { border-bottom: 0; }
 .name-link {
   color: #2563eb;
   font-weight: 600;
@@ -168,5 +198,6 @@ h1 {
   .actions {
     justify-content: flex-start;
   }
+  .project-table-skeleton__row { grid-template-columns: minmax(140px, 1fr) minmax(180px, 1.2fr) 160px; }
 }
 </style>

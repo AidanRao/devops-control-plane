@@ -30,14 +30,21 @@ withDefaults(defineProps<{
   display: block;
   height: 14px;
   overflow: hidden;
-  background: linear-gradient(90deg, var(--ui-bg-active) 25%, var(--ui-bg-hover) 37%, var(--ui-bg-active) 63%);
-  background-size: 400% 100%;
+  background: linear-gradient(
+    90deg,
+    var(--ui-bg-active) 0%,
+    var(--ui-bg-active) 44%,
+    var(--ui-bg-hover) 50%,
+    var(--ui-bg-active) 56%,
+    var(--ui-bg-active) 100%
+  );
+  background-size: 220% 100%;
   border-radius: 5px;
-  animation: ui-skeleton-pulse 1.4s ease infinite;
+  will-change: background-position;
+  animation: ui-skeleton-shimmer 1.4s ease-in-out infinite;
 }
 .ui-skeleton--rect { height: 96px; border-radius: var(--ui-radius-md); }
 .ui-skeleton--circle { width: 40px; height: 40px; border-radius: 50%; }
-@keyframes ui-skeleton-pulse { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
+@keyframes ui-skeleton-shimmer { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
 @media (prefers-reduced-motion: reduce) { .ui-skeleton { animation: none; } }
 </style>
-
