@@ -109,14 +109,14 @@ function sampledAtLabel(environment: ServiceEnvironment) {
 function displayImage(environment: ServiceEnvironment) {
   const status = environmentStatus(environment)
   const deployment = latestDeploymentFor(environment)
-  const image = status?.image || deployment?.resolved_image || ''
+  const image = deployment?.resolved_image
+    || (deployment?.image_tag && props.service?.image_repository
+      ? `${props.service.image_repository}:${deployment.image_tag}`
+      : '')
+    || status?.image
+    || ''
   if (!image) return '-'
-  const last = image.split('/').pop() || image
-  const serviceName = props.service?.name?.trim()
-  if (serviceName && last.startsWith(`${serviceName}-`)) {
-    return last.slice(serviceName.length + 1)
-  }
-  return last
+  return image.split('/').pop() || image
 }
 
 function memoryText(environment: ServiceEnvironment) {
@@ -185,6 +185,10 @@ function imageBuildInfo(environment: ServiceEnvironment) {
 
 function sourceBranchLabel(environment: ServiceEnvironment) {
   return imageBuildInfo(environment)?.git_branch || '-'
+}
+
+function sourceCommitLabel(environment: ServiceEnvironment) {
+  return imageBuildInfo(environment)?.commit_sha?.trim().slice(0, 8) || '-'
 }
 
 function sourceCommitMessage(environment: ServiceEnvironment) {
@@ -361,16 +365,19 @@ function openBuild(build: ImageBuild) {
               <strong v-else class="mono truncate">{{ portsText(environment) }}</strong>
             </div>
             <div v-if="!initialLoading && imageBuildInfo(environment)" class="environment-info-cell environment-source-cell">
-              <span>构建来源</span>
+              <span>Source</span>
               <div class="environment-source-row">
                 <GitBranch :size="14" />
                 <strong class="environment-source-pill mono">{{ sourceBranchLabel(environment) }}</strong>
-              </div>
-              <div v-if="sourceCommitMessage(environment)" class="environment-source-row">
                 <GitCommitHorizontal :size="14" />
-                <span class="environment-source-message">
-                  {{ sourceCommitMessage(environment) }}
-                </span>
+                <strong class="environment-source-commit mono">{{ sourceCommitLabel(environment) }}</strong>
+              </div>
+              <div
+                v-if="sourceCommitMessage(environment)"
+                class="environment-source-message"
+                :title="sourceCommitMessage(environment)"
+              >
+                {{ sourceCommitMessage(environment) }}
               </div>
             </div>
           </div>

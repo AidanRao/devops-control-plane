@@ -322,8 +322,16 @@ async function handleLogout() {
 
 .sidebar-nav-item-active,
 .sidebar-nav-item-active:hover {
-  background: #3b82f6;
-  color: #ffffff;
+  background: #eef2f7;
+  color: #0f172a;
+}
+
+.sidebar-nav-item-active .sidebar-nav-item-icon {
+  color: #2563eb;
+}
+
+.sidebar-nav-item-active .sidebar-nav-item-label {
+  font-weight: 700;
 }
 
 .sidebar-nav-item-icon {

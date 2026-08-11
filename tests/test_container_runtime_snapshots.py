@@ -53,6 +53,16 @@ class StubCollector:
         return self.status
 
 
+class StubBatchCollector(StubCollector):
+    async def collect_many(self, agent_id: str, targets: dict[str, float]):
+        self.calls.extend(
+            (agent_id, container_name, cpu_limit)
+            for container_name, cpu_limit in targets.items()
+        )
+        assert self.status is not None
+        return {self.status.container_name: self.status}
+
+
 class UnusedExecutor:
     async def execute(self, *_args, **_kwargs):
         raise AssertionError("executor should not be called directly")
@@ -207,6 +217,50 @@ class ContainerRuntimeCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cached.status, "exited")
         self.assertEqual(cached.sampled_at, original.sampled_at)
 
+    async def test_forced_refresh_without_running_resources_does_not_overwrite_snapshot(
+        self,
+    ) -> None:
+        store = InMemoryContainerRuntimeSnapshotStore()
+        original = self.status(self.now - timedelta(seconds=10))
+        await store.save(self.environment.id, original)
+        incomplete = self.status(self.now)
+        incomplete.resources = None
+        runtime = self.runtime(
+            store=store,
+            collector=StubCollector(status=incomplete),
+        )
+
+        with self.assertRaisesRegex(
+            ContainerStatusCollectionError,
+            "resource usage collection failed",
+        ):
+            await runtime.refresh_status("project-1", "service-1", "production")
+
+        cached = await store.get(self.environment.id)
+        assert cached is not None
+        self.assertIsNotNone(cached.resources)
+        self.assertEqual(cached.sampled_at, original.sampled_at)
+
+    async def test_sampler_without_running_resources_preserves_complete_snapshot(
+        self,
+    ) -> None:
+        store = InMemoryContainerRuntimeSnapshotStore()
+        original = self.status(self.now - timedelta(seconds=10))
+        await store.save(self.environment.id, original)
+        incomplete = self.status(self.now)
+        incomplete.resources = None
+        runtime = self.runtime(
+            store=store,
+            collector=StubBatchCollector(status=incomplete),
+        )
+
+        await runtime.sample_all_containers()
+
+        cached = await store.get(self.environment.id)
+        assert cached is not None
+        self.assertIsNotNone(cached.resources)
+        self.assertEqual(cached.sampled_at, original.sampled_at)
+
     async def test_runtime_actions_invalidate_or_replace_snapshots(self) -> None:
         store = InMemoryContainerRuntimeSnapshotStore()
         await store.save(self.environment.id, self.status(self.now - timedelta(seconds=10)))
@@ -293,6 +347,31 @@ class SnapshotStoreTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CollectorParsingTests(unittest.TestCase):
+    def test_stats_only_receives_containers_that_inspect_successfully(self) -> None:
+        collector = ContainerStatusCollector(
+            UnusedExecutor(),
+            now=lambda: datetime(2026, 7, 29, 12, 0, tzinfo=timezone.utc),
+        )
+
+        command = collector._build_command(["missing-api", "running-api"])
+
+        self.assertTrue(command.startswith("set --; "))
+        self.assertIn(
+            'if [ "$dcp_inspect_code" -eq 0 ]; then '
+            'set -- "$@" missing-api; fi',
+            command,
+        )
+        self.assertIn(
+            'if [ "$dcp_inspect_code" -eq 0 ]; then '
+            'set -- "$@" running-api; fi',
+            command,
+        )
+        self.assertIn(
+            'if [ "$#" -gt 0 ]; then docker stats --no-stream '
+            "--format '{{json .}}' \"$@\"; fi",
+            command,
+        )
+
     def test_invalid_container_does_not_hide_other_collected_statuses(self) -> None:
         now = datetime(2026, 7, 29, 12, 0, tzinfo=timezone.utc)
         collector = ContainerStatusCollector(UnusedExecutor(), now=lambda: now)

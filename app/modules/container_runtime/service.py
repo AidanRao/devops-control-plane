@@ -109,6 +109,10 @@ class ContainerRuntimeService:
             environment.container_name,
             float(environment.cpu_limit),
         )
+        if status.running and status.resources is None:
+            raise ContainerStatusCollectionError(
+                "container resource usage collection failed"
+            )
         status.data_source = "live"
         status.is_stale = False
         await self.snapshot_store.save(environment.id, status)
@@ -191,6 +195,8 @@ class ContainerRuntimeService:
                 continue
             for container_name, status in result.items():
                 environment = environment_by_target[(agent_id, container_name)]
+                if status.running and status.resources is None:
+                    continue
                 await self.snapshot_store.save(environment.id, status)
                 resources = status.resources
                 if resources is None:

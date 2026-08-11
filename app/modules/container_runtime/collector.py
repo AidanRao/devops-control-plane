@@ -73,7 +73,11 @@ class ContainerStatusCollector:
         )
 
     def _build_command(self, container_names: list[str]) -> str:
-        parts: list[str] = []
+        # Build the stats argument list from successful inspect calls. Docker
+        # stats aborts the whole batch when even one configured container no
+        # longer exists, which would otherwise hide resource data for every
+        # healthy container on the same agent.
+        parts: list[str] = ["set --"]
         for container_name in container_names:
             encoded_name = base64.urlsafe_b64encode(container_name.encode()).decode()
             parts.extend(
@@ -84,13 +88,17 @@ class ContainerStatusCollector:
                         f"{shlex.quote(container_name)} 2>&1"
                     ),
                     "dcp_inspect_code=$?",
+                    (
+                        'if [ "$dcp_inspect_code" -eq 0 ]; then '
+                        f'set -- "$@" {shlex.quote(container_name)}; fi'
+                    ),
                     f"printf '%s%s\\n' '{_INSPECT_END_MARKER}' \"$dcp_inspect_code\"",
                 ]
             )
         parts.append(f"printf '%s\\n' '{_STATS_MARKER}'")
         parts.append(
-            "docker stats --no-stream --format '{{json .}}' "
-            + " ".join(shlex.quote(name) for name in container_names)
+            'if [ "$#" -gt 0 ]; then '
+            "docker stats --no-stream --format '{{json .}}' \"$@\"; fi"
         )
         parts.append("true")
         return "; ".join(parts)
