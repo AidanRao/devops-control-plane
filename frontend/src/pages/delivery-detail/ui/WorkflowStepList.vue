@@ -19,6 +19,7 @@ const props = defineProps<{
 }>()
 
 const expandedStepIds = ref<string[]>([])
+const automaticallyExpandedStepIds = new Set<string>()
 const now = ref(Date.now())
 const logElements = new Map<string, HTMLElement>()
 let durationTimer: number | undefined
@@ -98,6 +99,16 @@ watch(
   () => props.steps.map(step => `${step.id}:${step.status}`).join('|'),
   () => {
     const activeIds = props.steps.filter(step => isActive(step.status)).map(step => step.id)
+    const activeIdSet = new Set(activeIds)
+    expandedStepIds.value = expandedStepIds.value.filter(
+      id => !automaticallyExpandedStepIds.has(id) || activeIdSet.has(id),
+    )
+    for (const id of [...automaticallyExpandedStepIds]) {
+      if (!activeIdSet.has(id)) automaticallyExpandedStepIds.delete(id)
+    }
+    for (const id of activeIds) {
+      automaticallyExpandedStepIds.add(id)
+    }
     expandedStepIds.value = [...new Set([...expandedStepIds.value, ...activeIds])]
     syncDurationTimer()
     scrollRunningLogsToEnd()
@@ -122,7 +133,10 @@ onBeforeUnmount(() => {
       v-for="step in steps"
       :key="step.id"
       class="workflow-step"
-      :class="`workflow-step--${step.status.toLowerCase()}`"
+      :class="[
+        `workflow-step--${step.status.toLowerCase()}`,
+        { 'workflow-step--expanded': isExpanded(step.id) },
+      ]"
       role="listitem"
     >
       <button
@@ -159,18 +173,13 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .workflow-steps {
-  overflow: hidden;
-  border: 1px solid #e4e7ec;
-  border-radius: 8px;
-  background: #fff;
+  display: grid;
+  gap: 2px;
 }
 
 .workflow-step {
-  border-bottom: 1px solid #e4e7ec;
-}
-
-.workflow-step:last-child {
-  border-bottom: 0;
+  overflow: hidden;
+  border-radius: 6px;
 }
 
 .workflow-step__header {
@@ -182,21 +191,16 @@ onBeforeUnmount(() => {
   gap: 9px;
   padding: 0 14px;
   border: 0;
-  background: #fff;
+  border-radius: 6px;
+  background: transparent;
   color: #344054;
   text-align: left;
   cursor: pointer;
 }
 
-.workflow-step__header:hover {
-  background: #f8fafc;
-}
-
-.workflow-step--running .workflow-step__header,
-.workflow-step--waitingexternal .workflow-step__header,
-.workflow-step--waitingretry .workflow-step__header,
-.workflow-step--waitingchild .workflow-step__header {
-  background: #f2f4f7;
+.workflow-step__header:hover,
+.workflow-step--expanded .workflow-step__header {
+  background: #e9edf2;
   color: #101828;
 }
 
@@ -211,13 +215,11 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1.5px solid #98a2b3;
-  border-radius: 50%;
   color: #98a2b3;
 }
 
 .workflow-step--succeeded .workflow-step__state {
-  border-color: #667085;
+  border-radius: 50%;
   background: #667085;
   color: #fff;
 }
@@ -226,19 +228,18 @@ onBeforeUnmount(() => {
 .workflow-step--waitingexternal .workflow-step__state,
 .workflow-step--waitingretry .workflow-step__state,
 .workflow-step--waitingchild .workflow-step__state {
-  border-color: #b98313;
   color: #b98313;
 }
 
 .workflow-step--failed .workflow-step__state,
 .workflow-step--cancelled .workflow-step__state {
-  border-color: #d92d20;
+  border-radius: 50%;
   background: #d92d20;
   color: #fff;
 }
 
 .workflow-step--skipped .workflow-step__state {
-  border-color: #98a2b3;
+  border-radius: 50%;
   background: #f2f4f7;
 }
 
@@ -263,18 +264,16 @@ onBeforeUnmount(() => {
 }
 
 .workflow-step__output {
-  padding: 0 16px 14px 57px;
-  background: #f2f4f7;
+  padding: 6px 16px 16px 57px;
 }
 
 .workflow-step__output pre {
   max-height: 460px;
   margin: 0;
   overflow: auto;
-  padding: 14px 16px;
-  border: 1px solid #d0d5dd;
-  border-radius: 6px;
-  background: #fff;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: #344054;
   font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12px;
@@ -284,9 +283,7 @@ onBeforeUnmount(() => {
 }
 
 .workflow-step__empty {
-  padding: 12px 14px;
-  border: 1px dashed #d0d5dd;
-  border-radius: 6px;
+  padding: 4px 0;
   color: #667085;
   font-size: 12px;
 }

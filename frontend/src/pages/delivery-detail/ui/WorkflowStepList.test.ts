@@ -37,6 +37,10 @@ describe('WorkflowStepList', () => {
     output += 'latest line\n'
     await wrapper.setProps({ steps: [{ ...step('Running'), output: { updated: true } }] })
     expect(wrapper.get('pre').text()).toContain('latest line')
+
+    await wrapper.setProps({ steps: [step('Succeeded')] })
+    expect(wrapper.get('button').attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('pre').exists()).toBe(false)
   })
 
   it('shows a completion check and duration on a finished node', () => {
@@ -52,5 +56,18 @@ describe('WorkflowStepList', () => {
     expect(wrapper.text()).toContain('3s')
     expect(wrapper.find('.workflow-step--succeeded').exists()).toBe(true)
     expect(wrapper.find('.lucide-check').exists()).toBe(true)
+  })
+
+  it('renders a waiting node with one circle icon', () => {
+    const wrapper = mount(WorkflowStepList, {
+      props: {
+        steps: [step('Blocked')],
+        output: () => '',
+        emptyText: 'No output',
+      },
+    })
+
+    expect(wrapper.findAll('.workflow-step__state .lucide-circle')).toHaveLength(1)
+    expect(wrapper.find('.workflow-step__state .lucide-loader-circle').exists()).toBe(false)
   })
 })
