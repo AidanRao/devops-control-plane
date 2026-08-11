@@ -4,10 +4,10 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const currentDir = dirname(fileURLToPath(import.meta.url))
-const componentSource = readFileSync(resolve(currentDir, 'RuntimeTab.vue'), 'utf8')
+const componentSource = readFileSync(resolve(currentDir, 'ServiceRuntimePage.vue'), 'utf8')
 const stylesSource = readFileSync(resolve(currentDir, '../../styles/serviceDetail.css'), 'utf8')
 
-describe('RuntimeTab container overview card', () => {
+describe('ServiceRuntimePage container overview card', () => {
   it('shows snapshot freshness and stale-state feedback', () => {
     expect(componentSource).toContain('数据更新于')
     expect(componentSource).toContain('数据已过期')

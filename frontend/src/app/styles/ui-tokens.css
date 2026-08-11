@@ -1,6 +1,8 @@
 :root {
   color-scheme: light;
 
+  --app-shell-header-height: 72px;
+
   --ui-bg: #ffffff;
   --ui-bg-subtle: #fafafa;
   --ui-bg-hover: #f5f5f5;

@@ -19,7 +19,7 @@ vi.mock('@/entities/delivery', async (importOriginal) => {
 })
 
 import type { DeliveryRecord, DeliveryRecordPage } from '@/entities/delivery'
-import DeliveryTab from './DeliveryTab.vue'
+import ServiceDeliveryPage from './ServiceDeliveryPage.vue'
 
 function recordPage(item: DeliveryRecord): DeliveryRecordPage {
   return {
@@ -72,8 +72,8 @@ async function mountTab(item: DeliveryRecord, configureFetch = true) {
     history: createMemoryHistory(),
     routes: [
       {
-        path: '/projects/:projectId/services/:serviceId',
-        name: 'service-detail',
+        path: '/projects/:projectId/services/:serviceId/settings',
+        name: 'service-settings',
         component: { template: '<div />' },
       },
       {
@@ -88,9 +88,9 @@ async function mountTab(item: DeliveryRecord, configureFetch = true) {
       },
     ],
   })
-  await router.push('/projects/project-1/services/service-1')
+  await router.push('/projects/project-1/services/service-1/settings?tab=general')
   await router.isReady()
-  const wrapper = mount(DeliveryTab, {
+  const wrapper = mount(ServiceDeliveryPage, {
     props: {
       projectId: 'project-1',
       serviceId: 'service-1',
@@ -118,7 +118,7 @@ beforeEach(() => {
   fetchDeliveryRecords.mockReset()
 })
 
-describe('DeliveryTab', () => {
+describe('ServiceDeliveryPage', () => {
   it('replaces redeploy Git metadata with a source deployment link', async () => {
     const { router, wrapper } = await mountTab(record())
 

@@ -111,7 +111,7 @@ async function removeProject() {
 
 function serviceLink(service: DockerService) {
   return {
-    name: 'service-detail',
+    name: 'service-overview',
     params: { projectId: props.projectId, serviceId: service.id },
   }
 }

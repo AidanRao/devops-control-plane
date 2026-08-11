@@ -13,6 +13,11 @@ import ProjectsPage from '@/pages/projects'
 import ServiceCreatePage from '@/pages/service-create'
 import ServiceDetailPage from '@/pages/service-detail'
 import SystemMonitorPage from '@/pages/system-monitor'
+import ServiceBuildsPage from '@/widgets/service-detail/ui/pages/ServiceBuildsPage.vue'
+import ServiceDeliveryPage from '@/widgets/service-detail/ui/pages/ServiceDeliveryPage.vue'
+import ServiceOverviewPage from '@/widgets/service-detail/ui/pages/ServiceOverviewPage.vue'
+import ServiceRuntimePage from '@/widgets/service-detail/ui/pages/ServiceRuntimePage.vue'
+import ServiceSettingsPage from '@/widgets/service-detail/ui/pages/ServiceSettingsPage.vue'
 
 const routes: RouteRecordRaw[] = [
     {
@@ -56,9 +61,39 @@ const routes: RouteRecordRaw[] = [
     },
     {
       path: '/projects/:projectId/services/:serviceId',
-      name: 'service-detail',
       component: ServiceDetailPage,
       props: true,
+      children: [
+        {
+          path: '',
+          redirect: to => ({ name: 'service-overview', params: to.params }),
+        },
+        {
+          path: 'overview',
+          name: 'service-overview',
+          component: ServiceOverviewPage,
+        },
+        {
+          path: 'delivery',
+          name: 'service-delivery',
+          component: ServiceDeliveryPage,
+        },
+        {
+          path: 'builds',
+          name: 'service-builds',
+          component: ServiceBuildsPage,
+        },
+        {
+          path: 'runtime',
+          name: 'service-runtime',
+          component: ServiceRuntimePage,
+        },
+        {
+          path: 'settings',
+          name: 'service-settings',
+          component: ServiceSettingsPage,
+        },
+      ],
     },
     {
       path: '/deployments/:deploymentId',

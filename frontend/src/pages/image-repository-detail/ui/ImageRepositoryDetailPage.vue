@@ -235,7 +235,7 @@ watch(() => props.repositoryId, loadPage)
               v-for="service in detail.services"
               :key="service.id"
               class="service-item"
-              :to="{ name: 'service-detail', params: { projectId: service.project_id, serviceId: service.id } }"
+              :to="{ name: 'service-overview', params: { projectId: service.project_id, serviceId: service.id } }"
             >
               <span class="service-avatar">{{ service.name.slice(0, 1).toUpperCase() }}</span>
               <span><strong>{{ service.name }}</strong><small>{{ service.project_name }}</small></span>

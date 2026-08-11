@@ -239,9 +239,9 @@ async function openRedeploy(record: DeliveryRecord) {
 
 function openSettings() {
   router.push({
-    name: 'service-detail',
+    name: 'service-settings',
     params: { projectId: props.projectId, serviceId: props.serviceId },
-    query: { tab: 'config', settings: 'build-and-deployment' },
+    query: { tab: 'build-and-deployment' },
   })
 }
 

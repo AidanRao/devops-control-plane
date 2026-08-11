@@ -9,44 +9,8 @@
 .service-detail-page .page-content {
   flex: 1;
   min-height: 0;
-  display: flex;
   box-sizing: border-box;
   padding: 20px;
-  gap: 20px;
-  overflow: hidden;
-}
-
-.service-detail-page .tabs-wrapper {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.service-detail-page .content-tabs {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.service-detail-page .content-tabs .el-tabs__header {
-  flex-shrink: 0;
-}
-
-.service-detail-page .content-tabs .el-tabs__content {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  min-height: 0;
-}
-
-.service-detail-page .content-tabs .el-tab-pane {
-  flex: 1;
-  min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
@@ -55,8 +19,7 @@
 .service-detail-page .deploy-content,
 .service-detail-page .builds-content,
 .service-detail-page .runtime-content,
-.service-detail-page .monitor-content,
-.service-detail-page .config-content {
+.service-detail-page .monitor-content {
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -70,6 +33,10 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.service-detail-page .service-detail-logs-pane {
+  min-height: 100%;
 }
 
 .service-detail-page .logs-content {

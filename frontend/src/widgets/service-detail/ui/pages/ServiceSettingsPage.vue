@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, provide, ref, toRef, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import type { DockerService, ServiceEnvironment } from '@/entities/service'
 import type { ProjectNetwork } from '@/entities/project-network'
 import type { ProjectEnvironment } from '@/entities/project'
@@ -42,6 +42,7 @@ const props = withDefaults(defineProps<{
   readOnly?: boolean
 }>(), { readOnly: false })
 const route = useRoute()
+const router = useRouter()
 
 provide('service-config-dirty', toRef(props, 'configDirty'))
 
@@ -72,32 +73,26 @@ const selectedProjectEnvironmentName = ref('')
 const selectedEnvironmentAgentId = ref('')
 const importVariablesEnabled = ref(false)
 const importVariablesFromEnvironmentName = ref('')
-const environmentView = ref<'list' | 'detail'>('list')
-const activeModule = ref<'general' | 'environment' | 'network' | 'health-check' | 'build-and-deployment'>('general')
+const environmentView = ref<'list' | 'detail'>(route.query.env ? 'detail' : 'list')
 const createEnvironmentInitial = ref('')
 
 const settingModules = [
   { key: 'general', label: 'General' },
-  { key: 'environment', label: 'Environments' },
+  { key: 'environments', label: 'Environments' },
   { key: 'network', label: 'Network' },
   { key: 'health-check', label: 'Health Check' },
   { key: 'build-and-deployment', label: 'Build and Deployment' },
 ] as const
 type SettingModuleKey = typeof settingModules[number]['key']
 
-function routeSettingModule(): SettingModuleKey | null {
-  const requested = typeof route.query.settings === 'string' ? route.query.settings : ''
+function routeSettingModule(): SettingModuleKey {
+  const requested = typeof route.query.tab === 'string' ? route.query.tab : ''
   return settingModules.some(module => module.key === requested)
     ? requested as SettingModuleKey
-    : null
+    : 'general'
 }
 
-const requestedModule = routeSettingModule()
-if (requestedModule) activeModule.value = requestedModule
-watch(() => route.query.settings, () => {
-  const module = routeSettingModule()
-  if (module) selectModule(module)
-})
+const activeModule = computed(routeSettingModule)
 
 const selectedEnvironment = computed(() => {
   return props.serviceEnvironments.find((environment) => environment.environment_name === props.environmentName) ?? null
@@ -167,16 +162,27 @@ function openCreateEnvironmentDialog() {
 
 const rootEl = ref<HTMLElement | null>(null)
 
-function selectModule(module: typeof settingModules[number]['key']) {
+function selectModule(module: SettingModuleKey) {
   // 各模块高度不同且共用一个滚动容器，切换前先复位滚动位置，
   // 避免浏览器回卷 scrollTop 导致侧栏与内容视觉跳动
-  rootEl.value?.closest('.el-tab-pane')?.scrollTo({ top: 0 })
-  activeModule.value = module
-  if (module === 'environment') {
-    environmentView.value = 'list'
-    emit('cancelEdit')
-  }
+  rootEl.value?.closest('.page-content')?.scrollTo({ top: 0 })
+  router.push({
+    name: 'service-settings',
+    params: route.params,
+    query: { tab: module },
+  })
 }
+
+watch(activeModule, (module) => {
+  emit('cancelEdit')
+  if (module === 'environments') environmentView.value = route.query.env ? 'detail' : 'list'
+})
+
+watch(() => route.query.env, (environmentName) => {
+  if (activeModule.value === 'environments') {
+    environmentView.value = environmentName ? 'detail' : 'list'
+  }
+})
 
 function openEnvironment(name: string) {
   emit('cancelEdit')
@@ -192,6 +198,11 @@ function selectEnvironment(name: string) {
 function showEnvironmentList() {
   emit('cancelEdit')
   environmentView.value = 'list'
+  router.replace({
+    name: 'service-settings',
+    params: route.params,
+    query: { tab: 'environments' },
+  })
 }
 
 async function removeCurrentEnvironment() {
@@ -215,20 +226,21 @@ async function removeCurrentEnvironment() {
     class="settings-config-content"
     :class="{ 'config-read-only': readOnly }"
   >
-    <aside class="config-module-sidebar" aria-label="Settings modules">
+    <aside class="settings-module-sidebar" aria-label="Settings modules">
       <button
         v-for="module in settingModules"
         :key="module.key"
         type="button"
-        class="config-module-nav-item"
+        class="settings-module-nav-item"
         :class="{ 'is-active': activeModule === module.key }"
+        :aria-current="activeModule === module.key ? 'page' : undefined"
         @click="selectModule(module.key)"
       >
         {{ module.label }}
       </button>
     </aside>
 
-    <div class="config-module-panel">
+    <div class="settings-module-panel">
       <section
         v-show="activeModule === 'general'"
         class="config-group"
@@ -253,9 +265,9 @@ async function removeCurrentEnvironment() {
       </section>
 
       <section
-        v-show="activeModule === 'environment'"
+        v-show="activeModule === 'environments'"
         class="config-group"
-        data-settings-module="environment"
+        data-settings-module="environments"
       >
         <template v-if="environmentView === 'list'">
           <div class="config-group-head">
@@ -614,11 +626,11 @@ async function removeCurrentEnvironment() {
 .settings-config-content {
   position: relative;
   display: grid;
+  min-height: 100%;
   grid-template-columns: 220px minmax(0, 1fr);
   align-items: start;
   gap: 32px;
   width: 100%;
-  min-height: 100%;
 }
 
 .settings-config-content::before {
@@ -631,17 +643,17 @@ async function removeCurrentEnvironment() {
   content: '';
 }
 
-.config-module-sidebar {
+.settings-module-sidebar {
   position: sticky;
   top: 8px;
   display: flex;
+  min-width: 0;
   flex-direction: column;
   gap: 6px;
-  min-width: 0;
   padding: 4px 16px 4px 0;
 }
 
-.config-module-nav-item {
+.settings-module-nav-item {
   display: flex;
   overflow: hidden;
   width: 100%;
@@ -650,7 +662,6 @@ async function removeCurrentEnvironment() {
   padding: 6px 12px;
   font: inherit;
   font-size: 14px;
-  line-height: 20px;
   color: #52525b;
   text-align: left;
   text-overflow: ellipsis;
@@ -661,18 +672,18 @@ async function removeCurrentEnvironment() {
   border-radius: 6px;
 }
 
-.config-module-nav-item:hover {
+.settings-module-nav-item:hover {
   color: #18181b;
   background: #ededed;
 }
 
-.config-module-nav-item.is-active {
+.settings-module-nav-item.is-active {
   color: #18181b;
   font-weight: 500;
   background: #ededed;
 }
 
-.config-module-panel {
+.settings-module-panel {
   width: 100%;
   min-width: 0;
   max-width: 900px;
@@ -1094,16 +1105,15 @@ code.environment-table-value {
     display: none;
   }
 
-  .config-module-sidebar {
+  .settings-module-sidebar {
     position: static;
     display: grid;
     grid-template-columns: 1fr;
     padding: 0 0 12px;
-    border-right: 0;
     border-bottom: 1px solid #e4e4e7;
   }
 
-  .config-module-nav-item {
+  .settings-module-nav-item {
     min-height: 40px;
   }
 

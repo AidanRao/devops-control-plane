@@ -101,7 +101,7 @@ const isActive = (name: string) => activeItem.value === name
 }
 
 .sidebar-header {
-  height: 72px;
+  height: var(--app-shell-header-height);
   box-sizing: border-box;
   padding: 20px 16px;
 

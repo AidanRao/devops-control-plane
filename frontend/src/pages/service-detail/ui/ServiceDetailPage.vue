@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter, useRoute } from 'vue-router'
-import { ElTabPane, ElTabs } from 'element-plus'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter, useRoute } from 'vue-router'
 import {
   fetchContainerLogs,
   fetchContainerStatus,
@@ -13,6 +12,7 @@ import {
   stopServiceContainer,
   updateService,
   updateServiceEnvironment,
+  fetchServices,
   type ContainerLogs,
   type ContainerStatus,
   type DockerService,
@@ -30,6 +30,7 @@ import {
 import {
   fetchProject,
   fetchProjectEnvironments,
+  fetchProjects,
   hasProjectPermission,
   type Project,
   type ProjectEnvironment,
@@ -40,12 +41,8 @@ import {
   type ProjectNetwork,
 } from '@/entities/project-network'
 import { fetchAgents, type AgentInfo } from '@/entities/agent'
-import ServiceHeader from '@/widgets/service-detail/ui/ServiceHeader.vue'
-import BuildsTab from '@/widgets/service-detail/ui/tabs/BuildsTab.vue'
-import ConfigTab from '@/widgets/service-detail/ui/tabs/ConfigTab.vue'
-import DeliveryTab from '@/widgets/service-detail/ui/tabs/DeliveryTab.vue'
-import OverviewTab from '@/widgets/service-detail/ui/tabs/OverviewTab.vue'
-import RuntimeTab from '@/widgets/service-detail/ui/tabs/RuntimeTab.vue'
+import ServicePageNav from '@/widgets/service-detail/ui/ServicePageNav.vue'
+import ServiceTopBar from '@/widgets/service-detail/ui/ServiceTopBar.vue'
 import '@/widgets/service-detail/styles/serviceDetail.css'
 import {
   applyServiceCreateForm,
@@ -68,18 +65,41 @@ const router = useRouter()
 const route = useRoute()
 const IMAGE_BUILD_PAGE_SIZE = 10
 
-const validTabs = ['overview', 'delivery', 'builds', 'runtime', 'config']
-const activeTab = computed({
-  get: () => (validTabs.includes(route.query.tab as string) ? (route.query.tab as string) : 'overview'),
-  set: (value: string) => {
-    router.replace({ query: { ...route.query, tab: value } })
-  },
+const SETTINGS_TABS = {
+  general: 'General',
+  environments: 'Environments',
+  network: 'Network',
+  'health-check': 'Health Check',
+  'build-and-deployment': 'Build and Deployment',
+} as const
+
+type SettingsTabKey = keyof typeof SETTINGS_TABS
+
+function settingsTabFromRoute(): SettingsTabKey {
+  const requested = typeof route.query.tab === 'string' ? route.query.tab : ''
+  return requested in SETTINGS_TABS ? requested as SettingsTabKey : 'general'
+}
+
+const activeSettingsTab = computed(settingsTabFromRoute)
+const locationLabel = computed(() => {
+  if (route.name === 'service-settings') return `Settings / ${SETTINGS_TABS[activeSettingsTab.value]}`
+  const labels: Record<string, string> = {
+    'service-overview': 'Overview',
+    'service-delivery': 'Delivery',
+    'service-builds': 'Builds',
+    'service-runtime': 'Runtime',
+  }
+  return labels[String(route.name)] || 'Overview'
 })
 
 const project = ref<Project | null>(null)
 const canWrite = computed(() => hasProjectPermission(project.value, 'project.write'))
+const projects = ref<Project[]>([])
 const projectEnvironments = ref<ProjectEnvironment[]>([])
 const service = ref<DockerService | null>(null)
+const services = ref<DockerService[]>([])
+const projectSwitcherError = ref('')
+const serviceSwitcherError = ref('')
 const deployments = ref<Deployment[]>([])
 const imageBuilds = ref<ImageBuild[]>([])
 const imageBuildPage = ref(1)
@@ -90,7 +110,7 @@ const configMetadataProjectId = ref('')
 const configMetadataLoadingProjectId = ref('')
 const agents = ref<AgentInfo[]>([])
 const networks = ref<ProjectNetwork[]>([])
-const loading = ref(false)
+const contextLoading = ref(false)
 const buildingImage = ref(false)
 const branchesLoading = ref(false)
 const savingService = ref(false)
@@ -271,19 +291,6 @@ async function submitConfigUpdate() {
   }
 }
 
-const runtimeStatusLabel = computed(() => {
-  if (containerStatus.value) return containerStatus.value.exists ? containerStatus.value.status : 'Not Found'
-  if (containerLoading.value) return 'Loading'
-  if (containerError.value) return 'Unknown'
-  return 'Unknown'
-})
-
-const runtimeStatusDesc = computed(() => {
-  if (!containerStatus.value || !containerStatus.value.exists) return '服务未就绪：未找到运行中的容器'
-  if (containerStatus.value.running) return '服务运行正常'
-  return '服务异常：容器已停止'
-})
-
 const canRestart = computed(() => canWrite.value && containerStatus.value?.exists === true)
 const canStop = computed(() => canWrite.value && containerStatus.value?.running === true)
 const deliveryEnvironmentStatuses = computed<Record<string, ContainerStatus | null>>(() => {
@@ -295,32 +302,78 @@ const deliveryEnvironmentStatuses = computed<Record<string, ContainerStatus | nu
 })
 
 async function load() {
-  loading.value = true
+  contextLoading.value = true
+  projectSwitcherError.value = ''
+  serviceSwitcherError.value = ''
   try {
-    const [projectData, serviceData, imageBuildData, deploymentData] = await Promise.all([
+    const projectListPromise = fetchProjects().catch(() => {
+      projectSwitcherError.value = 'Unable to load projects'
+      return []
+    })
+    const serviceListPromise = fetchServices(props.projectId).catch(() => {
+      serviceSwitcherError.value = 'Unable to load services'
+      return []
+    })
+    const [projectData, serviceData, projectList, serviceList] = await Promise.all([
       fetchProject(props.projectId),
       fetchService(props.projectId, props.serviceId),
-      fetchImageBuilds(props.projectId, props.serviceId, imageBuildPage.value, IMAGE_BUILD_PAGE_SIZE),
-      fetchDeployments(props.projectId, props.serviceId),
+      projectListPromise,
+      serviceListPromise,
     ])
     project.value = projectData
     service.value = serviceData
+    projects.value = projectList
+    services.value = serviceList
     buildBranch.value = productionBranch(serviceData)
     imageBuildBranches.value = []
     branchesLoaded.value = false
-    deployments.value = deploymentData
-    imageBuilds.value = imageBuildData.items
-    imageBuildPage.value = imageBuildData.page
-    imageBuildTotal.value = imageBuildData.total
+    await loadActivePage()
+  } catch (error: any) {
+    notify.error(error?.response?.data?.detail || '加载服务页面失败')
+  } finally {
+    contextLoading.value = false
+  }
+}
 
+async function loadActivePage() {
+  if (!service.value) return
+  if (route.name === 'service-overview') {
+    imageBuildPage.value = 1
+    const [, deploymentData] = await Promise.all([
+      loadImageBuilds(1),
+      fetchDeployments(props.projectId, props.serviceId),
+      refreshAllEnvironmentStatuses(),
+    ])
+    deployments.value = deploymentData
+    return
+  }
+  if (route.name === 'service-delivery') {
+    await refreshAllEnvironmentStatuses()
+    return
+  }
+  if (route.name === 'service-builds') {
+    imageBuildPage.value = 1
+    await loadImageBuilds(1)
+    await ensureImageBuildBranches()
+    return
+  }
+  if (route.name === 'service-runtime') {
     await Promise.all([
       refreshAllEnvironmentStatuses(),
-      activeTab.value === 'builds' ? ensureImageBuildBranches() : Promise.resolve(),
-      activeTab.value === 'config' ? ensureConfigMetadata() : Promise.resolve(),
-      activeTab.value === 'runtime' ? refreshContainerLogs(false) : Promise.resolve(),
+      refreshContainerLogs(false),
     ])
-  } finally {
-    loading.value = false
+    return
+  }
+  if (route.name === 'service-settings') {
+    await ensureConfigMetadata()
+  }
+}
+
+async function loadRouteData() {
+  try {
+    await loadActivePage()
+  } catch (error: any) {
+    notify.error(error?.response?.data?.detail || '加载服务模块失败')
   }
 }
 
@@ -365,7 +418,7 @@ async function refreshEnvironmentData(showMessage = false) {
   containerLogs.value = null
   await Promise.all([
     refreshContainerStatus(showMessage, false),
-    activeTab.value === 'runtime' ? refreshContainerLogs(false) : Promise.resolve(),
+    route.name === 'service-runtime' ? refreshContainerLogs(false) : Promise.resolve(),
   ])
 }
 
@@ -438,7 +491,7 @@ async function refreshRuntime(showMessage = true) {
 
 async function refreshAfterContainerAction(environmentName: string) {
   await refreshContainerStatus(false, true, environmentName)
-  if (activeTab.value === 'runtime' && environmentName === selectedEnvironmentName.value) {
+  if (route.name === 'service-runtime' && environmentName === selectedEnvironmentName.value) {
     await refreshContainerLogs(false)
   }
 }
@@ -472,16 +525,28 @@ async function restartContainer(environmentName = selectedEnvironmentName.value)
 }
 
 function openEnvironmentLogs(environmentName: string) {
-  router.replace({ query: { ...route.query, env: environmentName, tab: 'runtime' } })
+  router.push({
+    name: 'service-runtime',
+    params: { projectId: props.projectId, serviceId: props.serviceId },
+    query: { env: environmentName },
+  })
 }
 
 function openEnvironmentDeployments(environmentName: string) {
-  router.replace({ query: { ...route.query, env: environmentName, tab: 'delivery' } })
+  router.push({
+    name: 'service-delivery',
+    params: { projectId: props.projectId, serviceId: props.serviceId },
+    query: { env: environmentName },
+  })
 }
 
 function openEnvironmentConfig(environmentName: string) {
   if (!canWrite.value) return
-  router.replace({ query: { ...route.query, env: environmentName, tab: 'config' } })
+  router.push({
+    name: 'service-settings',
+    params: { projectId: props.projectId, serviceId: props.serviceId },
+    query: { tab: 'environments', env: environmentName },
+  })
 }
 
 async function enableEnvironment(payload: CreateServiceEnvironmentPayload) {
@@ -515,8 +580,11 @@ async function deleteEnvironment() {
     const environmentName = selectedEnvironmentName.value
     await deleteServiceEnvironment(props.projectId, props.serviceId, environmentName)
     service.value = await fetchService(props.projectId, props.serviceId)
-    selectedEnvironmentName.value = serviceEnvironments.value.find((item) => item.environment_name === 'production')?.environment_name
-      || serviceEnvironments.value[0]?.environment_name || 'production'
+    await router.replace({
+      name: 'service-settings',
+      params: { projectId: props.projectId, serviceId: props.serviceId },
+      query: { tab: 'environments' },
+    })
     notify.success('服务环境已删除')
     await refreshAllEnvironmentStatuses()
   } catch (error: any) {
@@ -601,180 +669,236 @@ async function submitImageBuild() {
   }
 }
 
-function goBack() {
+function navigateServicePage(name: string, query?: Record<string, string>) {
+  router.push({
+    name,
+    params: { projectId: props.projectId, serviceId: props.serviceId },
+    query,
+  })
+}
+
+function selectProject(projectId: string) {
+  router.push({ name: 'project-detail', params: { projectId } })
+}
+
+function clearProject() {
+  router.push({ name: 'projects' })
+}
+
+function selectService(serviceId: string) {
+  router.push({
+    name: 'service-overview',
+    params: { projectId: props.projectId, serviceId },
+  })
+}
+
+function clearService() {
   router.push({ name: 'project-detail', params: { projectId: props.projectId } })
 }
 
-function handleViewLogs() {
-  activeTab.value = 'runtime'
+function createServicePage() {
+  if (!canWrite.value) return
+  const target = router.resolve({
+    name: 'service-create',
+    params: { projectId: props.projectId },
+  })
+  window.open(target.href, '_blank', 'noopener,noreferrer')
 }
 
-function handleConfigureAccess() {
-  activeTab.value = 'config'
+async function normalizeSettingsRoute() {
+  if (route.name !== 'service-settings') return
+  const requested = typeof route.query.tab === 'string' ? route.query.tab : ''
+  if (requested in SETTINGS_TABS) return
+  await router.replace({
+    query: {
+      ...route.query,
+      tab: 'general',
+    },
+  })
 }
 
-function handleViewAllBuilds() {
-  activeTab.value = 'builds'
+function selectEnvironmentName(name: string) {
+  selectedEnvironmentName.value = name
 }
 
-function handleAccessService() {
-  notify.info('请在配置中设置访问地址')
-}
-
-async function handleDeleteService() {
-  const confirmed = await confirm({
-    title: '删除服务？',
-    description: '此操作将删除服务配置和相关运行实例，且无法撤销。',
-    confirmText: '删除服务',
+async function confirmSettingsNavigation() {
+  if (!configDirty.value) {
+    cancelEditSection()
+    return true
+  }
+  const accepted = await confirm({
+    title: '放弃未保存的设置？',
+    description: '当前编辑内容尚未保存，离开后这些修改将丢失。',
+    confirmText: '放弃修改',
     tone: 'danger',
   })
-  if (confirmed) notify.info('删除服务功能开发中')
+  if (accepted) cancelEditSection()
+  return accepted
 }
 
-onMounted(load)
-watch(() => [props.projectId, props.serviceId], () => {
-  imageBuildPage.value = 1
-  load()
+onBeforeRouteUpdate(async (to, from) => {
+  const leavingSettingsTab = from.name === 'service-settings' && (
+    to.name !== 'service-settings'
+    || to.query.tab !== from.query.tab
+    || to.query.env !== from.query.env
+  )
+  if (!leavingSettingsTab) return true
+  return confirmSettingsNavigation()
+})
+
+onBeforeRouteLeave(async (to, from) => {
+  if (from.name !== 'service-settings') return true
+  return confirmSettingsNavigation()
+})
+
+onMounted(async () => {
+  await normalizeSettingsRoute()
+  await load()
+})
+watch(() => [props.projectId, props.serviceId, route.name], async (next, previous) => {
+  const [projectId, serviceId] = next
+  const [previousProjectId, previousServiceId] = previous
+  if (projectId !== previousProjectId || serviceId !== previousServiceId) {
+    imageBuildPage.value = 1
+    deployments.value = []
+    imageBuilds.value = []
+    environmentStatuses.value = {}
+    containerLogs.value = null
+    configMetadataProjectId.value = ''
+    await load()
+    return
+  }
+  await normalizeSettingsRoute()
+  await loadRouteData()
 })
 watch(() => route.query.env, () => {
   editingSection.value = ''
   refreshEnvironmentData(false)
 })
-watch(activeTab, (tab) => {
-  if (tab === 'builds') {
-    ensureImageBuildBranches()
-  }
-  if (tab === 'config') {
-    ensureConfigMetadata()
-  }
-  if (tab === 'runtime' && !containerLogs.value && !logsLoading.value) {
-    refreshContainerLogs(false)
-  }
-})
 </script>
 
 <template>
   <div class="service-detail-page">
-    <ServiceHeader
-      :service-name="service?.name || '服务'"
-      :service-status="runtimeStatusLabel"
-      :service-status-desc="runtimeStatusDesc"
-      :project-name="project?.name || ''"
-      :project-id="projectId"
-      :loading="loading"
-      :can-restart="canRestart"
-      :can-stop="canStop"
+    <ServiceTopBar
+      :project="project"
+      :service="service"
+      :projects="projects"
+      :services="services"
+      :location-label="locationLabel"
+      :loading="contextLoading"
       :can-write="canWrite"
-      @back="goBack"
-      @deploy="deploymentModalOpen = true"
-      @restart="restartContainer"
-      @stop="stopContainer"
-      @edit-config="() => { activeTab = 'config' }"
+      :project-switcher-error="projectSwitcherError"
+      :service-switcher-error="serviceSwitcherError"
+      @select-project="selectProject"
+      @clear-project="clearProject"
+      @select-service="selectService"
+      @clear-service="clearService"
+      @create-service="createServicePage"
     />
+    <ServicePageNav :project-id="projectId" :service-id="serviceId" />
 
     <div class="page-content">
-      <div class="tabs-wrapper">
-        <ElTabs v-model="activeTab" class="content-tabs">
-          <ElTabPane label="概览" name="overview">
-            <OverviewTab
-              :service="service"
-              :deployments="deployments"
-              :image-builds="imageBuilds"
-              :environment-statuses="environmentStatuses"
-              :restarting="restarting"
-              :read-only="!canWrite"
-              @view-all-deployments="() => { activeTab = 'delivery' }"
-              @view-all-builds="() => { activeTab = 'builds' }"
-              @view-logs="openEnvironmentLogs"
-              @view-deployments="openEnvironmentDeployments"
-              @restart-environment="restartContainer"
-              @configure-environment="openEnvironmentConfig"
-              @stop-environment="stopContainer"
-            />
-          </ElTabPane>
-          <ElTabPane label="Delivery" name="delivery">
-            <DeliveryTab
-              :project-id="projectId"
-              :service-id="serviceId"
-              :github-repository-full-name="service?.build.github_repository_full_name || ''"
-              :environment-statuses="deliveryEnvironmentStatuses"
-              :read-only="!canWrite"
-              @create-deployment="deploymentModalOpen = true"
-            />
-          </ElTabPane>
-          <ElTabPane label="构建" name="builds">
-            <BuildsTab
-              :service="service"
-              :image-builds="imageBuilds"
-              :page="imageBuildPage"
-              :page-size="IMAGE_BUILD_PAGE_SIZE"
-              :total="imageBuildTotal"
-              v-model:build-branch="buildBranch"
-              v-model:build-tag="buildTag"
-              v-model:build-tag-mode="buildTagMode"
-              :image-build-branches="imageBuildBranches"
-              :building-image="buildingImage"
-              :branches-loading="branchesLoading"
-              :read-only="!canWrite"
-              @build="submitImageBuild"
-              @load-branches="loadImageBuildBranches"
-              @page-change="loadImageBuilds"
-            />
-          </ElTabPane>
-          <ElTabPane label="运行情况" name="runtime" class="service-detail-logs-pane">
-            <RuntimeTab
-              :project-id="projectId"
-              :service-id="serviceId"
-              :environments="serviceEnvironments"
-              v-model:environment-name="selectedEnvironmentName"
-              :container-status="containerStatus"
-              :container-error="containerError"
-              :container-logs="containerLogs"
-              :logs-loading="logsLoading"
-              :stopping="stopping"
-              :restarting="restarting"
-              :can-stop="canStop"
-              :can-restart="canRestart"
-              :read-only="!canWrite"
-              @refresh-runtime="refreshRuntime"
-              @refresh-logs="refreshContainerLogs"
-              @stop="stopContainer"
-              @restart="restartContainer"
-            />
-          </ElTabPane>
-          <ElTabPane label="配置" name="config">
-            <ConfigTab
-              :service="service"
-              :environment-service="selectedServiceEnvironment"
-              :environment-name="selectedEnvironmentName"
-              :service-environments="serviceEnvironments"
-              :project-environments="projectEnvironments"
-              :agents="agents"
-              :networks="logicalNetworks"
-              :editing-section="editingSection"
-              :saving="savingService"
-              :config-form="configForm"
-              :config-dirty="configDirty"
-              :read-only="!canWrite"
-              @start-edit="startEditSection"
-              @cancel-edit="cancelEditSection"
-              @save="submitConfigUpdate"
-              @add-port="addPort"
-              @remove-port="removePort"
-              @delete-port="deletePort"
-              @add-env="addEnv"
-              @add-env-values="addEnvValues"
-              @remove-env="removeEnv"
-              @delete-env="deleteEnv"
-              @add-volume="addVolume"
-              @remove-volume="removeVolume"
-              @create-environment="createEnvironment"
-              @delete-environment="deleteEnvironment"
-              @select-environment="(name) => { selectedEnvironmentName = name }"
-            />
-          </ElTabPane>
-        </ElTabs>
-      </div>
+      <RouterView v-slot="{ Component }">
+        <component
+          :is="Component"
+          v-if="route.name === 'service-overview'"
+          :service="service"
+          :deployments="deployments"
+          :image-builds="imageBuilds"
+          :environment-statuses="environmentStatuses"
+          :restarting="restarting"
+          :read-only="!canWrite"
+          @view-all-deployments="navigateServicePage('service-delivery')"
+          @view-all-builds="navigateServicePage('service-builds')"
+          @view-logs="openEnvironmentLogs"
+          @view-deployments="openEnvironmentDeployments"
+          @restart-environment="restartContainer"
+          @configure-environment="openEnvironmentConfig"
+          @stop-environment="stopContainer"
+        />
+        <component
+          :is="Component"
+          v-else-if="route.name === 'service-delivery'"
+          :project-id="projectId"
+          :service-id="serviceId"
+          :github-repository-full-name="service?.build.github_repository_full_name || ''"
+          :environment-statuses="deliveryEnvironmentStatuses"
+          :read-only="!canWrite"
+          @create-deployment="deploymentModalOpen = true"
+        />
+        <component
+          :is="Component"
+          v-else-if="route.name === 'service-builds'"
+          :service="service"
+          :image-builds="imageBuilds"
+          :page="imageBuildPage"
+          :page-size="IMAGE_BUILD_PAGE_SIZE"
+          :total="imageBuildTotal"
+          v-model:build-branch="buildBranch"
+          v-model:build-tag="buildTag"
+          v-model:build-tag-mode="buildTagMode"
+          :image-build-branches="imageBuildBranches"
+          :building-image="buildingImage"
+          :branches-loading="branchesLoading"
+          :read-only="!canWrite"
+          @build="submitImageBuild"
+          @load-branches="loadImageBuildBranches"
+          @page-change="loadImageBuilds"
+        />
+        <component
+          :is="Component"
+          v-else-if="route.name === 'service-runtime'"
+          class="service-detail-logs-pane"
+          :project-id="projectId"
+          :service-id="serviceId"
+          :environments="serviceEnvironments"
+          v-model:environment-name="selectedEnvironmentName"
+          :container-status="containerStatus"
+          :container-error="containerError"
+          :container-logs="containerLogs"
+          :logs-loading="logsLoading"
+          :stopping="stopping"
+          :restarting="restarting"
+          :can-stop="canStop"
+          :can-restart="canRestart"
+          :read-only="!canWrite"
+          @refresh-runtime="refreshRuntime"
+          @refresh-logs="refreshContainerLogs"
+          @stop="stopContainer"
+          @restart="restartContainer"
+        />
+        <component
+          :is="Component"
+          v-else-if="route.name === 'service-settings'"
+          :service="service"
+          :environment-service="selectedServiceEnvironment"
+          :environment-name="selectedEnvironmentName"
+          :service-environments="serviceEnvironments"
+          :project-environments="projectEnvironments"
+          :agents="agents"
+          :networks="logicalNetworks"
+          :editing-section="editingSection"
+          :saving="savingService"
+          :config-form="configForm"
+          :config-dirty="configDirty"
+          :read-only="!canWrite"
+          @start-edit="startEditSection"
+          @cancel-edit="cancelEditSection"
+          @save="submitConfigUpdate"
+          @add-port="addPort"
+          @remove-port="removePort"
+          @delete-port="deletePort"
+          @add-env="addEnv"
+          @add-env-values="addEnvValues"
+          @remove-env="removeEnv"
+          @delete-env="deleteEnv"
+          @add-volume="addVolume"
+          @remove-volume="removeVolume"
+          @create-environment="createEnvironment"
+          @delete-environment="deleteEnvironment"
+          @select-environment="selectEnvironmentName"
+        />
+      </RouterView>
     </div>
 
     <CreateDeploymentModal
@@ -784,5 +908,5 @@ watch(activeTab, (tab) => {
       :service-id="serviceId"
       :current-environment="selectedEnvironmentName"
     />
-    </div>
+  </div>
 </template>

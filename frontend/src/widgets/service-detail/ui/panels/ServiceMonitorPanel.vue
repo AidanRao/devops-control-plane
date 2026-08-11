@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ContainerStatus } from '@/entities/service'
-import ResourceHistoryMonitor from '@/widgets/service-detail/ui/tabs/ResourceHistoryMonitor.vue'
+import ResourceHistoryMonitor from '@/widgets/service-detail/ui/panels/ResourceHistoryMonitor.vue'
 
 const props = defineProps<{
   projectId: string

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import {
   PopoverArrow,
   PopoverContent,
@@ -7,23 +8,37 @@ import {
   PopoverTrigger,
 } from 'reka-ui'
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
+  open?: boolean
   align?: 'start' | 'center' | 'end'
   side?: 'top' | 'right' | 'bottom' | 'left'
   sideOffset?: number
   collisionPadding?: number
   contentClass?: string
 }>(), {
+  open: undefined,
   align: 'center',
   side: 'bottom',
   sideOffset: 8,
   collisionPadding: 12,
   contentClass: '',
 })
+
+const emit = defineEmits<{
+  'update:open': [value: boolean]
+}>()
+
+const uncontrolledOpen = ref(false)
+const resolvedOpen = computed(() => props.open ?? uncontrolledOpen.value)
+
+function updateOpen(value: boolean) {
+  if (props.open === undefined) uncontrolledOpen.value = value
+  emit('update:open', value)
+}
 </script>
 
 <template>
-  <PopoverRoot>
+  <PopoverRoot :open="resolvedOpen" @update:open="updateOpen">
     <PopoverTrigger as-child>
       <slot name="trigger" />
     </PopoverTrigger>

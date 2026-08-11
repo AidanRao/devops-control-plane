@@ -146,12 +146,11 @@ function goBack() {
     return
   }
   router.push({
-    name: 'service-detail',
+    name: 'service-delivery',
     params: {
       projectId: record.value.project_id,
       serviceId: record.value.service_id,
     },
-    query: { tab: 'delivery' },
   })
 }
 

@@ -4,10 +4,10 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const currentDir = dirname(fileURLToPath(import.meta.url))
-const componentSource = readFileSync(resolve(currentDir, 'OverviewTab.vue'), 'utf8')
+const componentSource = readFileSync(resolve(currentDir, 'ServiceOverviewPage.vue'), 'utf8')
 const stylesSource = readFileSync(resolve(currentDir, '../../styles/serviceDetail.css'), 'utf8')
 
-describe('OverviewTab environment source metadata', () => {
+describe('ServiceOverviewPage environment source metadata', () => {
   it('renders image build source after the port cell when container metadata exists', () => {
     expect(componentSource).toContain('imageBuildInfo(environment)')
     expect(componentSource).toContain('environment-port-cell')

@@ -3,8 +3,8 @@ import { computed, ref } from 'vue'
 import { Activity, CalendarClock, ChartNoAxesCombined, ChevronRight, Clock3, Container, GitBranch, GitCommitHorizontal, MapPin, Network, Server, Terminal } from 'lucide-vue-next'
 import { ElButton, ElOption, ElSelect, ElTag } from 'element-plus'
 import type { ContainerLogs, ContainerStatus, ServiceEnvironment } from '@/entities/service'
-import LogsTab from '@/widgets/service-detail/ui/tabs/LogsTab.vue'
-import MonitorTab from '@/widgets/service-detail/ui/tabs/MonitorTab.vue'
+import ServiceLogsPanel from '@/widgets/service-detail/ui/panels/ServiceLogsPanel.vue'
+import ServiceMonitorPanel from '@/widgets/service-detail/ui/panels/ServiceMonitorPanel.vue'
 import { UiModal } from '@/shared/ui'
 
 const props = withDefaults(defineProps<{
@@ -290,7 +290,7 @@ function formatDurationSince(value: string) {
       @opened="monitorDialogOpened = true"
       @closed="monitorDialogOpened = false"
     >
-      <MonitorTab
+      <ServiceMonitorPanel
         :project-id="projectId"
         :service-id="serviceId"
         :environment-name="environmentName"
@@ -301,7 +301,7 @@ function formatDurationSince(value: string) {
       />
     </UiModal>
 
-    <LogsTab
+    <ServiceLogsPanel
       :container-logs="containerLogs"
       :logs-loading="logsLoading"
       @refresh="emit('refreshLogs')"

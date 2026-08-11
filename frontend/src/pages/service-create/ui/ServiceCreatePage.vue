@@ -400,7 +400,7 @@ async function submit() {
   try {
     const service = await createService(props.projectId, serviceConfigFormToCreatePayload(form))
     await router.push({
-      name: 'service-detail',
+      name: 'service-overview',
       params: { projectId: props.projectId, serviceId: service.id },
     })
   } catch (error: any) {

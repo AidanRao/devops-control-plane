@@ -4,10 +4,10 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const currentDir = dirname(fileURLToPath(import.meta.url))
-const componentSource = readFileSync(resolve(currentDir, 'MonitorTab.vue'), 'utf8')
+const componentSource = readFileSync(resolve(currentDir, 'ServiceMonitorPanel.vue'), 'utf8')
 const historySource = readFileSync(resolve(currentDir, 'ResourceHistoryMonitor.vue'), 'utf8')
 
-describe('MonitorTab resource charts', () => {
+describe('ServiceMonitorPanel resource charts', () => {
   it('plots memory usage as actual bytes instead of percent', () => {
     const memoryChartStart = historySource.indexOf('memoryChart.setOption(')
     const diskChartStart = historySource.indexOf('diskChart.setOption(')

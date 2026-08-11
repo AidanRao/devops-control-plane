@@ -75,7 +75,7 @@ function statusType(status: string): 'success' | 'warning' | 'danger' | 'info' {
 function goBack() {
   if (build.value) {
     router.push({
-      name: 'service-detail',
+      name: 'service-overview',
       params: {
         projectId: build.value.project_id,
         serviceId: build.value.service_id,
@@ -136,9 +136,8 @@ onBeforeUnmount(stopPolling)
             link
             type="primary"
             @click="router.push({
-              name: 'service-detail',
+              name: 'service-delivery',
               params: { projectId: build.project_id, serviceId: build.service_id },
-              query: { tab: 'delivery' },
             })"
           >
             查看自动部署
