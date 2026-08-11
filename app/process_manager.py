@@ -26,11 +26,7 @@ def _migration_command() -> list[str]:
 
 def _commands() -> list[list[str]]:
     port = os.getenv("PORT", "8000")
-    # Keep build execution, low-priority monitoring, and scheduling in
-    # separate processes. A slow sampler must never occupy the one worker that
-    # advances a delivery or build.
     concurrency = os.getenv("CELERY_WORKER_CONCURRENCY", "1")
-    monitoring_concurrency = os.getenv("CELERY_MONITORING_WORKER_CONCURRENCY", "1")
     api_command = [
         sys.executable,
         "-m",
@@ -54,19 +50,8 @@ def _commands() -> list[list[str]]:
             "app.celery_app:celery_app",
             "worker",
             "--loglevel=INFO",
-            "--queues=execution",
+            "--queues=execution,monitoring",
             f"--concurrency={concurrency}",
-        ],
-        [
-            sys.executable,
-            "-m",
-            "celery",
-            "-A",
-            "app.celery_app:celery_app",
-            "worker",
-            "--loglevel=INFO",
-            "--queues=monitoring",
-            f"--concurrency={monitoring_concurrency}",
         ],
         [
             sys.executable,
