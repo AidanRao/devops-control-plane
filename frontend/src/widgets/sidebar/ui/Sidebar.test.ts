@@ -1,18 +1,31 @@
 // @vitest-environment jsdom
 
 import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import Sidebar from './Sidebar.vue'
 
-const { fetchCurrentUser } = vi.hoisted(() => ({
+const { clearCurrentUserSession, fetchCurrentUser, fetchSsoLogoutConfiguration } = vi.hoisted(() => ({
+  clearCurrentUserSession: vi.fn(),
   fetchCurrentUser: vi.fn(),
+  fetchSsoLogoutConfiguration: vi.fn(),
 }))
 
 vi.mock('@/entities/user', () => ({
+  clearCurrentUserSession,
   fetchCurrentUser,
+  fetchSsoLogoutConfiguration,
 }))
+
+class ResizeObserverMock {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+vi.stubGlobal('ResizeObserver', ResizeObserverMock)
 
 const currentUser = {
   id: 'user-1',
@@ -34,6 +47,7 @@ async function mountSidebar() {
   await router.isReady()
 
   const wrapper = mount(Sidebar, {
+    attachTo: document.body,
     global: {
       plugins: [router],
     },
@@ -44,19 +58,48 @@ async function mountSidebar() {
 
 describe('Sidebar documentation navigation', () => {
   beforeEach(() => {
+    clearCurrentUserSession.mockReset()
     fetchCurrentUser.mockReset()
+    fetchSsoLogoutConfiguration.mockReset()
+    clearCurrentUserSession.mockResolvedValue(undefined)
     fetchCurrentUser.mockResolvedValue(currentUser)
+    fetchSsoLogoutConfiguration.mockResolvedValue({
+      logout_url: 'https://sso.example.com/api/auth/logout',
+      redirect_url: 'https://console.example.com/',
+    })
   })
 
-  it('renders the documentation entry as a regular link with an icon', async () => {
+  afterEach(() => {
+    document.body.innerHTML = ''
+    vi.restoreAllMocks()
+  })
+
+  it('moves documentation into the account popover with the requested compact actions', async () => {
     const wrapper = await mountSidebar()
 
-    const documentationLink = wrapper.get('a.sidebar-nav-item[href="/docs/"]')
+    expect(wrapper.find('a.sidebar-nav-item[href="/docs/"]').exists()).toBe(false)
 
-    expect(documentationLink.text()).toBe('文档')
-    expect(documentationLink.attributes('aria-label')).toBe('文档')
-    expect(documentationLink.find('svg').classes()).toContain('lucide-book-open')
-    expect(documentationLink.attributes('target')).toBeUndefined()
+    await wrapper.get('button.sidebar-user').trigger('click')
+    await nextTick()
+
+    const popover = document.body.querySelector('.sidebar-account-popover')
+    const documentationLink = popover?.querySelector<HTMLAnchorElement>('a[href="/docs/"]')
+    const settingsButton = popover?.querySelector<HTMLButtonElement>(
+      'button.sidebar-account-popover__settings',
+    )
+
+    expect(popover).not.toBeNull()
+    expect(popover?.textContent).toContain('Aidan Rao')
+    expect(popover?.textContent).toContain('aidan@example.com')
+    expect(documentationLink?.textContent?.trim()).toBe('文档')
+    expect(documentationLink?.querySelector('svg')?.classList).toContain('lucide-book-open')
+    expect(popover?.textContent).toContain('退出登录')
+    expect(settingsButton?.disabled).toBe(true)
+    expect(popover?.querySelector('.ui-popover-arrow')).toBeNull()
+    expect(popover?.textContent).not.toContain('Upgrade to Pro')
+    expect(popover?.textContent).not.toContain('All systems normal')
+
+    wrapper.unmount()
   })
 
   it('shows the current user above the sidebar toggle and hides details when collapsed', async () => {
@@ -75,6 +118,7 @@ describe('Sidebar documentation navigation', () => {
     expect(wrapper.get('aside').classes()).toContain('sidebar-collapsed')
     expect(wrapper.find('.sidebar-user-avatar').exists()).toBe(true)
     expect(wrapper.find('.sidebar-user-details').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('uses a text avatar and truthful fallbacks when optional profile fields are absent', async () => {
@@ -90,5 +134,29 @@ describe('Sidebar documentation navigation', () => {
     expect(wrapper.get('.sidebar-user-avatar-fallback').text()).toBe('S')
     expect(wrapper.get('.sidebar-user-details strong').text()).toBe('sso-1')
     expect(wrapper.get('.sidebar-user-details small').text()).toBe('未提供邮箱')
+    wrapper.unmount()
+  })
+
+  it('clears the local session and submits the SSO logout form', async () => {
+    const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {})
+    const wrapper = await mountSidebar()
+
+    await wrapper.get('button.sidebar-user').trigger('click')
+    await nextTick()
+
+    const logoutButton = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('.sidebar-account-popover button'),
+    ).find((button) => button.textContent?.includes('退出登录'))
+    logoutButton?.click()
+    await flushPromises()
+
+    expect(clearCurrentUserSession).toHaveBeenCalledOnce()
+    expect(fetchSsoLogoutConfiguration).toHaveBeenCalledOnce()
+    expect(submit).toHaveBeenCalledOnce()
+    expect(document.body.querySelector<HTMLFormElement>('form')?.action).toBe(
+      'https://sso.example.com/api/auth/logout?redirect=https%3A%2F%2Fconsole.example.com%2F',
+    )
+
+    wrapper.unmount()
   })
 })

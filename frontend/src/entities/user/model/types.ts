@@ -5,3 +5,8 @@ export interface CurrentUser {
   username: string | null
   avatar_url: string | null
 }
+
+export interface SsoLogoutConfiguration {
+  logout_url: string
+  redirect_url: string
+}

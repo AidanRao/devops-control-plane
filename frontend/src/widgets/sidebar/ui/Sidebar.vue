@@ -8,13 +8,21 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
 } from '@ant-design/icons-vue'
-import { Activity, BookOpen, Layers } from 'lucide-vue-next'
-import { fetchCurrentUser, type CurrentUser } from '@/entities/user'
+import { Activity, BookOpen, Layers, LogOut, Settings } from 'lucide-vue-next'
+import {
+  clearCurrentUserSession,
+  fetchCurrentUser,
+  fetchSsoLogoutConfiguration,
+  type CurrentUser,
+} from '@/entities/user'
+import { UiPopover } from '@/shared/ui'
 import logoUrl from '/logo.png?url'
 
 const route = useRoute()
 const collapsed = ref(false)
 const currentUser = ref<CurrentUser | null>(null)
+const accountPopoverOpen = ref(false)
+const logoutPending = ref(false)
 
 const emit = defineEmits<{
   (e: 'toggle', value: boolean): void
@@ -60,6 +68,43 @@ const userDisplayName = computed(() => {
 })
 
 const userInitial = computed(() => userDisplayName.value.trim().slice(0, 1).toUpperCase() || '?')
+
+function withQuery(url: string, params: Record<string, string>) {
+  const parsed = new URL(url, window.location.href)
+  Object.entries(params).forEach(([key, value]) => parsed.searchParams.set(key, value))
+  return parsed.toString()
+}
+
+async function handleLogout() {
+  if (logoutPending.value) return
+
+  logoutPending.value = true
+  accountPopoverOpen.value = false
+
+  try {
+    await clearCurrentUserSession()
+    const configuration = await fetchSsoLogoutConfiguration()
+
+    if (!configuration.logout_url) {
+      window.location.assign('/')
+      return
+    }
+
+    const form = document.createElement('form')
+    form.method = 'POST'
+    form.action = withQuery(
+      configuration.logout_url,
+      configuration.redirect_url ? { redirect: configuration.redirect_url } : {},
+    )
+    form.style.display = 'none'
+    document.body.appendChild(form)
+    form.submit()
+  } catch {
+    window.location.assign('/')
+  } finally {
+    logoutPending.value = false
+  }
+}
 </script>
 
 <template>
@@ -79,30 +124,76 @@ const userInitial = computed(() => userDisplayName.value.trim().slice(0, 1).toUp
         <component :is="item.icon" class="sidebar-nav-item-icon" />
         <span class="sidebar-nav-item-label">{{ item.label }}</span>
       </router-link>
-
-      <a href="/docs/" class="sidebar-nav-item" aria-label="文档">
-        <BookOpen class="sidebar-nav-item-icon" />
-        <span class="sidebar-nav-item-label">文档</span>
-      </a>
     </nav>
 
     <div class="sidebar-footer">
-      <div
+      <UiPopover
         v-if="currentUser"
-        class="sidebar-user"
-        :aria-label="`${userDisplayName}，${currentUser.email || '未提供邮箱'}`"
+        v-model:open="accountPopoverOpen"
+        content-class="sidebar-account-popover"
+        side="top"
+        align="start"
+        :side-offset="10"
+        :collision-padding="12"
+        :show-arrow="false"
       >
-        <span class="sidebar-user-avatar">
-          <span v-if="!currentUser.avatar_url" class="sidebar-user-avatar-fallback" aria-hidden="true">
-            {{ userInitial }}
-          </span>
-          <img v-else :src="currentUser.avatar_url" :alt="`${userDisplayName}的头像`" />
-        </span>
-        <span v-if="!collapsed" class="sidebar-user-details">
-          <strong>{{ userDisplayName }}</strong>
-          <small>{{ currentUser.email || '未提供邮箱' }}</small>
-        </span>
-      </div>
+        <template #trigger>
+          <button
+            type="button"
+            class="sidebar-user"
+            :aria-label="`打开 ${userDisplayName} 的账户菜单`"
+          >
+            <span class="sidebar-user-avatar">
+              <span
+                v-if="!currentUser.avatar_url"
+                class="sidebar-user-avatar-fallback"
+                aria-hidden="true"
+              >
+                {{ userInitial }}
+              </span>
+              <img v-else :src="currentUser.avatar_url" :alt="`${userDisplayName}的头像`" />
+            </span>
+            <span v-if="!collapsed" class="sidebar-user-details">
+              <strong>{{ userDisplayName }}</strong>
+              <small>{{ currentUser.email || '未提供邮箱' }}</small>
+            </span>
+          </button>
+        </template>
+
+        <div class="sidebar-account-popover__header">
+          <div class="sidebar-account-popover__identity">
+            <strong :title="userDisplayName">{{ userDisplayName }}</strong>
+            <small :title="currentUser.email || '未提供邮箱'">
+              {{ currentUser.email || '未提供邮箱' }}
+            </small>
+          </div>
+          <button
+            type="button"
+            class="sidebar-account-popover__settings"
+            aria-label="用户信息设置暂未开放"
+            title="用户信息设置暂未开放"
+            disabled
+          >
+            <Settings :size="19" />
+          </button>
+        </div>
+
+        <div class="sidebar-account-popover__actions">
+          <a href="/docs/" class="sidebar-account-popover__action" @click="accountPopoverOpen = false">
+            <span>文档</span>
+            <BookOpen :size="18" />
+          </a>
+          <button
+            type="button"
+            class="sidebar-account-popover__action"
+            :disabled="logoutPending"
+            @click="handleLogout"
+          >
+            <span>{{ logoutPending ? '正在退出…' : '退出登录' }}</span>
+            <LogOut :size="18" />
+          </button>
+        </div>
+      </UiPopover>
 
       <button
         type="button"
@@ -278,14 +369,31 @@ const userInitial = computed(() => userDisplayName.value.trim().slice(0, 1).toUp
 }
 
 .sidebar-user {
+  width: 100%;
   min-width: 0;
   padding: 12px 12px 8px;
   display: flex;
   align-items: center;
   gap: 10px;
+  color: inherit;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
   transition:
     padding 0.2s ease,
-    gap 0.2s ease;
+    gap 0.2s ease,
+    background 0.2s ease;
+}
+
+.sidebar-user:hover,
+.sidebar-user[data-state='open'] {
+  background: #f8fafc;
+}
+
+.sidebar-user:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: -2px;
 }
 
 .sidebar-collapsed .sidebar-user {
@@ -418,5 +526,108 @@ const userInitial = computed(() => userDisplayName.value.trim().slice(0, 1).toUp
   .sidebar-toggle {
     display: none;
   }
+}
+</style>
+
+<style>
+.sidebar-account-popover.ui-popover-content {
+  width: 272px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 12px;
+}
+
+.sidebar-account-popover__header {
+  min-width: 0;
+  padding: 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sidebar-account-popover__identity {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sidebar-account-popover__identity strong,
+.sidebar-account-popover__identity small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-account-popover__identity strong {
+  color: #18181b;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.sidebar-account-popover__identity small {
+  color: #71717a;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.sidebar-account-popover__settings {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  flex: 0 0 32px;
+  align-items: center;
+  justify-content: center;
+  color: #a1a1aa;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  cursor: not-allowed;
+}
+
+.sidebar-account-popover__actions {
+  padding: 6px;
+  border-top: 1px solid #e4e4e7;
+}
+
+.sidebar-account-popover__action {
+  width: 100%;
+  height: 40px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #3f3f46;
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  text-decoration: none;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease;
+}
+
+.sidebar-account-popover__action:hover {
+  color: #18181b;
+  background: #f4f4f5;
+}
+
+.sidebar-account-popover__action:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: -2px;
+}
+
+.sidebar-account-popover__action:disabled {
+  color: #a1a1aa;
+  cursor: wait;
 }
 </style>

@@ -15,6 +15,7 @@ const props = withDefaults(defineProps<{
   sideOffset?: number
   collisionPadding?: number
   contentClass?: string
+  showArrow?: boolean
 }>(), {
   open: undefined,
   align: 'center',
@@ -22,6 +23,7 @@ const props = withDefaults(defineProps<{
   sideOffset: 8,
   collisionPadding: 12,
   contentClass: '',
+  showArrow: true,
 })
 
 const emit = defineEmits<{
@@ -52,7 +54,7 @@ function updateOpen(value: boolean) {
         :collision-padding="collisionPadding"
       >
         <slot />
-        <PopoverArrow class="ui-popover-arrow" :width="12" :height="6" />
+        <PopoverArrow v-if="showArrow" class="ui-popover-arrow" :width="12" :height="6" />
       </PopoverContent>
     </PopoverPortal>
   </PopoverRoot>
