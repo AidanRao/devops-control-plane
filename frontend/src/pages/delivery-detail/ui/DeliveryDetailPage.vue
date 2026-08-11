@@ -25,11 +25,13 @@ import {
   type DeliveryRecordStatus,
 } from '@/entities/delivery'
 import DeliveryRedeployModal from '@/features/delivery-actions/ui/DeliveryRedeployModal.vue'
+import WorkflowStepList from './WorkflowStepList.vue'
 import { fetchAgents, type AgentInfo } from '@/entities/agent'
 import { useWorkflowExecution, type WorkflowNodeRun } from '@/entities/workflow'
 import {
   imageAddress,
   machineDisplayName,
+  orderWorkflowNodes,
 } from '../model/deliveryDetail'
 import { getErrorMessage } from '@/shared/lib/errors'
 import {
@@ -60,10 +62,10 @@ const workflow = useWorkflowExecution(
 )
 const buildWorkflowNodes = computed(() => workflow.runs.value
   .filter(run => run.type === 'image-build')
-  .flatMap(run => run.nodes))
+  .flatMap(run => orderWorkflowNodes(run.nodes)))
 const deploymentWorkflowNodes = computed(() => workflow.runs.value
   .filter(run => run.type === 'deployment')
-  .flatMap(run => run.nodes))
+  .flatMap(run => orderWorkflowNodes(run.nodes)))
 
 const serviceSnapshot = computed(() => record.value?.snapshot.service ?? {})
 const environmentSnapshot = computed(() => record.value?.snapshot.environment ?? {})
@@ -106,10 +108,14 @@ async function load(showLoading = true) {
     const nextRecord = await fetchDeliveryRecord(props.deliveryTargetId)
     const buildJustStarted = nextRecord.build?.status === 'Running'
       && record.value?.build?.status !== 'Running'
+    const deploymentJustStarted = nextRecord.deployment?.status === 'Running'
+      && record.value?.deployment?.status !== 'Running'
     record.value = nextRecord
-    if (buildJustStarted && !expanded.value.includes('build')) {
-      expanded.value = [...expanded.value, 'build']
-    }
+    const activePipelines = [
+      buildJustStarted ? 'build' : '',
+      deploymentJustStarted ? 'deployment' : '',
+    ].filter(Boolean)
+    expanded.value = [...new Set([...expanded.value, ...activePipelines])]
     syncPolling()
   } finally {
     if (showLoading) loading.value = false
@@ -151,15 +157,6 @@ function formatDuration(seconds?: number | null) {
   if (hours) return `${hours}h ${minutes}m ${remaining}s`
   if (minutes) return `${minutes}m ${remaining}s`
   return `${remaining}s`
-}
-
-function formatStepDuration(step: WorkflowNodeRun) {
-  if (!step.started_at || !step.finished_at) return ''
-  const seconds = Math.max(
-    0,
-    Math.round((new Date(step.finished_at).getTime() - new Date(step.started_at).getTime()) / 1000),
-  )
-  return formatDuration(seconds)
 }
 
 function formatPipelineDuration(item?: {
@@ -561,23 +558,12 @@ onBeforeUnmount(() => {
                 <CheckCircle2 :size="17" />
                 This deployment reused the existing image, so no new build steps were run.
               </div>
-              <div v-else class="steps-list">
-                <details
-                  v-for="step in buildWorkflowNodes"
-                  :key="step.id"
-                  class="step-row"
-                  :open="step.status === 'Running'"
-                >
-                  <summary>
-                    <component :is="statusIcon(step.status)" :size="16" :class="{ spinning: step.status === 'Running' }" />
-                    <strong>{{ step.key }}</strong>
-                    <span>{{ step.status }}</span>
-                    <small>{{ formatStepDuration(step) }}</small>
-                  </summary>
-                  <pre v-if="workflowNodeOutput(step)">{{ workflowNodeOutput(step) }}</pre>
-                  <div v-else class="step-empty">No log output for this step.</div>
-                </details>
-              </div>
+              <WorkflowStepList
+                v-else
+                :steps="buildWorkflowNodes"
+                :output="workflowNodeOutput"
+                empty-text="No log output for this step."
+              />
             </div>
             <div v-else class="pipeline-empty">{{ record.build_waiting_reason }}</div>
           </ElCollapseItem>
@@ -616,18 +602,11 @@ onBeforeUnmount(() => {
                   </span>
                 </span>
               </div>
-              <div class="steps-list">
-                <details v-for="step in deploymentWorkflowNodes" :key="step.id" class="step-row">
-                  <summary>
-                    <component :is="statusIcon(step.status)" :size="16" :class="{ spinning: step.status === 'Running' }" />
-                    <strong>{{ step.key }}</strong>
-                    <span>{{ step.status }}</span>
-                    <small>{{ formatStepDuration(step) }}</small>
-                  </summary>
-                  <pre v-if="workflowNodeOutput(step)">{{ workflowNodeOutput(step) }}</pre>
-                  <div v-else class="step-empty">No execution details for this step.</div>
-                </details>
-              </div>
+              <WorkflowStepList
+                :steps="deploymentWorkflowNodes"
+                :output="workflowNodeOutput"
+                empty-text="No execution details for this step."
+              />
             </div>
             <div v-else class="pipeline-empty">{{ record.deployment_waiting_reason }}</div>
           </ElCollapseItem>
@@ -1127,69 +1106,9 @@ pre {
   font-size: 12px;
 }
 
-.steps-list {
-  overflow: hidden;
-  border: 1px solid #e4e4e7;
-  border-radius: 9px;
-  background: #fff;
-}
-
-.step-row {
-  border-bottom: 1px solid #ececef;
-}
-
-.step-row:last-child {
-  border-bottom: 0;
-}
-
-.step-row summary {
-  min-height: 46px;
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) 90px 70px;
-  align-items: center;
-  gap: 10px;
-  padding: 0 13px;
-  list-style: none;
-  cursor: pointer;
-}
-
-.step-row summary::-webkit-details-marker {
-  display: none;
-}
-
-.step-row summary strong,
-.step-row summary span,
-.step-row summary small {
-  font-size: 12px;
-}
-
-.step-row summary span,
-.step-row summary small {
-  color: #71717a;
-}
-
-.step-row pre {
-  max-height: 420px;
-  margin: 0;
-  overflow: auto;
-  padding: 15px;
-  border-top: 1px solid #27272a;
-  background: #18181b;
-  color: #e4e4e7;
-  font-size: 11px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-}
-
-.step-empty,
 .pipeline-empty {
   color: #71717a;
   font-size: 12px;
-}
-
-.step-empty {
-  padding: 14px;
-  border-top: 1px solid #ececef;
 }
 
 .pipeline-empty {

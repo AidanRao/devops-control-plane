@@ -364,10 +364,7 @@ class DeliveryService:
         )
         if environment is None:
             return None
-        status = await runtime.snapshot_store.get(
-            environment.agent_id,
-            environment.container_name,
-        )
+        status = await runtime.snapshot_store.get(environment.id)
         return self._record_from_runtime_status(record, status)
 
     def _record_from_runtime_status(self, record, status):
