@@ -15,7 +15,7 @@ from urllib.parse import urlencode, urlparse
 from urllib.request import Request as UrlRequest
 from urllib.request import urlopen
 
-from fastapi import HTTPException, Request, Response, status
+from fastapi import Depends, HTTPException, Request, Response, status
 
 from ...core.config import settings
 
@@ -83,6 +83,16 @@ async def require_sso_user(request: Request) -> AuthenticatedUser:
             },
         )
     return user
+
+
+async def require_current_user(
+    request: Request,
+    identity: AuthenticatedUser = Depends(require_sso_user),
+):
+    from ..users.service import UserService
+
+    service: UserService = request.app.state.container.get(UserService)
+    return service.resolve_identity(identity)
 
 
 def get_current_user(request: Request) -> AuthenticatedUser | None:

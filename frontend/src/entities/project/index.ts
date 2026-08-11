@@ -1,2 +1,2 @@
 export * from './api/projectApi'
-export type * from './model/types'
+export * from './model/types'

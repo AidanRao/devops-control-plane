@@ -8,6 +8,7 @@ import ImageBuildDetailPage from '@/pages/image-build-detail'
 import ImageRegistriesPage from '@/pages/image-registries'
 import ImageRepositoryDetailPage from '@/pages/image-repository-detail'
 import ProjectDetailPage from '@/pages/project-detail'
+import ProjectMembersPage from '@/pages/project-members'
 import ProjectsPage from '@/pages/projects'
 import ServiceCreatePage from '@/pages/service-create'
 import ServiceDetailPage from '@/pages/service-detail'
@@ -45,6 +46,12 @@ const routes: RouteRecordRaw[] = [
       path: '/projects/:projectId/services/new',
       name: 'service-create',
       component: ServiceCreatePage,
+      props: true,
+    },
+    {
+      path: '/projects/:projectId/settings/members',
+      name: 'project-members',
+      component: ProjectMembersPage,
       props: true,
     },
     {

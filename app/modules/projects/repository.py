@@ -5,11 +5,12 @@ from typing import List, Optional, Protocol
 
 from sqlalchemy import delete, func, select
 
-from .domain import Project, ProjectEnvironment, ProjectNetwork
+from .domain import Project, ProjectEnvironment, ProjectNetwork, ProjectRole
 from .models import (
     project_environment_networks,
     project_environments,
     project_networks,
+    project_members,
     projects,
 )
 from ..services.models import service_networks
@@ -19,7 +20,15 @@ class ProjectRepository(Protocol):
     def list_projects(self) -> List[Project]:
         ...
 
+    def list_projects_by_ids(self, project_ids: list[str]) -> List[Project]:
+        ...
+
     def get_project(self, project_id: str) -> Optional[Project]:
+        ...
+
+    def create_project_with_owner(
+        self, project: Project, environment: ProjectEnvironment, owner_user_id: str
+    ) -> Project:
         ...
 
     def save_project(self, project: Project) -> Project:
@@ -88,6 +97,17 @@ class PostgresProjectRepository:
             rows = session.execute(select(projects).order_by(projects.c.created_at)).mappings().all()
             return [self._project(row) for row in rows]
 
+    def list_projects_by_ids(self, project_ids: list[str]) -> List[Project]:
+        if not project_ids:
+            return []
+        with self.session_factory() as session:
+            rows = session.execute(
+                select(projects)
+                .where(projects.c.id.in_(project_ids))
+                .order_by(projects.c.created_at)
+            ).mappings().all()
+            return [self._project(row) for row in rows]
+
     def get_project(self, project_id: str) -> Optional[Project]:
         with self.session_factory() as session:
             row = session.execute(
@@ -98,15 +118,62 @@ class PostgresProjectRepository:
     def save_project(self, project: Project) -> Project:
         project.updated_at = utcnow()
         with self.session_factory.begin() as session:
-            session.execute(delete(projects).where(projects.c.id == project.id))
+            exists = session.scalar(
+                select(projects.c.id).where(projects.c.id == project.id)
+            )
+            values = {
+                "name": project.name,
+                "slug": project.slug,
+                "description": project.description,
+                "updated_at": project.updated_at,
+            }
+            if exists is None:
+                session.execute(projects.insert().values(
+                    id=project.id,
+                    created_at=project.created_at,
+                    **values,
+                ))
+            else:
+                session.execute(
+                    projects.update().where(projects.c.id == project.id).values(**values)
+                )
+        return project
+
+    def create_project_with_owner(
+        self, project: Project, environment: ProjectEnvironment, owner_user_id: str
+    ) -> Project:
+        now = utcnow()
+        project.created_at = now
+        project.updated_at = now
+        environment.created_at = now
+        environment.updated_at = now
+        with self.session_factory.begin() as session:
             session.execute(
                 projects.insert().values(
                     id=project.id,
                     name=project.name,
                     slug=project.slug,
                     description=project.description,
-                    created_at=project.created_at,
-                    updated_at=project.updated_at,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            session.execute(
+                project_environments.insert().values(
+                    id=environment.id,
+                    project_id=project.id,
+                    name=environment.name,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            session.execute(
+                project_members.insert().values(
+                    project_id=project.id,
+                    user_id=owner_user_id,
+                    role=ProjectRole.OWNER.value,
+                    created_at=now,
+                    updated_at=now,
                 )
             )
         return project

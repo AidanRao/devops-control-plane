@@ -2,6 +2,9 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from ..projects.access import ProjectAccess, require_project_read, require_project_write
+from ..auth.service import require_current_user
+from ..users.domain import User
 
 from ...bootstrap.presenters import _deployment_view, _image_build_view
 from ...shared.deployment_snapshots import DeploymentSnapshotCodec
@@ -112,6 +115,7 @@ def delivery_view(run) -> DeliveryRunView:
 async def list_delivery_runs(
     project_id: str,
     service_id: str,
+    access: ProjectAccess = Depends(require_project_read),
     deps: DeliveryDependencies = Depends(get_delivery_dependencies),
 ) -> DeliveryRunsResponse:
     return DeliveryRunsResponse(items=[delivery_view(run) for run in deps.delivery_service.list_runs(project_id, service_id)])
@@ -120,6 +124,7 @@ async def list_delivery_runs(
 @router.get("/delivery-runs/{delivery_run_id}", response_model=DeliveryRunView)
 async def get_delivery_run(
     delivery_run_id: str,
+    access: ProjectAccess = Depends(require_project_read),
     deps: DeliveryDependencies = Depends(get_delivery_dependencies),
 ) -> DeliveryRunView:
     run = deps.delivery_service.get_run(delivery_run_id)
@@ -260,6 +265,7 @@ async def list_delivery_records(
     state: str | None = None,
     pushed_from: datetime | None = None,
     pushed_to: datetime | None = None,
+    access: ProjectAccess = Depends(require_project_read),
     deps: DeliveryDependencies = Depends(get_delivery_dependencies),
 ) -> DeliveryRecordsResponse:
     statuses = _delivery_statuses_from_state(state)
@@ -294,6 +300,7 @@ async def list_delivery_records(
 )
 async def get_delivery_record(
     delivery_target_id: str,
+    access: ProjectAccess = Depends(require_project_read),
     deps: DeliveryDependencies = Depends(get_delivery_dependencies),
 ) -> DeliveryRecordDetailView:
     record = deps.delivery_service.get_record(delivery_target_id)
@@ -391,6 +398,8 @@ async def redeploy_delivery_record(
     delivery_target_id: str,
     body: RedeployDeliveryRecordRequest,
     deps: DeliveryDependencies = Depends(get_delivery_dependencies),
+    user: User = Depends(require_current_user),
+    access: ProjectAccess = Depends(require_project_write),
 ) -> CreateWorkflowResponse:
     try:
         with deps.workflow_launcher.unit_of_work():
@@ -410,6 +419,8 @@ async def redeploy_delivery_record(
                 },
                 resource_type="delivery-run",
                 resource_id=run.id,
+                project_id=run.project_id,
+                requested_by=user.id,
             )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
@@ -427,6 +438,7 @@ async def redeploy_delivery_record(
 )
 async def preview_delivery_rollback(
     delivery_target_id: str,
+    access: ProjectAccess = Depends(require_project_read),
     deps: DeliveryDependencies = Depends(get_delivery_dependencies),
 ) -> RollbackPreviewResponse:
     try:
@@ -456,6 +468,8 @@ async def rollback_delivery_record(
             max_length=200,
         ),
     ] = None,
+    user: User = Depends(require_current_user),
+    access: ProjectAccess = Depends(require_project_write),
 ) -> CreateWorkflowResponse:
     try:
         with deps.workflow_launcher.unit_of_work():
@@ -476,6 +490,8 @@ async def rollback_delivery_record(
                 },
                 resource_type="delivery-run",
                 resource_id=run.id,
+                project_id=run.project_id,
+                requested_by=user.id,
                 idempotency_key=(
                     f"rollback:{run.service_id}:{idempotency_key.strip()}"
                     if idempotency_key and idempotency_key.strip()
@@ -498,6 +514,7 @@ async def rollback_delivery_record(
 )
 async def delete_delivery_record(
     delivery_target_id: str,
+    access: ProjectAccess = Depends(require_project_write),
     deps: DeliveryDependencies = Depends(get_delivery_dependencies),
 ) -> Response:
     try:

@@ -1,4 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
+from ..projects.access import ProjectAccess, require_project_read, require_project_write
+from ..auth.service import require_current_user
+from ..users.domain import User
 
 from ...infrastructure.github import GitHubClientError, GitHubResourceNotFound
 from ...infrastructure.registry import RegistryClientError
@@ -28,6 +31,7 @@ router = APIRouter()
 async def deployment_creation_options(
     project_id: str,
     service_id: str,
+    access: ProjectAccess = Depends(require_project_read),
     deps: DeploymentCreationDependencies = Depends(
         get_deployment_creation_dependencies
     ),
@@ -50,6 +54,7 @@ async def resolve_deployment_code_reference(
     project_id: str,
     service_id: str,
     body: ResolveDeploymentCodeReferenceRequest,
+    access: ProjectAccess = Depends(require_project_read),
     deps: DeploymentCreationDependencies = Depends(
         get_deployment_creation_dependencies
     ),
@@ -81,6 +86,8 @@ async def create_deployment_request(
     deps: DeploymentCreationDependencies = Depends(
         get_deployment_creation_dependencies
     ),
+    user: User = Depends(require_current_user),
+    access: ProjectAccess = Depends(require_project_write),
 ) -> CreateDeploymentResponse:
     try:
         if isinstance(body.source, GitDeploymentSourceRequest):
@@ -103,6 +110,8 @@ async def create_deployment_request(
                     },
                     resource_type="delivery-run",
                     resource_id=run.id,
+                    project_id=project_id,
+                    requested_by=user.id,
                 )
             return CreateDeploymentResponse(
                 id=run.targets[0].id,
@@ -127,6 +136,8 @@ async def create_deployment_request(
                 },
                 resource_type="delivery-run",
                 resource_id=run.id,
+                project_id=project_id,
+                requested_by=user.id,
             )
         return CreateDeploymentResponse(
             id=run.targets[0].id,

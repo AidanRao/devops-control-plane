@@ -29,13 +29,14 @@ import {
   formatCpuCores,
 } from '../../model/cpuUsage'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   service: DockerService | null
   deployments: Deployment[]
   imageBuilds: ImageBuild[]
   environmentStatuses: Record<string, ContainerStatus | null>
   restarting?: boolean
-}>()
+  readOnly?: boolean
+}>(), { readOnly: false })
 
 const emit = defineEmits<{
   (e: 'view-all-deployments'): void
@@ -351,6 +352,7 @@ function openBuild(build: ImageBuild) {
               发布记录
             </ElButton>
             <ElButton
+              v-if="!readOnly"
               link
               type="primary"
               size="small"
@@ -362,7 +364,7 @@ function openBuild(build: ImageBuild) {
               <el-icon><RefreshRight /></el-icon>
               重启
             </ElButton>
-            <UiMenu>
+            <UiMenu v-if="!readOnly">
               <template #trigger>
                 <ElButton
                   size="small"

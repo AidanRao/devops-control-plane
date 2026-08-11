@@ -48,12 +48,13 @@ import {
 import { currentDeliveryRecordIds } from '../../model/currentDeliveryRecords'
 import DeliveryAuthorPopover from './DeliveryAuthorPopover.vue'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   projectId: string
   serviceId: string
   githubRepositoryFullName: string
   environmentStatuses: Record<string, ContainerStatus | null>
-}>()
+  readOnly?: boolean
+}>(), { readOnly: false })
 const emit = defineEmits<{
   'create-deployment': []
 }>()
@@ -298,7 +299,7 @@ onBeforeUnmount(() => {
         label="Status"
         aria-label="Filter by status"
       />
-      <UiMenu trigger-label="Deployment actions">
+      <UiMenu v-if="!readOnly" trigger-label="Deployment actions">
         <UiMenuItem @select="openSettings">
           <Settings :size="16" />
           Settings
@@ -444,6 +445,7 @@ onBeforeUnmount(() => {
                 </button>
               </template>
               <UiMenuItem
+                v-if="!readOnly"
                 :disabled="Boolean(rollbackDisabledReason(record))"
                 :tooltip="rollbackDisabledReason(record)"
                 @select="openRollback(record)"
@@ -451,12 +453,13 @@ onBeforeUnmount(() => {
                 <RotateCcw :size="16" />
                 Rollback
               </UiMenuItem>
-              <UiMenuSeparator />
+              <UiMenuSeparator v-if="!readOnly" />
               <UiMenuItem @select="openRecord(record)">
                 <Search :size="16" />
                 Inspect Deployment
               </UiMenuItem>
               <UiMenuItem
+                v-if="!readOnly"
                 :disabled="record.status === 'Pending'
                   || record.status === 'Running'
                   || actionLoadingId === record.id"
@@ -488,12 +491,14 @@ onBeforeUnmount(() => {
     />
 
     <DeliveryRollbackModal
+      v-if="!readOnly"
       :open="rollbackOpen"
       :target="rollbackTarget"
       :github-repository-full-name="githubRepositoryFullName"
       @update:open="rollbackOpen = $event"
     />
     <DeliveryRedeployModal
+      v-if="!readOnly"
       :open="redeployOpen"
       :record="redeployRecord"
       @update:open="redeployOpen = $event"

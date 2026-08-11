@@ -16,6 +16,8 @@ class ProjectView(BaseModel):
     description: str = ""
     created_at: datetime
     updated_at: datetime
+    current_user_role: Literal["OWNER", "DEVELOPER", "REPORTER"]
+    permissions: List[str] = Field(default_factory=list)
 
 
 class ProjectsResponse(BaseModel):
@@ -55,3 +57,39 @@ class ProjectNetworkView(ProjectNetworkPayload):
 
 class ProjectNetworksResponse(BaseModel):
     items: List[ProjectNetworkView] = Field(default_factory=list)
+
+
+class UserSummaryView(BaseModel):
+    id: str
+    sso_user_id: str
+    email: Optional[str] = None
+    username: Optional[str] = None
+    avatar_url: Optional[str] = None
+
+
+class UserSummariesResponse(BaseModel):
+    items: List[UserSummaryView] = Field(default_factory=list)
+
+
+class ProjectMemberView(BaseModel):
+    user: UserSummaryView
+    role: Literal["OWNER", "DEVELOPER", "REPORTER"]
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProjectMembersResponse(BaseModel):
+    items: List[ProjectMemberView] = Field(default_factory=list)
+
+
+class ProjectMemberPayload(BaseModel):
+    user_id: str = Field(..., min_length=1, max_length=64)
+    role: Literal["DEVELOPER", "REPORTER"]
+
+
+class ProjectMemberRolePayload(BaseModel):
+    role: Literal["DEVELOPER", "REPORTER"]
+
+
+class OwnershipTransferPayload(BaseModel):
+    new_owner_user_id: str = Field(..., min_length=1, max_length=64)

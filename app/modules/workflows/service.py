@@ -34,6 +34,7 @@ class WorkflowLauncher:
         workflow_input: Mapping[str, Any],
         resource_type: str,
         resource_id: str,
+        project_id: str | None = None,
         requested_by: str = "system",
         idempotency_key: str | None = None,
         definition_version: int = 1,
@@ -51,6 +52,7 @@ class WorkflowLauncher:
             graph=graph,
             resource_type=resource_type,
             resource_id=resource_id,
+            project_id=project_id,
             requested_by=requested_by,
             idempotency_key=idempotency_key,
             parent_run_id=parent_run_id,
@@ -61,7 +63,7 @@ class WorkflowLauncher:
         self.resource_linker.link(resource_type, resource_id, run.id)
         return run
 
-    def retry(self, run_id: str) -> WorkflowRun:
+    def retry(self, run_id: str, *, requested_by: str | None = None) -> WorkflowRun:
         previous = self.repository.get(run_id)
         if previous is None:
             raise KeyError("workflow run not found")
@@ -73,7 +75,8 @@ class WorkflowLauncher:
             workflow_input=previous.input,
             resource_type=previous.resource_type,
             resource_id=previous.resource_id,
-            requested_by=previous.requested_by,
+            project_id=previous.project_id,
+            requested_by=requested_by or previous.requested_by,
             root_run_id=previous.root_run_id or previous.id,
             retry_of_run_id=previous.id,
         )

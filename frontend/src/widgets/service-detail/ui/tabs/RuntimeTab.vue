@@ -7,7 +7,7 @@ import LogsTab from '@/widgets/service-detail/ui/tabs/LogsTab.vue'
 import MonitorTab from '@/widgets/service-detail/ui/tabs/MonitorTab.vue'
 import { UiModal } from '@/shared/ui'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   projectId: string
   serviceId: string
   environments: ServiceEnvironment[]
@@ -20,7 +20,8 @@ const props = defineProps<{
   restarting: boolean
   canStop: boolean
   canRestart: boolean
-}>()
+  readOnly?: boolean
+}>(), { readOnly: false })
 
 const emit = defineEmits<{
   'update:environmentName': [value: string]
@@ -192,8 +193,8 @@ function formatDurationSince(value: string) {
       </div>
       <div class="runtime-actions">
         <ElButton @click="emit('refreshRuntime')">刷新</ElButton>
-        <ElButton :loading="stopping" :disabled="!canStop" @click="emit('stop')">停止</ElButton>
-        <ElButton type="primary" :loading="restarting" :disabled="!canRestart" @click="emit('restart')">重启</ElButton>
+        <ElButton v-if="!readOnly" :loading="stopping" :disabled="!canStop" @click="emit('stop')">停止</ElButton>
+        <ElButton v-if="!readOnly" type="primary" :loading="restarting" :disabled="!canRestart" @click="emit('restart')">重启</ElButton>
       </div>
     </section>
 

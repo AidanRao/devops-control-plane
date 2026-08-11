@@ -337,6 +337,19 @@ class DeploymentServiceTests(unittest.IsolatedAsyncioTestCase):
             lambda _repository_id, _tag: "sha256:" + ("a" * 64)
         )
         self.project_service = ProjectService(self.project_repo, self.environment_repo)
+        from app.modules.auth.service import AuthenticatedUser
+        from app.modules.users.repository import PostgresUserRepository
+        from app.modules.users.service import UserService
+
+        self.test_user = UserService(
+            PostgresUserRepository(self.session_factory)
+        ).sync_login(
+            AuthenticatedUser(sso_user_id="test-owner", username="test-owner")
+        )
+        create_project = self.project_service.create_project
+        self.project_service.create_project = lambda name, description="": create_project(
+            name, description, owner_user_id=self.test_user.id
+        )
         self.network_service = ProjectNetworkService(
             self.network_repo,
             self.project_repo,

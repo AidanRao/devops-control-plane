@@ -150,6 +150,7 @@ class BuildPrecheckWorkflowTests(unittest.IsolatedAsyncioTestCase):
                 return nodes
 
         view = get_service_build_precheck_endpoint(
+            "project-1",
             workflow.id,
             SimpleNamespace(workflow_repository=Repository()),
         )

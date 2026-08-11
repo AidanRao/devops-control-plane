@@ -59,6 +59,20 @@ def upgrade() -> None:
     sa.PrimaryKeyConstraint('id', name=op.f('pk_image_registries')),
     sa.UniqueConstraint('registry_url', name=op.f('uq_image_registries_registry_url'))
     )
+    op.create_table('users',
+    sa.Column('id', sa.String(length=64), nullable=False),
+    sa.Column('sso_user_id', sa.String(length=200), nullable=False),
+    sa.Column('email', sa.String(length=320), nullable=True),
+    sa.Column('username', sa.String(length=200), nullable=True),
+    sa.Column('avatar_url', sa.String(length=1000), nullable=True),
+    sa.Column('last_login_at', sa.DateTime(timezone=True), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+    sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
+    sa.PrimaryKeyConstraint('id', name=op.f('pk_users'))
+    )
+    with op.batch_alter_table('users', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_users_sso_user_id'), ['sso_user_id'], unique=True)
+
     op.create_table('projects',
     sa.Column('id', sa.String(length=64), nullable=False),
     sa.Column('name', sa.String(length=100), nullable=False),
@@ -78,6 +92,7 @@ def upgrade() -> None:
     sa.Column('output', sa.JSON(), nullable=False),
     sa.Column('resource_type', sa.String(length=80), nullable=False),
     sa.Column('resource_id', sa.String(length=64), nullable=False),
+    sa.Column('project_id', sa.String(length=64), nullable=True),
     sa.Column('requested_by', sa.String(length=200), nullable=False),
     sa.Column('idempotency_key', sa.String(length=300), nullable=True),
     sa.Column('root_run_id', sa.String(length=64), nullable=True),
@@ -95,6 +110,7 @@ def upgrade() -> None:
     sa.Column('finished_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('lock_version', sa.Integer(), nullable=False),
     sa.ForeignKeyConstraint(['parent_run_id'], ['workflow_runs.id'], name=op.f('fk_workflow_runs_parent_run_id_workflow_runs'), ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['project_id'], ['projects.id'], name=op.f('fk_workflow_runs_project_id_projects'), ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['retry_of_run_id'], ['workflow_runs.id'], name=op.f('fk_workflow_runs_retry_of_run_id_workflow_runs'), ondelete='SET NULL'),
     sa.ForeignKeyConstraint(['root_run_id'], ['workflow_runs.id'], name=op.f('fk_workflow_runs_root_run_id_workflow_runs'), ondelete='SET NULL'),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_workflow_runs')),
@@ -104,12 +120,34 @@ def upgrade() -> None:
         batch_op.create_index(batch_op.f('ix_workflow_runs_available_at'), ['available_at'], unique=False)
         batch_op.create_index(batch_op.f('ix_workflow_runs_parent_node_run_id'), ['parent_node_run_id'], unique=False)
         batch_op.create_index(batch_op.f('ix_workflow_runs_parent_run_id'), ['parent_run_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_workflow_runs_project_id'), ['project_id'], unique=False)
         batch_op.create_index('ix_workflow_runs_resource', ['resource_type', 'resource_id'], unique=False)
         batch_op.create_index(batch_op.f('ix_workflow_runs_resource_id'), ['resource_id'], unique=False)
         batch_op.create_index(batch_op.f('ix_workflow_runs_retry_of_run_id'), ['retry_of_run_id'], unique=False)
         batch_op.create_index(batch_op.f('ix_workflow_runs_root_run_id'), ['root_run_id'], unique=False)
         batch_op.create_index(batch_op.f('ix_workflow_runs_status'), ['status'], unique=False)
         batch_op.create_index(batch_op.f('ix_workflow_runs_type'), ['type'], unique=False)
+
+    op.create_table('project_members',
+    sa.Column('project_id', sa.String(length=64), nullable=False),
+    sa.Column('user_id', sa.String(length=64), nullable=False),
+    sa.Column('role', sa.String(length=20), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+    sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
+    sa.CheckConstraint("role IN ('OWNER', 'DEVELOPER', 'REPORTER')", name='ck_project_members_role'),
+    sa.ForeignKeyConstraint(['project_id'], ['projects.id'], name=op.f('fk_project_members_project_id_projects'), ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['user_id'], ['users.id'], name=op.f('fk_project_members_user_id_users'), ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('project_id', 'user_id', name=op.f('pk_project_members'))
+    )
+    with op.batch_alter_table('project_members', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_project_members_user_id'), ['user_id'], unique=False)
+        batch_op.create_index(
+            'uq_project_members_single_owner',
+            ['project_id'],
+            unique=True,
+            sqlite_where=sa.text("role = 'OWNER'"),
+            postgresql_where=sa.text("role = 'OWNER'"),
+        )
 
     op.create_table('agent_presence',
     sa.Column('agent_id', sa.String(length=200), nullable=False),
@@ -694,6 +732,11 @@ def downgrade() -> None:
     op.drop_table('image_namespaces')
     op.drop_table('execution_log_events')
     op.drop_table('agent_presence')
+    with op.batch_alter_table('project_members', schema=None) as batch_op:
+        batch_op.drop_index('uq_project_members_single_owner')
+        batch_op.drop_index(batch_op.f('ix_project_members_user_id'))
+
+    op.drop_table('project_members')
     with op.batch_alter_table('workflow_runs', schema=None) as batch_op:
         batch_op.drop_index(batch_op.f('ix_workflow_runs_type'))
         batch_op.drop_index(batch_op.f('ix_workflow_runs_status'))
@@ -702,11 +745,16 @@ def downgrade() -> None:
         batch_op.drop_index(batch_op.f('ix_workflow_runs_resource_id'))
         batch_op.drop_index('ix_workflow_runs_resource')
         batch_op.drop_index(batch_op.f('ix_workflow_runs_parent_run_id'))
+        batch_op.drop_index(batch_op.f('ix_workflow_runs_project_id'))
         batch_op.drop_index(batch_op.f('ix_workflow_runs_parent_node_run_id'))
         batch_op.drop_index(batch_op.f('ix_workflow_runs_available_at'))
 
     op.drop_table('workflow_runs')
     op.drop_table('projects')
+    with op.batch_alter_table('users', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_users_sso_user_id'))
+
+    op.drop_table('users')
     op.drop_table('image_registries')
     op.drop_table('execution_log_streams')
     op.drop_table('agents')

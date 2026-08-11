@@ -277,6 +277,7 @@ class WorkflowRun:
     output: dict[str, Any]
     resource_type: str
     resource_id: str
+    project_id: str | None = None
     requested_by: str = "system"
     idempotency_key: str | None = None
     root_run_id: str | None = None

@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
+from ..projects.access import ProjectAccess, require_project_read
 
 from ...bootstrap.presenters import _deployment_view
 from .dependencies import DeploymentDependencies, get_deployment_dependencies
@@ -14,6 +15,7 @@ async def list_deployments_endpoint(
     project_id: str,
     service_id: str,
     env: str | None = None,
+    access: ProjectAccess = Depends(require_project_read),
     deps: DeploymentDependencies = Depends(get_deployment_dependencies),
 ) -> DeploymentsResponse:
     return DeploymentsResponse(
@@ -26,6 +28,7 @@ async def list_deployments_endpoint(
 
 @router.get("/deployments/{deployment_id}", response_model=DeploymentView)
 async def get_deployment_endpoint(deployment_id: str,
+    access: ProjectAccess = Depends(require_project_read),
     deps: DeploymentDependencies = Depends(get_deployment_dependencies),
 ) -> DeploymentView:
     deployment = deps.deployment_service.get_deployment(deployment_id)

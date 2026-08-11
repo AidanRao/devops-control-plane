@@ -35,7 +35,7 @@ from ..modules.terminal_sessions.schemas import TerminalSessionClosePayload, Ter
 import uuid
 
 
-def _project_view(project) -> ProjectView:
+def _project_view(project, access) -> ProjectView:
     return ProjectView(
         id=project.id,
         name=project.name,
@@ -43,6 +43,8 @@ def _project_view(project) -> ProjectView:
         description=project.description,
         created_at=project.created_at,
         updated_at=project.updated_at,
+        current_user_role=access.role.value,
+        permissions=sorted(permission.value for permission in access.permissions),
     )
 
 

@@ -30,6 +30,7 @@ import {
 import {
   fetchProject,
   fetchProjectEnvironments,
+  hasProjectPermission,
   type Project,
   type ProjectEnvironment,
 } from '@/entities/project'
@@ -76,6 +77,7 @@ const activeTab = computed({
 })
 
 const project = ref<Project | null>(null)
+const canWrite = computed(() => hasProjectPermission(project.value, 'project.write'))
 const projectEnvironments = ref<ProjectEnvironment[]>([])
 const service = ref<DockerService | null>(null)
 const deployments = ref<Deployment[]>([])
@@ -154,6 +156,7 @@ function firstAgentId() {
 }
 
 function startEditSection(section: ServiceConfigSectionKey) {
+  if (!canWrite.value) return
   if (section === 'basic') {
     // “基本信息”同时包含服务级字段（服务名称、镜像仓库）与环境级字段（基础容器名），
     // 需分别加载再合并，避免单侧数据被默认值覆盖
@@ -228,6 +231,7 @@ function removeVolume(id: number) {
 }
 
 async function submitConfigUpdate() {
+  if (!canWrite.value) return
   try {
     savingService.value = true
     if (editingSection.value && environmentScopedSections.has(editingSection.value)) {
@@ -280,8 +284,8 @@ const runtimeStatusDesc = computed(() => {
   return '服务异常：容器已停止'
 })
 
-const canRestart = computed(() => containerStatus.value?.exists === true)
-const canStop = computed(() => containerStatus.value?.running === true)
+const canRestart = computed(() => canWrite.value && containerStatus.value?.exists === true)
+const canStop = computed(() => canWrite.value && containerStatus.value?.running === true)
 const deliveryEnvironmentStatuses = computed<Record<string, ContainerStatus | null>>(() => {
   const statuses = { ...environmentStatuses.value }
   if (containerStatus.value) {
@@ -440,6 +444,7 @@ async function refreshAfterContainerAction(environmentName: string) {
 }
 
 async function stopContainer(environmentName = selectedEnvironmentName.value) {
+  if (!canWrite.value) return
   stopping.value = true
   try {
     await stopServiceContainer(props.projectId, props.serviceId, environmentName)
@@ -453,6 +458,7 @@ async function stopContainer(environmentName = selectedEnvironmentName.value) {
 }
 
 async function restartContainer(environmentName = selectedEnvironmentName.value) {
+  if (!canWrite.value) return
   restarting.value = true
   try {
     await restartServiceContainer(props.projectId, props.serviceId, environmentName)
@@ -474,10 +480,12 @@ function openEnvironmentDeployments(environmentName: string) {
 }
 
 function openEnvironmentConfig(environmentName: string) {
+  if (!canWrite.value) return
   router.replace({ query: { ...route.query, env: environmentName, tab: 'config' } })
 }
 
 async function enableEnvironment(payload: CreateServiceEnvironmentPayload) {
+  if (!canWrite.value) return
   try {
     await createServiceEnvironment(props.projectId, props.serviceId, payload)
     service.value = await fetchService(props.projectId, props.serviceId)
@@ -502,6 +510,7 @@ async function createEnvironment(payload: {
 }
 
 async function deleteEnvironment() {
+  if (!canWrite.value) return
   try {
     const environmentName = selectedEnvironmentName.value
     await deleteServiceEnvironment(props.projectId, props.serviceId, environmentName)
@@ -545,6 +554,7 @@ async function ensureImageBuildBranches() {
 }
 
 async function submitImageBuild() {
+  if (!canWrite.value) return
   if (!service.value?.build.enabled) {
     notify.warning('当前服务未启用镜像构建')
     return
@@ -654,6 +664,7 @@ watch(activeTab, (tab) => {
       :loading="loading"
       :can-restart="canRestart"
       :can-stop="canStop"
+      :can-write="canWrite"
       @back="goBack"
       @deploy="deploymentModalOpen = true"
       @restart="restartContainer"
@@ -671,6 +682,7 @@ watch(activeTab, (tab) => {
               :image-builds="imageBuilds"
               :environment-statuses="environmentStatuses"
               :restarting="restarting"
+              :read-only="!canWrite"
               @view-all-deployments="() => { activeTab = 'delivery' }"
               @view-all-builds="() => { activeTab = 'builds' }"
               @view-logs="openEnvironmentLogs"
@@ -686,6 +698,7 @@ watch(activeTab, (tab) => {
               :service-id="serviceId"
               :github-repository-full-name="service?.build.github_repository_full_name || ''"
               :environment-statuses="deliveryEnvironmentStatuses"
+              :read-only="!canWrite"
               @create-deployment="deploymentModalOpen = true"
             />
           </ElTabPane>
@@ -702,6 +715,7 @@ watch(activeTab, (tab) => {
               :image-build-branches="imageBuildBranches"
               :building-image="buildingImage"
               :branches-loading="branchesLoading"
+              :read-only="!canWrite"
               @build="submitImageBuild"
               @load-branches="loadImageBuildBranches"
               @page-change="loadImageBuilds"
@@ -721,6 +735,7 @@ watch(activeTab, (tab) => {
               :restarting="restarting"
               :can-stop="canStop"
               :can-restart="canRestart"
+              :read-only="!canWrite"
               @refresh-runtime="refreshRuntime"
               @refresh-logs="refreshContainerLogs"
               @stop="stopContainer"
@@ -740,6 +755,7 @@ watch(activeTab, (tab) => {
               :saving="savingService"
               :config-form="configForm"
               :config-dirty="configDirty"
+              :read-only="!canWrite"
               @start-edit="startEditSection"
               @cancel-edit="cancelEditSection"
               @save="submitConfigUpdate"
@@ -762,6 +778,7 @@ watch(activeTab, (tab) => {
     </div>
 
     <CreateDeploymentModal
+      v-if="canWrite"
       v-model:open="deploymentModalOpen"
       :project-id="projectId"
       :service-id="serviceId"

@@ -1,4 +1,5 @@
 from fastapi import Depends
+from ..projects.access import ProjectAccess, require_project_read, require_project_write
 from .dependencies import (
     ServiceDependencies as ApiDependencies,
     get_service_dependencies as get_api_dependencies,
@@ -30,6 +31,7 @@ router = APIRouter()
 
 @router.get("/projects/{project_id}/services", response_model=ServicesResponse)
 async def list_services_endpoint(project_id: str,
+    access: ProjectAccess = Depends(require_project_read),
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ServicesResponse:
     try:
@@ -41,6 +43,7 @@ async def list_services_endpoint(project_id: str,
 
 @router.post("/projects/{project_id}/services", response_model=ServiceView)
 async def create_service_endpoint(project_id: str, body: ServiceCreatePayload,
+    access: ProjectAccess = Depends(require_project_write),
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ServiceView:
     try:
@@ -58,6 +61,7 @@ async def create_service_endpoint(project_id: str, body: ServiceCreatePayload,
 async def parse_compose_service_config_endpoint(
     project_id: str,
     body: ComposeServiceConfigRequest,
+    access: ProjectAccess = Depends(require_project_read),
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ComposeServiceDraft:
     if deps.service_service.project_repository.get_project(project_id) is None:
@@ -72,6 +76,7 @@ async def parse_compose_service_config_endpoint(
 
 @router.get("/projects/{project_id}/services/{service_id}", response_model=ServiceView)
 async def get_service_endpoint(project_id: str, service_id: str,
+    access: ProjectAccess = Depends(require_project_read),
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ServiceView:
     service = deps.service_service.get_service(project_id, service_id)
@@ -82,6 +87,7 @@ async def get_service_endpoint(project_id: str, service_id: str,
 
 @router.put("/projects/{project_id}/services/{service_id}", response_model=ServiceView)
 async def update_service_endpoint(project_id: str, service_id: str, body: ServiceDefinitionPayload,
+    access: ProjectAccess = Depends(require_project_write),
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ServiceView:
     try:
@@ -98,6 +104,7 @@ async def update_service_endpoint(project_id: str, service_id: str, body: Servic
 
 @router.delete("/projects/{project_id}/services/{service_id}")
 async def delete_service_endpoint(project_id: str, service_id: str,
+    access: ProjectAccess = Depends(require_project_write),
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> dict:
     if not deps.service_service.delete_service(project_id, service_id):
@@ -113,6 +120,7 @@ async def create_service_environment_endpoint(
     project_id: str,
     service_id: str,
     body: CreateServiceEnvironmentPayload,
+    access: ProjectAccess = Depends(require_project_write),
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ServiceEnvironmentView:
     try:
@@ -138,6 +146,7 @@ async def update_service_environment_endpoint(
     service_id: str,
     name: str,
     body: ServiceEnvironmentPayload,
+    access: ProjectAccess = Depends(require_project_write),
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ServiceEnvironmentView:
     try:
@@ -155,6 +164,7 @@ async def update_service_environment_endpoint(
 
 @router.delete("/projects/{project_id}/services/{service_id}/environments/{name}")
 async def delete_service_environment_endpoint(project_id: str, service_id: str, name: str,
+    access: ProjectAccess = Depends(require_project_write),
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> dict:
     try:
@@ -163,7 +173,6 @@ async def delete_service_environment_endpoint(project_id: str, service_id: str, 
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc)
     return {"ok": True}
-
 
 
 

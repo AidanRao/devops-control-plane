@@ -22,7 +22,7 @@ import {
 import type { ServiceEnvironment, ServiceEnvironmentVariable } from '@/entities/service'
 import type { EnvRow, EnvRowInput } from '@/features/services/config/model/serviceConfigForm'
 import { parseDotEnv } from '@/features/services/config/model/parseDotEnv'
-import { UiButton, UiMenu, UiMenuItem, UiModal } from '@/shared/ui'
+import { UiButton, UiMenu, UiMenuItem, UiModal, UiResourceList } from '@/shared/ui'
 import { confirm, notify } from '@/shared/lib/uiFeedback'
 
 const props = defineProps<{
@@ -236,11 +236,12 @@ watch(() => props.editing, (editing) => {
       </ElSelect>
     </div>
 
-    <div v-if="visibleVariables.length" class="env-variable-list">
+    <UiResourceList v-if="visibleVariables.length" class="env-variable-list" label="环境变量列表">
       <article
         v-for="variable in visibleVariables"
         :key="variable.key"
         class="env-variable-card"
+        role="listitem"
         :class="{ 'is-editing': editingOriginalKey === variable.key && editingRow }"
       >
         <div class="env-variable-summary">
@@ -302,7 +303,7 @@ watch(() => props.editing, (editing) => {
           </div>
         </template>
       </article>
-    </div>
+    </UiResourceList>
 
     <div v-else class="env-empty">
       <Braces :size="24" />
@@ -375,9 +376,7 @@ watch(() => props.editing, (editing) => {
 .env-search, .env-filter { width: 100%; }
 .env-toolbar :deep(.el-input__wrapper), .env-toolbar :deep(.el-select__wrapper) { min-height: 42px; }
 .env-filter--environment :deep(.el-select__wrapper.is-disabled) { background: #f4f4f5; }
-.env-variable-list { overflow: hidden; background: #fff; border: 1px solid #e4e4e7; border-radius: 11px; }
 .env-variable-card { overflow: hidden; background: #fff; }
-.env-variable-card + .env-variable-card { border-top: 1px solid #e4e4e7; }
 .env-variable-card:hover, .env-variable-card.is-editing { background: #fafafa; }
 .env-variable-summary { display: grid; grid-template-columns: 36px minmax(170px, .95fr) minmax(180px, 1.2fr) auto 32px; gap: 12px; min-height: 56px; align-items: center; padding: 10px 14px; }
 .env-variable-icon { display: inline-flex; width: 32px; height: 32px; align-items: center; justify-content: center; color: #52525b; border: 1px solid #e4e4e7; border-radius: 50%; }

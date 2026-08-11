@@ -33,18 +33,19 @@ export interface BuildPrecheck {
 }
 
 export async function startBuildPrecheck(
+  projectId: string,
   payload: BuildPrecheckRequest,
 ): Promise<BuildPrecheck> {
   const { data } = await http.post<BuildPrecheck>(
-    '/api/service-build-prechecks',
+    `/api/projects/${encodeURIComponent(projectId)}/service-build-prechecks`,
     payload,
   )
   return data
 }
 
-export async function fetchBuildPrecheck(id: string): Promise<BuildPrecheck> {
+export async function fetchBuildPrecheck(projectId: string, id: string): Promise<BuildPrecheck> {
   const { data } = await http.get<BuildPrecheck>(
-    `/api/service-build-prechecks/${encodeURIComponent(id)}`,
+    `/api/projects/${encodeURIComponent(projectId)}/service-build-prechecks/${encodeURIComponent(id)}`,
   )
   return data
 }

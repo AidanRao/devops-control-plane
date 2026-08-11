@@ -138,6 +138,7 @@ async def handle_github_webhook_delivery(
                     },
                     resource_type="delivery-run",
                     resource_id=run.id,
+                    project_id=service.project_id,
                     idempotency_key=f"github:{delivery_id}:{service.id}",
                 )
         except SnapshotEncryptionError as exc:

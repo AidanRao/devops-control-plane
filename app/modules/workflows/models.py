@@ -26,6 +26,13 @@ workflow_runs = Table(
     Column("output", JSON, nullable=False, default=dict),
     Column("resource_type", String(80), nullable=False),
     Column("resource_id", String(64), nullable=False, index=True),
+    Column(
+        "project_id",
+        String(64),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    ),
     Column("requested_by", String(200), nullable=False),
     Column("idempotency_key", String(300), nullable=True, unique=True),
     Column("root_run_id", String(64), ForeignKey("workflow_runs.id", ondelete="SET NULL"), nullable=True, index=True),

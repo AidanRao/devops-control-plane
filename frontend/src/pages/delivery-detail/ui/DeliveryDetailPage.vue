@@ -27,6 +27,7 @@ import {
 import DeliveryRedeployModal from '@/features/delivery-actions/ui/DeliveryRedeployModal.vue'
 import WorkflowStepList from './WorkflowStepList.vue'
 import { fetchAgents, type AgentInfo } from '@/entities/agent'
+import { fetchProject, hasProjectPermission, type Project } from '@/entities/project'
 import { useWorkflowExecution, type WorkflowNodeRun } from '@/entities/workflow'
 import {
   imageAddress,
@@ -51,6 +52,7 @@ import {
 const props = defineProps<{ deliveryTargetId: string }>()
 const router = useRouter()
 const record = ref<DeliveryRecordDetail | null>(null)
+const project = ref<Project | null>(null)
 const machines = ref<AgentInfo[]>([])
 const loading = ref(false)
 const actionBusy = ref(false)
@@ -87,6 +89,7 @@ const actionsLocked = computed(
   () => Boolean(record.value?.actions_locked)
     || isActive(record.value?.status),
 )
+const canWrite = computed(() => hasProjectPermission(project.value, 'project.write'))
 
 function isActive(status?: DeliveryRecordStatus) {
   return status === 'Pending' || status === 'Running'
@@ -111,6 +114,9 @@ async function load(showLoading = true) {
     const deploymentJustStarted = nextRecord.deployment?.status === 'Running'
       && record.value?.deployment?.status !== 'Running'
     record.value = nextRecord
+    if (project.value?.id !== nextRecord.project_id) {
+      project.value = await fetchProject(nextRecord.project_id)
+    }
     const activePipelines = [
       buildJustStarted ? 'build' : '',
       deploymentJustStarted ? 'deployment' : '',
@@ -218,12 +224,12 @@ function deploymentStatusText() {
 }
 
 function openRedeploy() {
-  if (!record.value || actionsLocked.value) return
+  if (!record.value || !canWrite.value || actionsLocked.value) return
   redeployOpen.value = true
 }
 
 async function removeRecord() {
-  if (!record.value || actionsLocked.value || actionBusy.value) return
+  if (!record.value || !canWrite.value || actionsLocked.value || actionBusy.value) return
   const accepted = await confirm({
     title: 'Delete deployment record?',
     description: 'This removes the deployment history and execution details. It will not stop or delete the running container.',
@@ -268,7 +274,7 @@ onBeforeUnmount(() => {
       <section class="details-card">
         <header class="details-card__header">
           <h1>Deployment Details</h1>
-          <UiMenu trigger-label="Deployment actions">
+          <UiMenu v-if="canWrite" trigger-label="Deployment actions">
             <template #trigger>
               <button
                 class="details-actions-menu"
@@ -619,6 +625,7 @@ onBeforeUnmount(() => {
     </section>
 
     <DeliveryRedeployModal
+      v-if="canWrite"
       :open="redeployOpen"
       :record="record"
       @update:open="redeployOpen = $event"

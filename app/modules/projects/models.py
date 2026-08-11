@@ -12,6 +12,8 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Index,
+    CheckConstraint,
+    text,
 )
 
 from ...infrastructure.database.base import metadata
@@ -25,6 +27,38 @@ projects = Table(
     Column("description", Text, nullable=False, default=""),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+project_members = Table(
+    "project_members",
+    metadata,
+    Column(
+        "project_id",
+        String(64),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "user_id",
+        String(64),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    ),
+    Column("role", String(20), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint(
+        "role IN ('OWNER', 'DEVELOPER', 'REPORTER')",
+        name="ck_project_members_role",
+    ),
+    Index(
+        "uq_project_members_single_owner",
+        "project_id",
+        unique=True,
+        sqlite_where=text("role = 'OWNER'"),
+        postgresql_where=text("role = 'OWNER'"),
+    ),
 )
 
 project_environments = Table(

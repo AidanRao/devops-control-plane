@@ -27,7 +27,7 @@ import type {
 import { UiEnvironmentBadge, UiModal } from '@/shared/ui'
 import { confirm } from '@/shared/lib/uiFeedback'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   service: DockerService | null
   environmentService: ServiceEnvironment | null
   environmentName: string
@@ -39,7 +39,8 @@ const props = defineProps<{
   saving: boolean
   configForm: ServiceCreateForm
   configDirty: boolean
-}>()
+  readOnly?: boolean
+}>(), { readOnly: false })
 const route = useRoute()
 
 provide('service-config-dirty', toRef(props, 'configDirty'))
@@ -137,6 +138,7 @@ const createEnvironmentDirty = computed(() => JSON.stringify({
 }) !== createEnvironmentInitial.value)
 
 function createEnvironment() {
+  if (props.readOnly) return
   if (!canCreateEnvironment.value) return
   emit('createEnvironment', {
     environmentName: selectedProjectEnvironmentName.value,
@@ -149,6 +151,7 @@ function createEnvironment() {
 }
 
 function openCreateEnvironmentDialog() {
+  if (props.readOnly) return
   selectedProjectEnvironmentName.value = availableProjectEnvironments.value[0]?.name ?? ''
   selectedEnvironmentAgentId.value = selectedEnvironment.value?.agent_id || props.agents[0]?.device_id || ''
   importVariablesEnabled.value = false
@@ -192,6 +195,7 @@ function showEnvironmentList() {
 }
 
 async function removeCurrentEnvironment() {
+  if (props.readOnly) return
   const confirmed = await confirm({
     title: `删除“${props.environmentName}”环境配置？`,
     description: '删除后，该服务在此环境中的配置和运行实例将不可用。',
@@ -205,7 +209,12 @@ async function removeCurrentEnvironment() {
 </script>
 
 <template>
-  <div v-if="service && environmentService" ref="rootEl" class="settings-config-content">
+  <div
+    v-if="service && environmentService"
+    ref="rootEl"
+    class="settings-config-content"
+    :class="{ 'config-read-only': readOnly }"
+  >
     <aside class="config-module-sidebar" aria-label="Settings modules">
       <button
         v-for="module in settingModules"
@@ -1056,6 +1065,13 @@ code.environment-table-value {
 
 .environment-agent-option {
   border-top: 1px solid #eaeaea;
+}
+
+.config-read-only :deep(.el-button),
+.config-read-only :deep(.ui-button),
+.config-read-only :deep(.ui-menu-trigger),
+.config-read-only :deep(.ui-settings-section__actions) {
+  display: none;
 }
 
 @media (max-width: 1024px) {

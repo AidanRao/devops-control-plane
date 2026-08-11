@@ -113,6 +113,7 @@ class WorkflowEngine:
                         workflow_input=decision.workflow_input,
                         resource_type=decision.resource_type or decision.workflow_type,
                         resource_id=decision.resource_id or run.resource_id,
+                        project_id=run.project_id,
                         requested_by=run.requested_by,
                         idempotency_key=decision.idempotency_key,
                         parent_run_id=run.id,

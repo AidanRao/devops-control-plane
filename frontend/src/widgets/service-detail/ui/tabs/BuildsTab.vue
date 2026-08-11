@@ -5,7 +5,7 @@ import { ElButton, ElInput, ElOption, ElPagination, ElRadioButton, ElRadioGroup,
 import type { ImageBuild, ImageBuildBranch } from '@/entities/image-build'
 import type { DockerService } from '@/entities/service'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   service: DockerService | null
   imageBuilds: ImageBuild[]
   page: number
@@ -17,7 +17,8 @@ const props = defineProps<{
   imageBuildBranches: ImageBuildBranch[]
   buildingImage: boolean
   branchesLoading: boolean
-}>()
+  readOnly?: boolean
+}>(), { readOnly: false })
 
 const emit = defineEmits<{
   'update:buildBranch': [value: string]
@@ -76,7 +77,7 @@ function shortCommit(build: ImageBuild) {
 
 <template>
   <div class="builds-content">
-    <section class="detail-section">
+    <section v-if="!readOnly" class="detail-section">
       <h3 class="section-title">手动构建</h3>
       <div v-if="service?.build.enabled" class="build-form">
         <ElSelect

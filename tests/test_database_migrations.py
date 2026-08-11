@@ -81,6 +81,8 @@ def test_initial_revision_creates_expected_constraints_and_indexes(
     table_names = set(inspector.get_table_names())
 
     assert {
+        "users",
+        "project_members",
         "delivery_runs",
         "delivery_targets",
         "deployments",
@@ -90,6 +92,21 @@ def test_initial_revision_creates_expected_constraints_and_indexes(
         "agent_command_requests",
         "agent_commands",
     } <= table_names
+
+    user_primary_key = inspector.get_pk_constraint("users")
+    assert user_primary_key["constrained_columns"] == ["id"]
+    user_indexes = {index["name"]: index for index in inspector.get_indexes("users")}
+    assert user_indexes["ix_users_sso_user_id"]["unique"] == 1
+    member_foreign_keys = {
+        tuple(foreign_key["constrained_columns"]): (
+            foreign_key["referred_table"],
+            tuple(foreign_key["referred_columns"]),
+        )
+        for foreign_key in inspector.get_foreign_keys("project_members")
+    }
+    assert member_foreign_keys[("user_id",)] == ("users", ("id",))
+    member_indexes = {index["name"]: index for index in inspector.get_indexes("project_members")}
+    assert member_indexes["uq_project_members_single_owner"]["unique"] == 1
     assert {
         "commands",
         "command_results",

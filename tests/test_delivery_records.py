@@ -700,6 +700,7 @@ def test_redeploy_endpoint_starts_delivery_workflow_and_returns_target_id():
                 delivery_service=delivery_service,
                 workflow_launcher=workflow_launcher,
             ),
+            SimpleNamespace(id="internal-user-1"),
         ),
     )
 
@@ -707,6 +708,7 @@ def test_redeploy_endpoint_starts_delivery_workflow_and_returns_target_id():
     assert response.workflowRunId == "workflow-redeploy"
     assert submitted[0]["workflow_type"] == "delivery"
     assert submitted[0]["resource_id"] == "run-redeploy"
+    assert submitted[0]["requested_by"] == "internal-user-1"
     assert submitted[0]["workflow_input"]["image_strategy"] == "reuse_existing"
 
 
@@ -984,6 +986,7 @@ def test_rollback_endpoint_starts_delivery_workflow_and_returns_target_id():
                 ),
             ),
             "request-1",
+            SimpleNamespace(id="internal-user-1"),
         )
     )
 
@@ -991,6 +994,7 @@ def test_rollback_endpoint_starts_delivery_workflow_and_returns_target_id():
     assert response.workflowRunId == "workflow-rollback"
     assert submitted[0]["workflow_type"] == "delivery"
     assert submitted[0]["resource_id"] == "run-rollback"
+    assert submitted[0]["requested_by"] == "internal-user-1"
     assert submitted[0]["idempotency_key"] == (
         "rollback:service-1:request-1"
     )

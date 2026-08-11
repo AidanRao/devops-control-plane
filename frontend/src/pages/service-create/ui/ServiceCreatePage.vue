@@ -9,7 +9,7 @@ import {
   parseComposeServiceConfig,
   type BuildPlatform,
 } from '@/entities/service'
-import { fetchProject, type Project } from '@/entities/project'
+import { fetchProject, hasProjectPermission, type Project } from '@/entities/project'
 import {
   fetchProjectNetworks,
   getLogicalProjectNetworks,
@@ -108,14 +108,19 @@ const precheckState = computed<'idle' | 'running' | 'passed' | 'failed' | 'stale
 async function load() {
   loading.value = true
   try {
-    const [projectData, agentData, registryData, repositoryData, networkData] = await Promise.all([
-      fetchProject(props.projectId),
+    const projectData = await fetchProject(props.projectId)
+    project.value = projectData
+    if (!hasProjectPermission(projectData, 'project.write')) {
+      notify.warning('你只有该项目的只读权限')
+      await router.replace({ name: 'project-detail', params: { projectId: props.projectId } })
+      return
+    }
+    const [agentData, registryData, repositoryData, networkData] = await Promise.all([
       fetchAgents(),
       fetchImageRegistries(),
       fetchImageRepositories(),
       fetchProjectNetworks(props.projectId),
     ])
-    project.value = projectData
     agents.value = agentData
     registries.value = registryData
     repositories.value = repositoryData
@@ -273,7 +278,7 @@ async function pollBuildPrecheck(generation: number) {
   ) return
   precheckPollInFlight = true
   try {
-    const result = await fetchBuildPrecheck(precheck.value.id)
+    const result = await fetchBuildPrecheck(props.projectId, precheck.value.id)
     if (generation !== precheckGeneration) return
     precheckPollFailures = 0
     precheck.value = result
@@ -308,7 +313,7 @@ async function runBuildPrecheck() {
   const snapshot = buildPrecheckSnapshot(form)
   checkedSnapshot.value = snapshot
   try {
-    precheck.value = await startBuildPrecheck({
+    precheck.value = await startBuildPrecheck(props.projectId, {
       agent_id: snapshot.agentId,
       github_installation_id: snapshot.githubInstallationId,
       github_repository_id: snapshot.githubRepositoryId,

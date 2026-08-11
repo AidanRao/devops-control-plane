@@ -57,6 +57,9 @@ from ..modules.deployment_creation.service import DeploymentCreationService
 from ..modules.deliveries.service import DeliveryService
 from ..modules.image_builds.service import ImageBuildService
 from ..modules.projects.service import ProjectEnvironmentService, ProjectNetworkService, ProjectService
+from ..modules.projects.access import ProjectAccessService
+from ..modules.users.repository import PostgresUserRepository
+from ..modules.users.service import UserService
 from ..modules.services.service import ServiceService
 
 
@@ -94,6 +97,18 @@ class ApplicationProvider(Provider):
     @provide
     def project_repository(self, factory: sessionmaker) -> PostgresProjectRepository:
         return PostgresProjectRepository(factory)
+
+    @provide
+    def user_repository(self, factory: sessionmaker) -> PostgresUserRepository:
+        return PostgresUserRepository(factory)
+
+    @provide
+    def user_service(self, repository: PostgresUserRepository) -> UserService:
+        return UserService(repository)
+
+    @provide
+    def project_access_service(self, factory: sessionmaker) -> ProjectAccessService:
+        return ProjectAccessService(factory)
 
     @provide
     def project_environment_repository(self, factory: sessionmaker) -> PostgresProjectEnvironmentRepository:

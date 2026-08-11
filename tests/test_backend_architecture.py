@@ -88,6 +88,56 @@ def test_database_table_names_remain_stable() -> None:
             "workflow_runs", "workflow_node_runs", "workflow_node_attempts",
             "workflow_dispatch_outbox", "execution_log_streams", "execution_log_events",
             "container_resource_samples",
-            "container_runtime_snapshots",
+        "container_runtime_snapshots",
+        "users", "project_members",
     }
     assert set(metadata.tables) == expected
+
+
+def test_every_project_scoped_route_declares_a_project_permission_dependency() -> None:
+    from app.main import app
+    from app.modules.projects.access import RequireProjectPermission
+
+    indirect_project_resources = (
+        "/api/workflow-runs/{run_id}",
+        "/api/workflow-node-attempts/{attempt_id}",
+        "/api/image-builds/{build_id}",
+        "/api/deployments/{deployment_id}",
+        "/api/delivery-runs/{delivery_run_id}",
+        "/api/delivery-records/{delivery_target_id}",
+    )
+    violations: list[str] = []
+    for route in app.routes:
+        dependant = getattr(route, "dependant", None)
+        if dependant is None:
+            continue
+        path = route.path
+        project_scoped = "/api/projects/{project_id}" in path or path.startswith(
+            indirect_project_resources
+        )
+        if not project_scoped:
+            continue
+        if not any(
+            isinstance(dependency.call, RequireProjectPermission)
+            for dependency in dependant.dependencies
+        ):
+            violations.append(f"{sorted(route.methods or [])} {path}")
+    assert violations == []
+
+
+def test_read_like_post_routes_declare_read_permission_explicitly() -> None:
+    from app.main import app
+    from app.modules.projects.access import RequireProjectPermission
+    from app.modules.projects.domain import ProjectPermission
+
+    route = next(
+        route
+        for route in app.routes
+        if route.path == "/api/projects/{project_id}/services/compose/parse"
+    )
+    permissions = [
+        dependency.call.permission
+        for dependency in route.dependant.dependencies
+        if isinstance(dependency.call, RequireProjectPermission)
+    ]
+    assert permissions == [ProjectPermission.READ]

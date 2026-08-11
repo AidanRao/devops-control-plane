@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends
+from ..projects.access import ProjectAccess, require_project_read, require_project_write
 
 from ...bootstrap.presenters import (
     _container_action_response,
@@ -28,6 +29,7 @@ async def get_container_status_endpoint(
     project_id: str,
     service_id: str,
     env: str | None = None,
+    access: ProjectAccess = Depends(require_project_read),
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ContainerStatusView:
     try:
@@ -46,6 +48,7 @@ async def refresh_container_status_endpoint(
     project_id: str,
     service_id: str,
     env: str | None = None,
+    access: ProjectAccess = Depends(require_project_write),
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ContainerStatusView:
     try:
@@ -64,6 +67,7 @@ async def get_container_resource_history_endpoint(
     project_id: str,
     service_id: str,
     env: str | None = None,
+    access: ProjectAccess = Depends(require_project_read),
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ContainerResourceHistoryView:
     try:
@@ -82,6 +86,7 @@ async def get_container_logs_endpoint(
     project_id: str,
     service_id: str,
     env: str | None = None,
+    access: ProjectAccess = Depends(require_project_read),
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ContainerLogsView:
     try:
@@ -100,6 +105,7 @@ async def stop_container_endpoint(
     project_id: str,
     service_id: str,
     env: str | None = None,
+    access: ProjectAccess = Depends(require_project_write),
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ContainerActionResponse:
     try:
@@ -118,6 +124,7 @@ async def start_container_endpoint(
     project_id: str,
     service_id: str,
     env: str | None = None,
+    access: ProjectAccess = Depends(require_project_write),
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ContainerActionResponse:
     try:
@@ -136,6 +143,7 @@ async def restart_container_endpoint(
     project_id: str,
     service_id: str,
     env: str | None = None,
+    access: ProjectAccess = Depends(require_project_write),
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ContainerActionResponse:
     try:
@@ -154,6 +162,7 @@ async def delete_container_endpoint(
     project_id: str,
     service_id: str,
     env: str | None = None,
+    access: ProjectAccess = Depends(require_project_write),
     deps: ApiDependencies = Depends(get_api_dependencies),
 ) -> ContainerActionResponse:
     try:
@@ -162,4 +171,3 @@ async def delete_container_endpoint(
         )
     except (KeyError, ValueError) as exc:
         raise _map_domain_error(exc) from exc
-

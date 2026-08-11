@@ -6,7 +6,7 @@ import {
   ElEmpty,
   ElTag,
 } from 'element-plus'
-import { ArrowLeft, Delete, Plus, Refresh } from '@element-plus/icons-vue'
+import { ArrowLeft, Delete, Plus, Refresh, Setting } from '@element-plus/icons-vue'
 import { CircleArrowUp, Layers3 } from 'lucide-vue-next'
 import {
   createProjectNetwork,
@@ -16,9 +16,11 @@ import {
 } from '@/entities/project-network'
 import {
   createProjectEnvironment,
+  deleteProject,
   deleteProjectEnvironment,
   fetchProject,
   fetchProjectEnvironments,
+  hasProjectPermission,
   type Project,
   type ProjectEnvironment,
 } from '@/entities/project'
@@ -44,6 +46,12 @@ const networkForm = reactive({
 const environmentForm = reactive({
   name: '',
 })
+const canWrite = computed(() => hasProjectPermission(project.value, 'project.write'))
+const canDelete = computed(() => hasProjectPermission(project.value, 'project.delete'))
+
+function openSettings() {
+  router.push({ name: 'project-members', params: { projectId: props.projectId } })
+}
 
 const networkGroups = computed(() => {
   const groups = new Map<string, ProjectNetwork[]>()
@@ -82,6 +90,23 @@ function openCreatePage() {
 
 function goBack() {
   router.push({ name: 'projects' })
+}
+
+async function removeProject() {
+  const accepted = await confirm({
+    title: `删除项目“${project.value?.name || ''}”？`,
+    description: '项目、服务、部署历史和项目权限将被永久删除。',
+    confirmText: '删除项目',
+    tone: 'danger',
+  })
+  if (!accepted) return
+  try {
+    await deleteProject(props.projectId)
+    notify.success('项目已删除')
+    await router.replace({ name: 'projects' })
+  } catch (error: any) {
+    notify.error(error?.response?.data?.detail || '删除项目失败')
+  }
 }
 
 function serviceLink(service: DockerService) {
@@ -204,7 +229,9 @@ watch(() => props.projectId, load)
       </div>
       <div class="actions">
         <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-        <el-button type="primary" :icon="Plus" @click="openCreatePage">新建服务</el-button>
+        <el-button :icon="Setting" @click="openSettings">Settings</el-button>
+        <el-button v-if="canDelete" type="danger" plain :icon="Delete" @click="removeProject">删除项目</el-button>
+        <el-button v-if="canWrite" type="primary" :icon="Plus" @click="openCreatePage">新建服务</el-button>
       </div>
     </header>
 
@@ -214,7 +241,7 @@ watch(() => props.projectId, load)
           <h2>项目环境</h2>
           <p>服务只能选择项目中已有环境，默认环境会自动分配给所有服务</p>
         </div>
-        <el-button type="primary" plain :icon="Plus" @click="openCreateEnvironment">新建环境</el-button>
+        <el-button v-if="canWrite" type="primary" plain :icon="Plus" @click="openCreateEnvironment">新建环境</el-button>
       </div>
       <div v-if="environments.length" class="environment-list">
         <div v-for="environment in environments" :key="environment.id" class="environment-row">
@@ -224,7 +251,7 @@ watch(() => props.projectId, load)
           </div>
           <div class="environment-actions">
             <el-button
-              v-if="environment.name !== 'production'"
+              v-if="canWrite && environment.name !== 'production'"
               :icon="Delete"
               circle
               type="danger"
@@ -244,7 +271,7 @@ watch(() => props.projectId, load)
           <h2>网络</h2>
           <p>管理项目内服务通信；每个逻辑网络都会为各环境生成一套隔离的 Docker 网络</p>
         </div>
-        <el-button type="primary" plain :icon="Plus" @click="openCreateNetwork">新建网络</el-button>
+        <el-button v-if="canWrite" type="primary" plain :icon="Plus" @click="openCreateNetwork">新建网络</el-button>
       </div>
 
       <ProjectNetworkTopology
@@ -271,6 +298,7 @@ watch(() => props.projectId, load)
           <span class="network-global-badge"><CircleArrowUp :size="13" /> 全环境</span>
           <div class="network-actions">
             <el-button
+              v-if="canWrite"
               :icon="Delete"
               circle
               type="danger"

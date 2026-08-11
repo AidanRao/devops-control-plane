@@ -168,7 +168,16 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         project_repo = PostgresProjectRepository(self.session_factory)
         environment_repo = PostgresProjectEnvironmentRepository(self.session_factory)
         network_repo = PostgresProjectNetworkRepository(self.session_factory)
-        project = ProjectService(project_repo, environment_repo).create_project("Joinup")
+        from app.modules.auth.service import AuthenticatedUser
+        from app.modules.users.repository import PostgresUserRepository
+        from app.modules.users.service import UserService
+
+        owner = UserService(PostgresUserRepository(self.session_factory)).sync_login(
+            AuthenticatedUser(sso_user_id="storage-owner")
+        )
+        project = ProjectService(project_repo, environment_repo).create_project(
+            "Joinup", owner_user_id=owner.id
+        )
         network_service = ProjectNetworkService(network_repo, project_repo, environment_repo)
 
         network = network_service.create_network(

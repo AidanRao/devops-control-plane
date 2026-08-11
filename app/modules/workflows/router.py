@@ -1,4 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from ..projects.access import ProjectAccess, require_workflow_read, require_workflow_write
+from ..auth.service import require_current_user
+from ..users.domain import User
 
 from .dependencies import get_workflow_launcher, get_workflow_repository
 from .repository import PostgresWorkflowRepository, WorkflowConflictError
@@ -120,6 +123,7 @@ def workflow_view(repository: PostgresWorkflowRepository, run) -> WorkflowRunVie
 @router.get("/workflow-runs/{run_id}", response_model=WorkflowRunView)
 def get_workflow_run(
     run_id: str,
+    access: ProjectAccess | None = Depends(require_workflow_read),
     repository: PostgresWorkflowRepository = Depends(get_workflow_repository),
 ) -> WorkflowRunView:
     run = repository.get(run_id)
@@ -135,6 +139,7 @@ def get_workflow_run(
 )
 def cancel_workflow_run(
     run_id: str,
+    access: ProjectAccess | None = Depends(require_workflow_write),
     launcher: WorkflowLauncher = Depends(get_workflow_launcher),
 ) -> WorkflowActionResponse:
     try:
@@ -151,10 +156,12 @@ def cancel_workflow_run(
 )
 def retry_workflow_run(
     run_id: str,
+    user: User = Depends(require_current_user),
+    access: ProjectAccess | None = Depends(require_workflow_write),
     launcher: WorkflowLauncher = Depends(get_workflow_launcher),
 ) -> WorkflowActionResponse:
     try:
-        run = launcher.retry(run_id)
+        run = launcher.retry(run_id, requested_by=user.id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except WorkflowConflictError as exc:
@@ -170,6 +177,7 @@ def get_workflow_attempt_logs(
     attempt_id: str,
     after_cursor: int = Query(-1, ge=-1),
     limit: int = Query(200, ge=1, le=500),
+    access: ProjectAccess | None = Depends(require_workflow_read),
     repository: PostgresWorkflowRepository = Depends(get_workflow_repository),
 ) -> WorkflowLogResponse:
     attempt = repository.get_attempt(attempt_id)

@@ -238,9 +238,11 @@ class DeploymentCreationTests(unittest.IsolatedAsyncioTestCase):
                 environment_name="production",
             ),
             dependencies,
+            SimpleNamespace(id="internal-user-1"),
         )
 
         self.assertEqual(response.model_dump(), {"id": "target-image", "workflowRunId": "workflow-image"})
         self.assertEqual(submitted[0]["workflow_type"], "delivery")
         self.assertEqual(submitted[0]["resource_type"], "delivery-run")
         self.assertEqual(submitted[0]["resource_id"], "run-image")
+        self.assertEqual(submitted[0]["requested_by"], "internal-user-1")

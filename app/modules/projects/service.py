@@ -32,7 +32,9 @@ class ProjectService:
     def get_project(self, project_id: str) -> Optional[Project]:
         return self.repository.get_project(project_id)
 
-    def create_project(self, name: str, description: str = "") -> Project:
+    def create_project(
+        self, name: str, description: str = "", *, owner_user_id: str
+    ) -> Project:
         clean_name = name.strip()
         if not clean_name:
             raise ValueError("project name is required")
@@ -42,16 +44,15 @@ class ProjectService:
             slug=slugify_name(clean_name),
             description=description.strip(),
         )
-        saved = self.repository.save_project(project)
-        self.environment_repository.save_environment(
-            ProjectEnvironment(
-                id=str(uuid.uuid4()),
-                project_id=saved.id,
-                name="production",
-                is_default=True,
-            )
+        environment = ProjectEnvironment(
+            id=str(uuid.uuid4()),
+            project_id=project.id,
+            name="production",
+            is_default=True,
         )
-        return saved
+        return self.repository.create_project_with_owner(
+            project, environment, owner_user_id
+        )
 
     def update_project(
         self,
@@ -260,5 +261,4 @@ class ProjectNetworkService:
         if not clean:
             raise ValueError("network name is required")
         return clean
-
 

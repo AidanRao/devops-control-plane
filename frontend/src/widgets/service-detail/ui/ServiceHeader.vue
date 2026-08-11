@@ -5,7 +5,7 @@ import { useRouter } from 'vue-router'
 
 const router = useRouter()
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   serviceName: string
   serviceStatus: string
   serviceStatusDesc: string
@@ -14,7 +14,8 @@ const props = defineProps<{
   loading: boolean
   canRestart: boolean
   canStop: boolean
-}>()
+  canWrite?: boolean
+}>(), { canWrite: true })
 
 const emit = defineEmits<{
   (e: 'back'): void
@@ -72,6 +73,7 @@ function statusText(status: string): string {
 
     <div class="header-right">
       <ElButton
+        v-if="canWrite"
         type="primary"
         :icon="Upload"
         :loading="loading"
@@ -81,6 +83,7 @@ function statusText(status: string): string {
         发布新版本
       </ElButton>
       <ElButton
+        v-if="canWrite"
         :icon="Refresh"
         :loading="loading"
         :disabled="!canRestart"
@@ -90,6 +93,7 @@ function statusText(status: string): string {
         重启
       </ElButton>
       <ElButton
+        v-if="canWrite"
         :icon="SwitchButton"
         :loading="loading"
         :disabled="!canStop"
@@ -101,6 +105,7 @@ function statusText(status: string): string {
         停止
       </ElButton>
       <ElButton
+        v-if="canWrite"
         :icon="Setting"
         @click="emit('edit-config')"
         class="btn-secondary"
@@ -108,6 +113,7 @@ function statusText(status: string): string {
         编辑配置
       </ElButton>
       <ElButton
+        v-if="canWrite"
         :icon="More"
         @click="emit('more')"
         class="btn-more"

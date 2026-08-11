@@ -20,12 +20,15 @@ from .service import (
     pop_state_cookie,
     require_sso_config,
     require_sso_user,
+    require_current_user,
     resolve_redirect_uri,
     set_session_cookie,
     set_state_cookie,
     sso_authorize_url,
     sso_logout_url,
 )
+from ..users.domain import User
+from ..users.service import UserService
 
 
 router = APIRouter()
@@ -88,6 +91,12 @@ async def sso_callback(
             return _access_denied_redirect(user)
         return _state_error(str(exc.detail), exc.status_code)
 
+    try:
+        request.app.state.container.get(UserService).sync_login(user)
+    except Exception:
+        logger.exception("Failed to synchronize SSO user")
+        return _state_error("user_sync_failed", status.HTTP_503_SERVICE_UNAVAILABLE)
+
     response.headers["location"] = expected_state.next_path
     set_session_cookie(response, user)
     return response
@@ -99,8 +108,9 @@ async def sso_logout() -> Response:
 
 
 @router.get("/api/auth/me")
-async def auth_me(user: AuthenticatedUser = Depends(require_sso_user)) -> dict:
+async def auth_me(user: User = Depends(require_current_user)) -> dict:
     return {
+        "id": user.id,
         "sso_user_id": user.sso_user_id,
         "email": user.email,
         "username": user.username,
