@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
-  ArrowDown,
   Check,
   Plus,
   Search,
@@ -30,8 +29,7 @@ import {
   namespaceCredentialLabels,
   namespaceOptions,
   repositoryCount,
-  registryTypeLabel,
-  resolveSelectedRegistryId,
+  resolveRegistryDirectoryContext,
 } from '@/features/image-registries/manage/model/registryWorkspace'
 import {
   deleteRepositoryWithOptionalRemote,
@@ -51,11 +49,14 @@ import {
   UiSkeleton,
 } from '@/shared/ui'
 import { confirm, notify } from '@/shared/lib/uiFeedback'
+import ImageRegistryTopBar from '@/widgets/image-registry/ui/ImageRegistryTopBar.vue'
 
 const router = useRouter()
+const route = useRoute()
 const catalog = ref<ImageRegistryCatalogItem[]>([])
 const loading = ref(false)
 const loaded = ref(false)
+const catalogError = ref('')
 const initialLoading = computed(() => !loaded.value)
 const saving = ref(false)
 const selectedRegistryId = ref('')
@@ -131,12 +132,6 @@ const registryDirty = computed(() => JSON.stringify(registryForm) !== registryIn
 const namespaceDirty = computed(() => JSON.stringify(namespaceForm) !== namespaceInitial.value)
 const repositoryDirty = computed(() => JSON.stringify(repositoryForm) !== repositoryInitial.value)
 
-watch(selectedRegistryId, () => {
-  repositoryQuery.value = ''
-  namespaceFilterId.value = ''
-  namespaceQuery.value = ''
-})
-
 function errorMessage(error: any, fallback: string) {
   const detail = error?.response?.data?.detail
   if (typeof detail === 'string') return detail
@@ -144,28 +139,59 @@ function errorMessage(error: any, fallback: string) {
   return error?.message || fallback
 }
 
-async function loadCatalog(preferredRegistryId = selectedRegistryId.value) {
+function queryValue(value: unknown) {
+  return typeof value === 'string' ? value : ''
+}
+
+async function replaceDirectoryQuery(registryId: string, namespaceId = '') {
+  const nextQuery = {
+    registryId: registryId || undefined,
+    namespaceId: namespaceId || undefined,
+  }
+  if (
+    queryValue(route.query.registryId) === (nextQuery.registryId ?? '')
+    && queryValue(route.query.namespaceId) === (nextQuery.namespaceId ?? '')
+  ) return
+  await router.replace({ name: 'image-registries', query: nextQuery })
+}
+
+function applyRouteContext(preferredRegistryId = '') {
+  const requestedRegistryId = preferredRegistryId || queryValue(route.query.registryId)
+  const requestedNamespaceId = preferredRegistryId ? '' : queryValue(route.query.namespaceId)
+  const { registryId: nextRegistryId, namespaceId: nextNamespaceId } =
+    resolveRegistryDirectoryContext(catalog.value, requestedRegistryId, requestedNamespaceId)
+  const registryChanged = selectedRegistryId.value !== nextRegistryId
+
+  selectedRegistryId.value = nextRegistryId
+  namespaceFilterId.value = nextNamespaceId
+  if (registryChanged) {
+    repositoryQuery.value = ''
+    namespaceQuery.value = ''
+  }
+  void replaceDirectoryQuery(nextRegistryId, nextNamespaceId)
+}
+
+async function loadCatalog(preferredRegistryId = '') {
   loading.value = true
+  catalogError.value = ''
   try {
     catalog.value = await fetchImageRegistryCatalog()
-    selectedRegistryId.value = resolveSelectedRegistryId(
-      catalog.value,
-      preferredRegistryId,
-    )
+    applyRouteContext(preferredRegistryId)
   } catch (error) {
-    notify.error(errorMessage(error, '加载镜像仓库失败'))
+    catalogError.value = errorMessage(error, '加载镜像仓库失败')
+    notify.error(catalogError.value)
   } finally {
     loading.value = false
     loaded.value = true
   }
 }
 
-function handleRegistryCommand(command: string) {
-  if (command === 'create') {
-    openRegistryDialog()
-    return
-  }
-  selectedRegistryId.value = command.replace('select:', '')
+function selectRegistry(registryId: string) {
+  void replaceDirectoryQuery(registryId)
+}
+
+function selectNamespaceFilter(namespaceId: string) {
+  void replaceDirectoryQuery(selectedRegistryId.value, namespaceId)
 }
 
 function openRepositoryDetail(repositoryId: string) {
@@ -352,55 +378,32 @@ async function copyRepositoryAddress(repository: ImageRepository) {
 }
 
 onMounted(() => loadCatalog())
+watch(
+  () => [route.query.registryId, route.query.namespaceId],
+  () => {
+    if (loaded.value) applyRouteContext()
+  },
+)
 </script>
 
 <template>
-  <main class="registry-page">
-    <header class="page-header">
-      <div>
-        <p class="eyebrow">CONTAINER REGISTRY</p>
-        <h1>镜像仓库</h1>
-      </div>
+  <div class="registry-shell">
+    <ImageRegistryTopBar
+      :catalog="catalog"
+      :registry="selectedRegistry || null"
+      :initial-loading="initialLoading"
+      :catalog-loading="loading"
+      :catalog-error="catalogError"
+      show-registry-actions
+      @open-directory="selectRegistry(selectedRegistryId)"
+      @select-registry="selectRegistry"
+      @create-registry="openRegistryDialog()"
+      @edit-registry="selectedRegistry && openRegistryDialog(selectedRegistry)"
+    />
 
-      <el-dropdown
-        v-if="selectedRegistry"
-        trigger="click"
-        @command="handleRegistryCommand"
-      >
-        <button class="registry-switcher">
-          <span class="registry-dot" />
-          <span class="registry-switcher-name">{{ selectedRegistry.name }}</span>
-          <el-icon><ArrowDown /></el-icon>
-        </button>
-        <template #dropdown>
-          <el-dropdown-menu class="registry-dropdown">
-            <el-dropdown-item
-              v-for="registry in catalog"
-              :key="registry.id"
-              :command="`select:${registry.id}`"
-              :class="{ 'is-selected-registry': registry.id === selectedRegistryId }"
-            >
-              <el-icon class="selection-icon">
-                <Check v-if="registry.id === selectedRegistryId" />
-              </el-icon>
-              <span>{{ registry.name }}</span>
-            </el-dropdown-item>
-            <el-dropdown-item divided command="create">
-              <el-icon><Plus /></el-icon>
-              新增镜像源
-            </el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown>
-      <UiSkeleton v-else-if="initialLoading" variant="rect" width="164px" height="36px" />
-    </header>
+    <main class="registry-page">
 
     <template v-if="initialLoading">
-      <section class="registry-overview registry-overview--skeleton" aria-hidden="true">
-        <div class="registry-identity"><div><UiSkeleton width="160px" height="22px" /><UiSkeleton width="110px" /></div><UiSkeleton width="280px" /></div>
-        <div v-for="metric in 2" :key="metric" class="overview-metric"><UiSkeleton width="68px" /><UiSkeleton width="42px" height="28px" /></div>
-        <UiSkeleton variant="rect" width="68px" height="36px" />
-      </section>
       <section class="workspace-card registry-workspace-skeleton" aria-busy="true" aria-label="正在加载镜像仓库">
         <div class="registry-workspace-skeleton__tabs"><UiSkeleton width="96px" height="22px" /><UiSkeleton width="88px" height="22px" /></div>
         <div class="tab-toolbar repository-toolbar"><UiSkeleton variant="rect" height="36px" /><UiSkeleton variant="rect" height="36px" /><UiSkeleton variant="rect" width="132px" height="36px" /></div>
@@ -411,25 +414,6 @@ onMounted(() => loadCatalog())
     </template>
 
     <template v-else-if="selectedRegistry">
-      <section class="registry-overview">
-        <div class="registry-identity">
-          <div>
-            <strong>{{ selectedRegistry.name }}</strong>
-            <span>{{ registryTypeLabel(selectedRegistry.registry_type) }}</span>
-          </div>
-          <code>{{ selectedRegistry.registry_url }}</code>
-        </div>
-        <div class="overview-metric">
-          <span>命名空间</span>
-          <strong>{{ selectedRegistry.namespaces.length }}</strong>
-        </div>
-        <div class="overview-metric">
-          <span>镜像仓库</span>
-          <strong>{{ selectedRepositoryCount }}</strong>
-        </div>
-        <el-button @click="openRegistryDialog(selectedRegistry)">编辑</el-button>
-      </section>
-
       <section class="workspace-card">
         <el-tabs v-model="activeTab">
           <el-tab-pane name="repositories">
@@ -451,6 +435,7 @@ onMounted(() => loadCatalog())
                 v-model="namespaceFilterId"
                 clearable
                 placeholder="全部命名空间"
+                @change="selectNamespaceFilter"
               >
                 <el-option
                   v-for="option in selectedNamespaceOptions"
@@ -651,6 +636,12 @@ onMounted(() => loadCatalog())
       </section>
     </template>
 
+    <section v-else-if="catalogError" class="empty-catalog-card">
+      <el-empty :description="catalogError">
+        <el-button @click="loadCatalog()">重新加载</el-button>
+      </el-empty>
+    </section>
+
     <section v-else class="empty-catalog-card">
       <el-empty description="暂无镜像源">
         <el-button type="primary" @click="openRegistryDialog()">
@@ -810,154 +801,35 @@ onMounted(() => loadCatalog())
         远端删除是高危操作，会删除腾讯云仓库及镜像数据，操作不可逆。
       </p>
     </UiConfirmDialog>
-  </main>
+    </main>
+  </div>
 </template>
 
 <style scoped>
-.registry-page {
-  min-height: 100%;
-  padding: 28px;
-  background: #f4f7fb;
-  color: #172033;
-}
-
-.page-header {
+.registry-shell {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 16px;
-}
-
-.eyebrow {
-  margin: 0 0 7px;
-  color: #2563eb;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: .14em;
-}
-
-h1 {
-  margin: 0;
-  font-size: 28px;
-  letter-spacing: -.02em;
-}
-
-.subtitle {
-  margin: 7px 0 0;
-  color: #718096;
-  font-size: 14px;
-}
-
-.registry-switcher {
-  min-width: 230px;
-  max-width: 340px;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 9px 12px;
-  border: 1px solid #cfd8e6;
-  border-radius: 8px;
-  background: #fff;
-  color: #334155;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 650;
-  cursor: pointer;
-}
-
-.registry-switcher-name {
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  background: #f5f7fa;
 }
 
-.registry-switcher .el-icon {
-  flex: 0 0 auto;
-  margin-left: auto;
-  color: #64748b;
-}
-
-.registry-dot {
-  width: 8px;
-  height: 8px;
-  flex: 0 0 auto;
-  border-radius: 50%;
-  background: #22c55e;
-  box-shadow: 0 0 0 3px #dcfce7;
-}
-
-.selection-icon {
-  width: 16px;
+.registry-page {
+  min-height: 0;
+  flex: 1;
+  box-sizing: border-box;
+  padding: 20px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  background: #f5f7fa;
+  color: #172033;
 }
 
 .namespace-name-cell {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-}
-
-.registry-overview {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
-  align-items: center;
-  gap: 20px;
-  margin-bottom: 12px;
-  padding: 13px 15px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #fff;
-  box-shadow: 0 8px 22px rgba(15, 23, 42, .035);
-}
-
-.registry-identity {
-  min-width: 0;
-}
-
-.registry-identity > div {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-.registry-overview--skeleton .registry-identity > div { align-items: flex-start; flex-direction: column; gap: 7px; }
-
-.registry-identity strong {
-  color: #1f2937;
-  font-size: 14px;
-}
-
-.registry-identity span {
-  color: #64748b;
-  font-size: 11px;
-}
-
-.registry-identity code {
-  display: block;
-  overflow: hidden;
-  margin-top: 4px;
-  color: #64748b;
-  font-family: var(--app-font-mono);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.overview-metric {
-  min-width: 82px;
-  padding-left: 18px;
-  border-left: 1px solid #e5eaf1;
-}
-
-.overview-metric span {
-  display: block;
-  color: #64748b;
-  font-size: 10px;
-}
-
-.overview-metric strong {
-  display: block;
-  margin-top: 2px;
-  font-size: 18px;
 }
 
 .workspace-card,
@@ -990,9 +862,18 @@ h1 {
 }
 
 .tab-label em {
-  color: #94a3b8;
-  font-size: 11px;
+  display: grid;
+  min-width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  color: #71717a;
+  background: #f4f4f5;
+  border-radius: 999px;
+  font-size: 10px;
   font-style: normal;
+  line-height: 1;
+  place-items: center;
 }
 
 .tab-toolbar {
@@ -1130,11 +1011,6 @@ h1 {
   gap: 20px;
 }
 
-:deep(.registry-dropdown .is-selected-registry) {
-  color: #2563eb;
-  background: #eff6ff;
-}
-
 :deep(.workspace-card .el-tabs__header) {
   margin-bottom: 12px;
 }
@@ -1157,32 +1033,9 @@ h1 {
   margin-left: 8px;
 }
 
-@media (max-width: 560px) {
+@media (max-width: 760px) {
   .registry-page {
-    padding: 18px 12px;
-  }
-
-  .page-header {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .registry-switcher {
-    width: 100%;
-    max-width: none;
-  }
-
-  .registry-overview {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .registry-identity {
-    grid-column: 1 / -1;
-  }
-
-  .overview-metric {
-    padding-left: 0;
-    border-left: 0;
+    padding: 14px 12px;
   }
 
   .repository-toolbar {

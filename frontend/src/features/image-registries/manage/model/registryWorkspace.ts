@@ -18,6 +18,22 @@ export function resolveSelectedRegistryId(
   return catalog[0]?.id ?? ''
 }
 
+export function resolveRegistryDirectoryContext(
+  catalog: ImageRegistryCatalogItem[],
+  registryId: string,
+  namespaceId: string,
+) {
+  const resolvedRegistryId = resolveSelectedRegistryId(catalog, registryId)
+  const registry = catalog.find(item => item.id === resolvedRegistryId)
+  const resolvedNamespaceId = registry?.namespaces.some(item => item.id === namespaceId)
+    ? namespaceId
+    : ''
+  return {
+    registryId: resolvedRegistryId,
+    namespaceId: resolvedNamespaceId,
+  }
+}
+
 export function repositoryCount(registry: ImageRegistryCatalogItem) {
   return registry.namespaces.reduce(
     (total, namespace) => total + namespace.repositories.length,

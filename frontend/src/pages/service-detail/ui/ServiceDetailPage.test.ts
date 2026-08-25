@@ -100,11 +100,12 @@ describe('Service top bar and context switchers', () => {
     expect(componentSource).toContain('`Settings / ${SETTINGS_TABS[activeSettingsTab.value]}`')
   })
 
-  it('implements search, selected check/remove hover, Escape, and Create Service', () => {
+  it('implements search, separate current-item clear controls, Escape, and Create Service', () => {
     expect(switcherSource).toContain('toLocaleLowerCase()')
     expect(switcherSource).toContain('@keydown.esc.stop="open = false"')
-    expect(switcherSource).toContain('selected-check')
-    expect(switcherSource).toContain('selected-remove')
+    expect(switcherSource).toContain('service-context-option-target')
+    expect(switcherSource).toContain('service-context-option-clear')
+    expect(switcherSource).toContain('aria-label="返回上一级"')
     expect(switcherSource).toContain("emit('clear')")
     expect(topBarSource).toContain('footer-label="Create Service"')
     expect(topBarSource).toContain(':footer-disabled="!canWrite"')

@@ -5,9 +5,11 @@ import { notify } from '@/shared/lib/uiFeedback'
 import { ArrowLeft, CopyDocument, Refresh } from '@element-plus/icons-vue'
 import { Info } from 'lucide-vue-next'
 import {
+  fetchImageRegistryCatalog,
   fetchImageRepositoryDetail,
   fetchImageTags,
   syncImageTags,
+  type ImageRegistryCatalogItem,
   type ImageRepositoryDetail,
   type ImageTag,
 } from '@/entities/image-registry'
@@ -19,10 +21,12 @@ import {
 import { useCopyText } from '@/shared/lib/clipboard'
 import { formatAbsoluteTime } from '@/shared/lib/time'
 import { UiRemarkTooltip, UiSkeleton } from '@/shared/ui'
+import ImageRegistryTopBar from '@/widgets/image-registry/ui/ImageRegistryTopBar.vue'
 
 const props = defineProps<{ repositoryId: string }>()
 const router = useRouter()
 const detail = ref<ImageRepositoryDetail | null>(null)
+const catalog = ref<ImageRegistryCatalogItem[]>([])
 const tags = ref<ImageTag[]>([])
 const detailLoading = ref(false)
 const detailLoaded = ref(false)
@@ -32,6 +36,8 @@ const loading = computed(() => detailLoading.value || tagsLoading.value)
 const detailInitialLoading = computed(() => !detailLoaded.value)
 const tagsInitialLoading = computed(() => !tagsLoaded.value)
 const syncing = ref(false)
+const catalogLoading = ref(false)
+const catalogError = ref('')
 const notFound = ref(false)
 const currentPage = ref(1)
 const pageSize = ref(10)
@@ -39,6 +45,20 @@ const pageSizeOptions = [5, 10, 15]
 const tagRows = computed(() => buildImageTagRows(
   paginateImageTags(tags.value, currentPage.value, pageSize.value),
 ))
+const catalogRegistry = computed(() =>
+  catalog.value.find(item => item.id === detail.value?.registry.id),
+)
+const availableNamespaces = computed(() => {
+  if (catalogRegistry.value) return catalogRegistry.value.namespaces
+  return detail.value ? [detail.value.namespace] : []
+})
+const availableRepositories = computed(() => {
+  const namespace = catalogRegistry.value?.namespaces.find(
+    item => item.id === detail.value?.namespace.id,
+  )
+  if (namespace) return namespace.repositories
+  return detail.value ? [detail.value.repository] : []
+})
 const { copyText } = useCopyText()
 
 function errorMessage(error: any, fallback: string) {
@@ -52,6 +72,19 @@ async function loadPage() {
   notFound.value = false
   currentPage.value = 1
   await Promise.all([loadDetail(), loadTags()])
+}
+
+async function loadCatalog() {
+  catalogLoading.value = true
+  catalogError.value = ''
+  try {
+    catalog.value = await fetchImageRegistryCatalog()
+  } catch (error) {
+    catalogError.value = errorMessage(error, '镜像仓库目录加载失败')
+    notify.error(catalogError.value)
+  } finally {
+    catalogLoading.value = false
+  }
 }
 
 async function loadDetail() {
@@ -128,7 +161,48 @@ async function copyImageAddress(tag: string) {
   }
 }
 
-onMounted(loadPage)
+function directoryQuery(registryId: string, namespaceId = '') {
+  return {
+    registryId,
+    namespaceId: namespaceId || undefined,
+  }
+}
+
+function returnToDirectory() {
+  router.push({
+    name: 'image-registries',
+    query: detail.value
+      ? directoryQuery(detail.value.registry.id, detail.value.namespace.id)
+      : {},
+  })
+}
+
+function selectRegistry(registryId: string) {
+  router.push({
+    name: 'image-registries',
+    query: directoryQuery(registryId),
+  })
+}
+
+function selectNamespace(namespaceId: string) {
+  const registryId = detail.value?.registry.id
+  if (!registryId) return
+  router.push({
+    name: 'image-registries',
+    query: directoryQuery(registryId, namespaceId),
+  })
+}
+
+function selectRepository(repositoryId: string) {
+  router.push({
+    name: 'image-repository-detail',
+    params: { repositoryId },
+  })
+}
+
+onMounted(() => {
+  void Promise.all([loadCatalog(), loadPage()])
+})
 watch(() => props.repositoryId, () => {
   resetRepository()
   void loadPage()
@@ -136,9 +210,29 @@ watch(() => props.repositoryId, () => {
 </script>
 
 <template>
-  <main class="detail-page" :aria-busy="loading || undefined">
+  <div class="detail-shell">
+    <ImageRegistryTopBar
+      :catalog="catalog"
+      :registry="detail?.registry || null"
+      :namespace="detail?.namespace || null"
+      :repository="detail?.repository || null"
+      :namespaces="availableNamespaces"
+      :repositories="availableRepositories"
+      :initial-loading="detailInitialLoading"
+      :catalog-loading="catalogLoading"
+      :catalog-error="catalogError"
+      show-detail-context
+      @open-directory="selectRegistry(detail?.registry.id || '')"
+      @select-registry="selectRegistry"
+      @select-namespace="selectNamespace"
+      @select-repository="selectRepository"
+      @clear-namespace="selectRegistry(detail?.registry.id || '')"
+      @clear-repository="selectNamespace(detail?.namespace.id || '')"
+    />
+
+    <main class="detail-page" :aria-busy="loading || undefined">
     <el-empty v-if="notFound" description="仓库不存在或已被删除">
-      <el-button type="primary" @click="router.push({ name: 'image-registries' })">返回仓库目录</el-button>
+      <el-button type="primary" @click="returnToDirectory">返回仓库目录</el-button>
     </el-empty>
 
     <template v-else-if="detailInitialLoading">
@@ -169,7 +263,7 @@ watch(() => props.repositoryId, () => {
 
     <template v-else-if="detail">
       <header class="detail-header">
-        <button class="back-link" @click="router.push({ name: 'image-registries' })">
+        <button class="back-link" @click="returnToDirectory">
           <el-icon><ArrowLeft /></el-icon> 返回镜像仓库
         </button>
         <el-button class="sync-button" :icon="Refresh" :loading="syncing" @click="syncTags">
@@ -285,7 +379,7 @@ watch(() => props.repositoryId, () => {
                 :page-size="pageSize"
                 :total="tags.length"
                 layout="prev, pager, next"
-                small
+                size="small"
               />
             </div>
           </footer>
@@ -312,11 +406,13 @@ watch(() => props.repositoryId, () => {
         </section>
       </div>
     </template>
-  </main>
+    </main>
+  </div>
 </template>
 
 <style scoped>
-.detail-page { min-height: 100%; padding: 24px 30px 48px; background: #f5f7fa; color: #27272a; }
+.detail-shell { display: flex; height: 100%; min-height: 0; flex-direction: column; overflow: hidden; background: #f5f7fa; }
+.detail-page { min-height: 0; flex: 1; box-sizing: border-box; padding: 24px 30px 48px; overflow-y: auto; scrollbar-gutter: stable; background: #f5f7fa; color: #27272a; }
 .detail-header { display: flex; align-items: center; justify-content: space-between; width: min(1180px, 100%); margin: 0 auto 16px; }
 .back-link { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; color: #52525b; background: none; font-size: 13px; cursor: pointer; }
 .back-link:hover { color: #18181b; }
@@ -370,7 +466,15 @@ h2 { margin: 0; color: #18181b; font-size: 17px; font-weight: 600; line-height: 
 :deep(.page-size-select .el-select__wrapper) { min-height: 32px; border-radius: 8px; box-shadow: 0 0 0 1px #e4e4e7 inset; }
 :deep(.tag-pagination .el-pager li),
 :deep(.tag-pagination .btn-prev),
-:deep(.tag-pagination .btn-next) { color: #52525b; background: transparent; border-radius: 6px; }
+:deep(.tag-pagination .btn-next) { min-width: 30px; height: 30px; margin: 0; color: #52525b; background: transparent; border-radius: 6px; transition: color .15s, background .15s; }
+:deep(.tag-pagination .el-pagination) { gap: 4px; }
+:deep(.tag-pagination .el-pager) { gap: 6px; margin: 0 4px; }
+:deep(.tag-pagination .el-pager li:not(.is-active):hover),
+:deep(.tag-pagination .el-pager li:not(.is-active):focus-visible),
+:deep(.tag-pagination .btn-prev:hover:not(:disabled)),
+:deep(.tag-pagination .btn-prev:focus-visible:not(:disabled)),
+:deep(.tag-pagination .btn-next:hover:not(:disabled)),
+:deep(.tag-pagination .btn-next:focus-visible:not(:disabled)) { color: #18181b; background: #e4e4e7; outline: none; }
 :deep(.tag-pagination .el-pager li.is-active) { color: #fff; background: #18181b; }
 .services-head { padding-top: 20px; padding-bottom: 20px; }
 .service-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; padding: 16px 24px 24px; }

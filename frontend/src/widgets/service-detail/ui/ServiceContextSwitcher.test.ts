@@ -38,15 +38,22 @@ describe('ServiceContextSwitcher', () => {
     expect(options[0].text()).toContain('worker')
   })
 
-  it('emits clear for the selected item and select for another item', async () => {
+  it('keeps navigation and the compact clear button as separate click targets', async () => {
     const wrapper = mountSwitcher()
     const options = wrapper.findAll('.service-context-option')
 
-    await options[0].trigger('click')
+    expect(options[0].get('.service-context-option-clear').attributes('aria-label'))
+      .toBe('返回上一级')
+
+    await options[0].get('.service-context-option-target').trigger('click')
+    expect(wrapper.emitted('select')).toEqual([['service-1']])
+    expect(wrapper.emitted('clear')).toBeUndefined()
+
+    await options[0].get('.service-context-option-clear').trigger('click')
     expect(wrapper.emitted('clear')).toHaveLength(1)
 
-    await options[1].trigger('click')
-    expect(wrapper.emitted('select')).toEqual([['service-2']])
+    await options[1].get('.service-context-option-target').trigger('click')
+    expect(wrapper.emitted('select')).toEqual([['service-1'], ['service-2']])
   })
 
   it('keeps Create Service visible but disabled for read-only users', async () => {

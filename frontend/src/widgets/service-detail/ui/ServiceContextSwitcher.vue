@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { Check, ChevronsUpDown, Plus, X } from 'lucide-vue-next'
+import { ChevronsUpDown, Plus, X } from 'lucide-vue-next'
 import { UiPopover, UiSkeleton } from '@/shared/ui'
 
 export interface ServiceContextSwitcherItem {
@@ -52,11 +52,12 @@ watch(open, async (value) => {
 
 function choose(item: ServiceContextSwitcherItem) {
   open.value = false
-  if (item.id === props.currentId) {
-    emit('clear')
-    return
-  }
   emit('select', item.id)
+}
+
+function clearCurrent() {
+  open.value = false
+  emit('clear')
 }
 
 function openFooter() {
@@ -106,22 +107,32 @@ function openFooter() {
         <div v-else-if="error" class="service-context-state is-error">{{ error }}</div>
         <div v-else-if="!filteredItems.length" class="service-context-state">{{ emptyText }}</div>
         <template v-else>
-          <button
+          <div
             v-for="item in filteredItems"
             :key="item.id"
-            type="button"
             role="option"
             class="service-context-option"
             :class="{ 'is-selected': item.id === currentId }"
             :aria-selected="item.id === currentId"
-            @click="choose(item)"
           >
-            <span class="service-context-option-name">{{ item.name }}</span>
-            <span v-if="item.id === currentId" class="service-context-option-state" aria-hidden="true">
-              <Check class="selected-check" :size="18" />
-              <X class="selected-remove" :size="18" />
-            </span>
-          </button>
+            <button
+              type="button"
+              class="service-context-option-target"
+              @click="choose(item)"
+            >
+              <span class="service-context-option-name">{{ item.name }}</span>
+            </button>
+            <button
+              v-if="item.id === currentId"
+              type="button"
+              class="service-context-option-clear"
+              aria-label="返回上一级"
+              title="返回上一级"
+              @click.stop="clearCurrent"
+            >
+              <X :size="16" aria-hidden="true" />
+            </button>
+          </div>
         </template>
       </div>
 
@@ -252,23 +263,34 @@ function openFooter() {
   min-height: 38px;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 4px;
   box-sizing: border-box;
-  padding: 6px 10px;
-  font: inherit;
-  font-size: 14px;
+  padding: 0 5px 0 10px;
   color: var(--ui-text);
-  text-align: left;
-  cursor: pointer;
   background: transparent;
-  border: 0;
   border-radius: 7px;
 }
 
 .service-context-option:hover,
-.service-context-option:focus-visible {
+.service-context-option:focus-within {
   background: #f1f1f1;
   outline: none;
+}
+
+.service-context-option-target {
+  display: flex;
+  min-width: 0;
+  min-height: 38px;
+  flex: 1;
+  align-items: center;
+  padding: 6px 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
 }
 
 .service-context-option-name {
@@ -278,31 +300,25 @@ function openFooter() {
   white-space: nowrap;
 }
 
-.service-context-option-state {
-  position: relative;
+.service-context-option-clear {
   display: grid;
-  width: 18px;
-  height: 18px;
-  flex: 0 0 18px;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  padding: 0;
+  color: #71717a;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
   place-items: center;
 }
 
-.service-context-option-state > svg {
-  position: absolute;
-}
-
-.selected-remove {
-  opacity: 0;
-}
-
-.service-context-option.is-selected:hover .selected-check,
-.service-context-option.is-selected:focus-visible .selected-check {
-  opacity: 0;
-}
-
-.service-context-option.is-selected:hover .selected-remove,
-.service-context-option.is-selected:focus-visible .selected-remove {
-  opacity: 1;
+.service-context-option-clear:hover,
+.service-context-option-clear:focus-visible {
+  color: #18181b;
+  background: #e4e4e7;
+  outline: none;
 }
 
 .service-context-state {

@@ -9,6 +9,7 @@ import {
   namespaceOptions,
   repositoryCount,
   registryTypeLabel,
+  resolveRegistryDirectoryContext,
   resolveSelectedRegistryId,
 } from './registryWorkspace'
 
@@ -70,6 +71,40 @@ describe('resolveSelectedRegistryId', () => {
     expect(resolveSelectedRegistryId(catalog, 'second')).toBe('second')
     expect(resolveSelectedRegistryId([catalog[0]], 'second')).toBe('first')
     expect(resolveSelectedRegistryId([], 'second')).toBe('')
+  })
+})
+
+describe('resolveRegistryDirectoryContext', () => {
+  it('keeps valid URL context and clears a namespace from another registry', () => {
+    const catalog = [registry('first', [1]), registry('second', [1])]
+
+    expect(resolveRegistryDirectoryContext(
+      catalog,
+      'second',
+      'second-namespace-0',
+    )).toEqual({
+      registryId: 'second',
+      namespaceId: 'second-namespace-0',
+    })
+    expect(resolveRegistryDirectoryContext(
+      catalog,
+      'second',
+      'first-namespace-0',
+    )).toEqual({
+      registryId: 'second',
+      namespaceId: '',
+    })
+  })
+
+  it('falls back to the first registry for an invalid URL context', () => {
+    expect(resolveRegistryDirectoryContext(
+      [registry('first', [1]), registry('second', [1])],
+      'missing',
+      'missing-namespace',
+    )).toEqual({
+      registryId: 'first',
+      namespaceId: '',
+    })
   })
 })
 
