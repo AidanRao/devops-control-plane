@@ -181,7 +181,8 @@ function runAction(action: ImageRegistryContextAction) {
               title="返回上一级"
               @click.stop="clearCurrent"
             >
-              <X :size="16" aria-hidden="true" />
+              <Check class="selected-check" :size="18" aria-hidden="true" />
+              <X class="selected-remove" :size="16" aria-hidden="true" />
             </button>
             <Check
               v-else-if="item.id === currentId"
@@ -391,6 +392,7 @@ function runAction(action: ImageRegistryContextAction) {
 }
 
 .image-registry-context-option-clear {
+  position: relative;
   display: grid;
   width: 28px;
   height: 28px;
@@ -402,6 +404,25 @@ function runAction(action: ImageRegistryContextAction) {
   border-radius: 6px;
   cursor: pointer;
   place-items: center;
+}
+
+.image-registry-context-option-clear > svg {
+  position: absolute;
+  transition: opacity var(--ui-duration-fast) var(--ui-ease);
+}
+
+.image-registry-context-option-clear .selected-remove {
+  opacity: 0;
+}
+
+.image-registry-context-option.is-clearable:hover .selected-check,
+.image-registry-context-option.is-clearable:focus-within .selected-check {
+  opacity: 0;
+}
+
+.image-registry-context-option.is-clearable:hover .selected-remove,
+.image-registry-context-option.is-clearable:focus-within .selected-remove {
+  opacity: 1;
 }
 
 .image-registry-context-option-clear:hover,

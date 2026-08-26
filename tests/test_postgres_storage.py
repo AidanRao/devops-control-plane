@@ -12,6 +12,18 @@ class HealthyRegistryClient:
         return None
 
 
+def system_info(*, os_name: str = "Ubuntu", os_version: str = "24.04", architecture: str = "amd64"):
+    from app.modules.agents.schemas import SystemInfo
+
+    return SystemInfo(
+        osFamily="linux",
+        osName=os_name,
+        osVersion=os_version,
+        kernelVersion="6.8.0-31-generic",
+        architecture=architecture,
+    )
+
+
 class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         from sqlalchemy import create_engine
@@ -30,8 +42,10 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         registry = AgentRegistryService(PostgresAgentRepository(self.session_factory))
         expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
 
+        registry.ensure_agent("agent-1", system_info())
         registry.upsert_device_token("agent-1", "token-value", expires_at)
         registry.set_remark("agent-1", "local")
+        registry.ensure_agent("agent-1", system_info(os_name="Debian", os_version="12", architecture="arm64"))
 
         reloaded = AgentRegistryService(PostgresAgentRepository(self.session_factory))
         record = reloaded.get_agent("agent-1")
@@ -40,6 +54,9 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(record.remark, "local")
         self.assertEqual(record.device_token, "token-value")
         self.assertEqual(record.token_expires_at.replace(microsecond=0), expires_at.replace(microsecond=0))
+        self.assertEqual(record.os_name, "Debian")
+        self.assertEqual(record.os_version, "12")
+        self.assertEqual(record.architecture, "arm64")
 
     def test_updating_agent_preserves_presence(self) -> None:
         from sqlalchemy import text
@@ -51,7 +68,7 @@ class PostgresStorageTests(unittest.IsolatedAsyncioTestCase):
             connection.execute(text("PRAGMA foreign_keys=ON"))
 
         registry = AgentRegistryService(PostgresAgentRepository(self.session_factory))
-        registry.ensure_agent("agent-1")
+        registry.ensure_agent("agent-1", system_info())
         presence = AgentPresenceRepository(self.session_factory)
         presence.connected("agent-1", "connection-1", "gateway-1")
 

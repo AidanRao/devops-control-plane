@@ -24,6 +24,11 @@ agents = Table(
     Column("remark", String(100), nullable=True),
     Column("device_token", String(500), nullable=True),
     Column("token_expires_at", DateTime(timezone=True), nullable=True),
+    Column("os_family", String(20), nullable=False),
+    Column("os_name", String(100), nullable=False),
+    Column("os_version", String(100), nullable=False),
+    Column("kernel_version", String(200), nullable=False),
+    Column("architecture", String(64), nullable=False),
 )
 
 agent_presence = Table(

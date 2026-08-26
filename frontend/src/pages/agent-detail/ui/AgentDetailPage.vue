@@ -71,6 +71,12 @@ const deviceIdShort = computed(() => {
   return `${id.slice(0, 8)}…${id.slice(-6)}`
 })
 
+const systemSummary = computed(() => {
+  const current = agent.value
+  if (!current) return ''
+  return `${current.osName} ${current.osVersion} · ${current.architecture}`
+})
+
 function openRemarkDialog() {
   remarkDraft.value = normalizedRemark(agent.value?.remark)
   remarkDialogVisible.value = true
@@ -83,13 +89,7 @@ async function saveRemark() {
     const next = remarkDraft.value.trim()
     await updateAgentRemark(props.deviceId, next)
     if (!agent.value) {
-      agent.value = {
-        device_id: props.deviceId,
-        online: false,
-        hasDeviceToken: false,
-        lastHeartbeat: null,
-        remark: next,
-      }
+      await loadAgent()
     } else {
       agent.value.remark = next
     }
@@ -186,6 +186,11 @@ watch(
             复制
           </el-button>
         </div>
+        <div v-if="agent" class="system-row">
+          <span class="id-label">system</span>
+          <span class="system-value">{{ systemSummary }}</span>
+          <span class="kernel-value">kernel {{ agent.kernelVersion }}</span>
+        </div>
         </template>
       </div>
     </header>
@@ -280,6 +285,24 @@ watch(
   gap: 2px;
   min-width: 0;
 }
+
+.system-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: #475569;
+  font-size: 12px;
+}
+
+.system-value, .kernel-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.system-value { color: #334155; font-family: var(--app-font-mono); }
+.kernel-value { color: #64748b; }
 
 .name-row {
   display: flex;

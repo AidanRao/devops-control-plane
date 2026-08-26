@@ -93,6 +93,11 @@ async def list_agents(
                 memPercent=metrics.memPercent if metrics else None,
                 memUsed=metrics.memUsed if metrics else None,
                 memTotal=metrics.memTotal if metrics else None,
+                osFamily=record.os_family,
+                osName=record.os_name,
+                osVersion=record.os_version,
+                kernelVersion=record.kernel_version,
+                architecture=record.architecture,
                 remark=record.remark if record else None,
             )
         )
@@ -221,5 +226,4 @@ async def delete_terminal_session(
         deps.terminal_sessions.mark_closed(session_id, exit_code=None, reason="agent_offline")
 
     return DeleteTerminalSessionResponse(ok=True)
-
 

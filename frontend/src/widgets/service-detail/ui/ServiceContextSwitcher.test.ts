@@ -44,6 +44,8 @@ describe('ServiceContextSwitcher', () => {
 
     expect(options[0].get('.service-context-option-clear').attributes('aria-label'))
       .toBe('返回上一级')
+    expect(options[0].find('.selected-check').exists()).toBe(true)
+    expect(options[0].find('.selected-remove').exists()).toBe(true)
 
     await options[0].get('.service-context-option-target').trigger('click')
     expect(wrapper.emitted('select')).toEqual([['service-1']])

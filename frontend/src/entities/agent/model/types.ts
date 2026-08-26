@@ -8,6 +8,11 @@ export interface AgentInfo {
   memPercent?: number | null
   memUsed?: number | null
   memTotal?: number | null
+  osFamily: 'linux' | 'darwin' | 'windows' | 'unknown'
+  osName: string
+  osVersion: string
+  kernelVersion: string
+  architecture: string
 }
 
 export interface AgentsResponse {

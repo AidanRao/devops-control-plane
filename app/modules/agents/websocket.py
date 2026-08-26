@@ -150,6 +150,9 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
         await websocket.close(code=1008)
         return
 
+    # 仅在连接已通过认证后持久化 Agent 上报的主机资料；每次重连都会刷新。
+    agent_registry.ensure_agent(device_id, params.client.system)
+
     device_token_to_issue: str | None = None
 
     if used_static and not manager.has_valid_token(device_id):
@@ -185,7 +188,6 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     await websocket.send_json(res.model_dump())
 
     # 握手完成，注册连接。
-    agent_registry.ensure_agent(device_id)
     await manager.register(device_id, websocket)
 
     # 后续消息循环：处理 agent.tick、result.chunk、runtime operation 等事件。

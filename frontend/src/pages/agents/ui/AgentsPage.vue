@@ -6,7 +6,7 @@ import AgentTable from '@/entities/agent/ui/AgentTable.vue'
   <div class="agent-list">
     <main class="agent-list-body">
       <section class="panel">
-        <div class="panel-title">在线机器</div>
+        <div class="panel-title">服务器</div>
         <AgentTable />
       </section>
     </main>
@@ -16,7 +16,7 @@ import AgentTable from '@/entities/agent/ui/AgentTable.vue'
 <style scoped>
 .agent-list {
   min-height: 100%;
-  padding: 24px;
+  padding: 24px 28px;
   box-sizing: border-box;
 }
 .agent-list-body {
@@ -26,9 +26,9 @@ import AgentTable from '@/entities/agent/ui/AgentTable.vue'
   margin-bottom: 20px;
 }
 .panel-title {
-  font-size: 13px;
-  color: #64748b;
-  margin-bottom: 8px;
-  letter-spacing: 0.5px;
+  color: #172033;
+  margin-bottom: 16px;
+  font-size: 17px;
+  font-weight: 600;
 }
 </style>

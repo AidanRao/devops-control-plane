@@ -15,6 +15,11 @@ from .models import agents
 @dataclass
 class AgentRecord:
     device_id: str
+    os_family: str
+    os_name: str
+    os_version: str
+    kernel_version: str
+    architecture: str
     remark: Optional[str] = None
     device_token: Optional[str] = None
     token_expires_at: Optional[datetime] = None
@@ -52,6 +57,11 @@ class PostgresAgentRepository:
     def save_agent(self, record: AgentRecord) -> AgentRecord:
         values = {
             "device_id": record.device_id,
+            "os_family": record.os_family,
+            "os_name": record.os_name,
+            "os_version": record.os_version,
+            "kernel_version": record.kernel_version,
+            "architecture": record.architecture,
             "remark": _normalize_remark(record.remark),
             "device_token": record.device_token,
             "token_expires_at": record.token_expires_at,
@@ -91,6 +101,11 @@ class PostgresAgentRepository:
             token_expires_at = token_expires_at.replace(tzinfo=timezone.utc)
         return AgentRecord(
             device_id=row["device_id"],
+            os_family=row["os_family"],
+            os_name=row["os_name"],
+            os_version=row["os_version"],
+            kernel_version=row["kernel_version"],
+            architecture=row["architecture"],
             remark=row["remark"],
             device_token=row["device_token"],
             token_expires_at=token_expires_at,

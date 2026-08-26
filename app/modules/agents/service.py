@@ -86,17 +86,29 @@ from typing import List, Optional
 
 from ...infrastructure.database import SessionLocal
 from .repository import AgentRecord, AgentRepository, PostgresAgentRepository
+from .schemas import SystemInfo
 
 
 class AgentRegistryService:
     def __init__(self, repository: AgentRepository) -> None:
         self.repository = repository
 
-    def ensure_agent(self, device_id: str) -> AgentRecord:
+    def ensure_agent(self, device_id: str, system: SystemInfo) -> AgentRecord:
         existing = self.repository.get_agent(device_id)
-        if existing is not None:
-            return existing
-        return self.repository.save_agent(AgentRecord(device_id=device_id))
+        record = existing or AgentRecord(
+            device_id=device_id,
+            os_family=system.osFamily,
+            os_name=system.osName,
+            os_version=system.osVersion,
+            kernel_version=system.kernelVersion,
+            architecture=system.architecture,
+        )
+        record.os_family = system.osFamily
+        record.os_name = system.osName
+        record.os_version = system.osVersion
+        record.kernel_version = system.kernelVersion
+        record.architecture = system.architecture
+        return self.repository.save_agent(record)
 
     def get_agent(self, device_id: str) -> Optional[AgentRecord]:
         return self.repository.get_agent(device_id)
@@ -109,7 +121,9 @@ class AgentRegistryService:
         return record.remark if record else None
 
     def set_remark(self, device_id: str, remark: Optional[str]) -> Optional[str]:
-        record = self.ensure_agent(device_id)
+        record = self.repository.get_agent(device_id)
+        if record is None:
+            raise ValueError("agent must connect before its remark can be updated")
         record.remark = (remark or "").strip() or None
         self.repository.save_agent(record)
         return record.remark
@@ -117,7 +131,9 @@ class AgentRegistryService:
     def upsert_device_token(
         self, device_id: str, token: str, expires_at: datetime
     ) -> AgentRecord:
-        record = self.ensure_agent(device_id)
+        record = self.repository.get_agent(device_id)
+        if record is None:
+            raise ValueError("agent must be registered before issuing a device token")
         record.device_token = token
         record.token_expires_at = expires_at
         return self.repository.save_agent(record)

@@ -93,6 +93,19 @@ def test_initial_revision_creates_expected_constraints_and_indexes(
         "agent_commands",
     } <= table_names
 
+    agent_columns = {
+        column["name"]: column
+        for column in inspector.get_columns("agents")
+    }
+    for column_name in (
+        "os_family",
+        "os_name",
+        "os_version",
+        "kernel_version",
+        "architecture",
+    ):
+        assert agent_columns[column_name]["nullable"] is False
+
     user_primary_key = inspector.get_pk_constraint("users")
     assert user_primary_key["constrained_columns"] == ["id"]
     user_indexes = {index["name"]: index for index in inspector.get_indexes("users")}

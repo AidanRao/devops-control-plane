@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { ChevronsUpDown, Plus, X } from 'lucide-vue-next'
+import { Check, ChevronsUpDown, Plus, X } from 'lucide-vue-next'
 import { UiPopover, UiSkeleton } from '@/shared/ui'
 
 export interface ServiceContextSwitcherItem {
@@ -130,7 +130,8 @@ function openFooter() {
               title="返回上一级"
               @click.stop="clearCurrent"
             >
-              <X :size="16" aria-hidden="true" />
+              <Check class="selected-check" :size="18" aria-hidden="true" />
+              <X class="selected-remove" :size="16" aria-hidden="true" />
             </button>
           </div>
         </template>
@@ -301,6 +302,7 @@ function openFooter() {
 }
 
 .service-context-option-clear {
+  position: relative;
   display: grid;
   width: 28px;
   height: 28px;
@@ -312,6 +314,25 @@ function openFooter() {
   border-radius: 6px;
   cursor: pointer;
   place-items: center;
+}
+
+.service-context-option-clear > svg {
+  position: absolute;
+  transition: opacity var(--ui-duration-fast) var(--ui-ease);
+}
+
+.service-context-option-clear .selected-remove {
+  opacity: 0;
+}
+
+.service-context-option.is-selected:hover .selected-check,
+.service-context-option.is-selected:focus-within .selected-check {
+  opacity: 0;
+}
+
+.service-context-option.is-selected:hover .selected-remove,
+.service-context-option.is-selected:focus-within .selected-remove {
+  opacity: 1;
 }
 
 .service-context-option-clear:hover,

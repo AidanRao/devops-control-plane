@@ -35,6 +35,11 @@ def upgrade() -> None:
     sa.Column('remark', sa.String(length=100), nullable=True),
     sa.Column('device_token', sa.String(length=500), nullable=True),
     sa.Column('token_expires_at', sa.DateTime(timezone=True), nullable=True),
+    sa.Column('os_family', sa.String(length=20), nullable=False),
+    sa.Column('os_name', sa.String(length=100), nullable=False),
+    sa.Column('os_version', sa.String(length=100), nullable=False),
+    sa.Column('kernel_version', sa.String(length=200), nullable=False),
+    sa.Column('architecture', sa.String(length=64), nullable=False),
     sa.PrimaryKeyConstraint('device_id', name=op.f('pk_agents'))
     )
     op.create_table('execution_log_streams',

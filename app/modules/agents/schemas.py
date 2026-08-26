@@ -78,6 +78,11 @@ class AgentInfo(BaseModel):
     memPercent: Optional[float] = Field(default=None, description="内存使用率百分比。")
     memUsed: Optional[int] = Field(default=None, description="已用内存（bytes）。")
     memTotal: Optional[int] = Field(default=None, description="总内存（bytes）。")
+    osFamily: Literal["linux", "darwin", "windows", "unknown"]
+    osName: str
+    osVersion: str
+    kernelVersion: str
+    architecture: str
     remark: Optional[str] = Field(default=None, description="Agent 备注。")
 
 
@@ -112,11 +117,25 @@ class EventFrame(BaseModel):
     payload: Any
 
 
+class SystemInfo(BaseModel):
+    """Agent 在建立连接时上报的主机静态信息。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    osFamily: Literal["linux", "darwin", "windows", "unknown"]
+    osName: str = Field(min_length=1, max_length=100)
+    osVersion: str = Field(min_length=1, max_length=100)
+    kernelVersion: str = Field(min_length=1, max_length=200)
+    architecture: str = Field(min_length=1, max_length=64)
+
+
 class ClientInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     id: str
     version: str
-    platform: str
     mode: str
+    system: SystemInfo
 
 
 class DeviceInfo(BaseModel):
